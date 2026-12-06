@@ -1,5 +1,6 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod offline;
+mod preferences;
 use eframe::egui;
 use reqwest::blocking::Client;
 use serde::Deserialize;
@@ -185,17 +186,45 @@ fn download_os(key: &str, id: u64, folder: &std::path::Path) -> Result<String, S
 
 struct App {
     settings: bool, dark: bool, styled: bool, searched: bool, result_filter: String,
+    prefs: preferences::Preferences, saved_prefs: preferences::Preferences, settings_page: usize, page: usize, saved_key: String, saved_os_key: String,
     index: Option<std::path::PathBuf>, blob: Option<std::path::PathBuf>,
     key: String, os_key: String, title: String, lang: String, season: String, episode: String,
     results: Vec<Subtitle>, pending: Option<Receiver<Event>>, status: String,
 }
 impl Default for App {
-    fn default() -> Self { Self { settings: false, dark: true, styled: false, searched: false, result_filter: String::new(), index: None, blob: None, key: String::new(), os_key: String::new(), title: String::new(), lang: "DE".into(),
-        season: String::new(), episode: String::new(), results: vec![], pending: None,
-        status: "Select an offline index or enter a provider API key, then search.".into() } }
+    fn default() -> Self {
+        let prefs=preferences::load();
+        let key=preferences::load_key("SubDL");
+        let os_key=preferences::load_key("OpenSubtitles");
+        Self {settings:false,dark:prefs.theme!="Light",styled:false,searched:false,result_filter:String::new(),
+            settings_page:0,page:0,saved_key:key.clone(),saved_os_key:os_key.clone(),
+            index:prefs.index.clone(),blob:prefs.blob.clone(),lang:prefs.language.clone(),prefs:prefs.clone(),saved_prefs:prefs,
+            key,os_key,title:String::new(),season:String::new(),episode:String::new(),
+            results:vec![],pending:None,status:"Ready. Configure a local database or enable online providers.".into()}
+    }
+}
+impl App {
+    fn persist(&mut self){
+        self.prefs.language=self.lang.clone();self.prefs.index=self.index.clone();self.prefs.blob=self.blob.clone();
+        if self.prefs!=self.saved_prefs {
+            match preferences::save(&self.prefs){Ok(())=>self.saved_prefs=self.prefs.clone(),Err(e)=>self.status=format!("Settings save failed: {e}")}
+        }
+    }
+    fn persist_keys(&mut self){
+        let mut errors=Vec::new();
+        if self.key!=self.saved_key {match preferences::save_key("SubDL",self.key.trim()){Ok(())=>self.saved_key=self.key.clone(),Err(e)=>errors.push(e)}}
+        if self.os_key!=self.saved_os_key {match preferences::save_key("OpenSubtitles",self.os_key.trim()){Ok(())=>self.saved_os_key=self.os_key.clone(),Err(e)=>errors.push(e)}}
+        self.status=if errors.is_empty(){"Credentials saved locally.".into()}else{format!("Credential save failed: {}",errors.join("; "))};
+    }
 }
 impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+    fn ui(&mut self, root: &mut egui::Ui, _: &mut eframe::Frame) {
+        let ctx=&root.ctx().clone();
+        let system_dark=ctx.system_theme().map(|t|t==egui::Theme::Dark).unwrap_or(true);
+        let desired_dark=match self.prefs.theme.as_str(){"Light"=>false,"Dark"=>true,_=>system_dark};
+        if self.dark!=desired_dark{self.dark=desired_dark;self.styled=false;}
+        if let Some(rect)=ctx.input(|i|i.viewport().inner_rect){let size=[rect.width(),rect.height()];if size[0]>0.0&&size[1]>0.0{self.prefs.window_size=size;}}
+        self.persist();
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
                 Ok(event) => {
@@ -211,18 +240,18 @@ impl eframe::App for App {
             }
         }
         if !self.styled {
-            apply_theme(ctx,self.dark);
+            apply_theme(ctx,self.dark,self.prefs.compact);
             self.styled=true;
         }
         let busy=self.pending.is_some();
-        let providers=usize::from(!self.key.trim().is_empty())+usize::from(!self.os_key.trim().is_empty())+usize::from(self.index.is_some());
-        egui::TopBottomPanel::top("navigation").frame(egui::Frame::default().fill(ctx.style().visuals.panel_fill).inner_margin(egui::Margin::symmetric(22,14))).show(ctx,|ui|{
+        let providers=usize::from(self.prefs.online&&!self.key.trim().is_empty())+usize::from(self.prefs.online&&!self.os_key.trim().is_empty())+usize::from(self.index.is_some());
+        egui::TopBottomPanel::top("navigation").frame(egui::Frame::default().fill(ctx.style().visuals.panel_fill).inner_margin(egui::Margin::symmetric(22,14))).show(root,|ui|{
             ui.horizontal(|ui|{
                 ui.label(egui::RichText::new("SUB").strong().size(22.0).color(accent(self.dark)));
                 ui.label(egui::RichText::new("Hunter").strong().size(22.0));
                 ui.label(egui::RichText::new("RS").weak().size(12.0));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
-                    if ui.button(if self.settings {"Back to search"} else {"Settings"}).clicked(){self.settings=!self.settings;}
+                    if ui.button(if self.settings {"Back to search"} else {"Settings"}).clicked(){if self.settings {self.persist_keys();} self.settings=!self.settings;}
                     if ui.button(if self.dark {"Light"} else {"Dark"}).clicked(){self.dark=!self.dark;apply_theme(ctx,self.dark);}
                 });
             });
@@ -231,37 +260,49 @@ impl eframe::App for App {
             ui.horizontal_wrapped(|ui|{
                 if busy {ui.spinner();}
                 ui.label(egui::RichText::new(&self.status).size(12.0));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{ui.label(egui::RichText::new("v0.5.0").weak().size(12.0));});
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{ui.label(egui::RichText::new(env!("CARGO_PKG_VERSION")).weak().size(12.0));});
             });
         });
-        egui::CentralPanel::default().frame(egui::Frame::default().fill(ctx.style().visuals.extreme_bg_color).inner_margin(egui::Margin::same(22))).show(ctx, |ui| {
+        egui::SidePanel::left("sidebar").resizable(false).default_width(148.0).show(root,|ui|{
+            ui.add_space(12.0);
+            for (i,label) in ["Search","Library","Settings"].iter().enumerate(){
+                if ui.selectable_label(if self.settings {i==2}else{self.page==i},*label).clicked(){
+                    if self.settings && i!=2 {self.persist_keys();}
+                    self.settings=i==2;if i<2{self.page=i;}
+                }
+            }
+            ui.add_space(14.0);ui.separator();
+            ui.label(if self.prefs.online {"Local + online"}else{"Local only"});
+        });
+        egui::CentralPanel::default().frame(egui::Frame::default().fill(ctx.style().visuals.extreme_bg_color).inner_margin(egui::Margin::same(22))).show(root, |ui| {
             if self.settings {
+                ui.heading("Settings");
+                ui.horizontal_wrapped(|ui|{
+                    for (i,name) in ["General","Appearance","Providers","Downloads","Offline library","Advanced","About"].iter().enumerate(){
+                        if ui.selectable_label(self.settings_page==i,*name).clicked(){self.settings_page=i;}
+                    }
+                });
+                ui.separator();
                 egui::ScrollArea::vertical().show(ui,|ui|{
-                    ui.heading("Settings");
-                    ui.label(egui::RichText::new("Manage subtitle providers and local databases.").weak());
-                    ui.add_space(16.0);
                     ui.add_enabled_ui(!busy,|ui|{
                         surface(ui,|ui|{
-                            ui.heading("Online providers");
-                            ui.label("SubDL");
-                            ui.add(egui::TextEdit::singleline(&mut self.key).password(true).hint_text("API key").desired_width(f32::INFINITY));
-                            ui.hyperlink_to("Get a SubDL key","https://subdl.com/");
-                            ui.add_space(12.0);
-                            ui.label("OpenSubtitles");
-                            ui.add(egui::TextEdit::singleline(&mut self.os_key).password(true).hint_text("API key").desired_width(f32::INFINITY));
-                            ui.hyperlink_to("Get an OpenSubtitles key","https://www.opensubtitles.com/");
-                            ui.label(egui::RichText::new("Keys are held in memory only.").weak().size(12.0));
-                        });
-                        ui.add_space(14.0);
-                        surface(ui,|ui|{
-                            ui.heading("Offline library");
-                            database_picker(ui,"Search index",&mut self.index);
-                            ui.add_space(10.0);
-                            database_picker(ui,"Archive database",&mut self.blob);
-                            ui.label(egui::RichText::new("Select subtitles.db and opensubs.db. Read-only access.").weak());
+                            match self.settings_page{
+                                0=>{ui.heading("General");ui.checkbox(&mut self.prefs.online,"Enable online providers");ui.label("Online searches are opt-in. Local database access works offline.");ui.hyperlink_to("Check for updates","https://github.com/hocineND/SubHunter-RS/releases");}
+                                1=>{ui.heading("Appearance");ui.horizontal(|ui|{for t in ["System","Light","Dark"]{if ui.selectable_value(&mut self.prefs.theme,t.into(),t).changed(){self.styled=false;}}});if ui.checkbox(&mut self.prefs.compact,"Compact controls").changed(){self.styled=false;}}
+                                2=>{ui.heading("Providers");ui.checkbox(&mut self.prefs.online,"Enable online search");ui.label("SubDL API key");ui.add(egui::TextEdit::singleline(&mut self.key).password(true).hint_text("API key").desired_width(f32::INFINITY));ui.hyperlink_to("Get a SubDL key","https://subdl.com/");ui.label("OpenSubtitles API key");ui.add(egui::TextEdit::singleline(&mut self.os_key).password(true).hint_text("API key").desired_width(f32::INFINITY));ui.hyperlink_to("Get an OpenSubtitles key","https://www.opensubtitles.com/");if ui.button("Save credentials").clicked(){self.persist_keys();}ui.label("Windows Credential Manager; no plaintext keys in settings.json.");}
+                                3=>{ui.heading("Downloads");ui.label("Default destination (optional)");if ui.button("Choose folder").clicked(){if let Some(p)=rfd::FileDialog::new().pick_folder(){self.prefs.destination=Some(p);}}if ui.button("Ask every time").clicked(){self.prefs.destination=None;}ui.label(self.prefs.destination.as_ref().map(|p|p.display().to_string()).unwrap_or("Ask every time".into()));}
+                                4=>{ui.heading("Offline library");database_picker(ui,"Search index",&mut self.index);database_picker(ui,"Archive database",&mut self.blob);ui.label("Read-only access. Select subtitles.db and opensubs.db.");}
+                                5=>{ui.heading("Advanced");ui.label("Local data only. No telemetry or background service.");ui.label("Network timeout: 30 seconds. Archive safety limits enabled.");}
+                                _=>{ui.heading("SubHunter RS");ui.label(format!("Version {}",env!("CARGO_PKG_VERSION")));ui.label("Native Rust • Fluent-egui • SQLite • GPL-3.0");ui.hyperlink_to("Source code","https://github.com/hocineND/SubHunter-RS");ui.hyperlink_to("Report an issue","https://github.com/hocineND/SubHunter-RS/issues");ui.hyperlink_to("Fluent-egui","https://github.com/laststudio/fluent-egui");}
+                            }
                         });
                     });
                 });
+                return;
+            }
+            if self.page==1 {
+                ui.heading("Local library");
+                surface(ui,|ui|{database_picker(ui,"Search index",&mut self.index);database_picker(ui,"Archive database",&mut self.blob);ui.label("Search your local library from Search. No network required.");});
                 return;
             }
             ui.heading(egui::RichText::new("Find subtitles").size(30.0).strong());
@@ -288,7 +329,7 @@ impl eframe::App for App {
                 let search_button=egui::Button::new(egui::RichText::new("Search subtitles").strong().color(egui::Color32::WHITE)).fill(egui::Color32::from_rgb(35,104,220)).min_size(egui::vec2(ui.available_width(),38.0));
                 if ui.add_enabled(valid&&!busy,search_button).clicked() || (enter&&valid&&!busy){
                     let (tx,rx)=mpsc::channel();
-                    let (k,o,t,l,s,e)=(self.key.clone(),self.os_key.clone(),self.title.clone(),self.lang.clone(),self.season.clone(),self.episode.clone());
+                    let (k,o,t,l,s,e)=(if self.prefs.online {self.key.clone()}else{String::new()},if self.prefs.online{self.os_key.clone()}else{String::new()},self.title.clone(),self.lang.clone(),self.season.clone(),self.episode.clone());
                     let index=self.index.clone();
                     self.results.clear();self.result_filter.clear();self.pending=Some(rx);self.searched=true;self.status="Searching…".into();
                     std::thread::spawn(move||{let _=tx.send(Event::Search(search_all(k.trim(),o.trim(),index,t.trim(),&l,&s,&e)));});
@@ -298,8 +339,8 @@ impl eframe::App for App {
                     ui.label(egui::RichText::new(format!("{providers} configured provider(s)")).weak().size(12.0));
                     if providers==0 && ui.link("Configure providers").clicked(){self.settings=true;}
                     if providers>0 {
-                        if !self.key.trim().is_empty(){ui.label(egui::RichText::new("SubDL").color(accent(self.dark)));}
-                        if !self.os_key.trim().is_empty(){ui.label(egui::RichText::new("OpenSubtitles").color(accent(self.dark)));}
+                        if self.prefs.online&&!self.key.trim().is_empty(){ui.label(egui::RichText::new("SubDL").color(accent(self.dark)));}
+                        if self.prefs.online&&!self.os_key.trim().is_empty(){ui.label(egui::RichText::new("OpenSubtitles").color(accent(self.dark)));}
                         if self.index.is_some(){ui.label(egui::RichText::new("Offline").color(accent(self.dark)));}
                     }
                 });
@@ -338,7 +379,7 @@ impl eframe::App for App {
                                 if !sub.name.is_empty()&&sub.name!=*label {ui.label(egui::RichText::new(&sub.name).weak().size(12.0));}
                             });
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
-                                let ready=!busy&&(sub.offline_id.is_none()||self.blob.is_some());
+                                let ready=!busy&&if sub.offline_id.is_some(){self.blob.is_some()}else{self.prefs.online};
                                 if ui.add_enabled(ready,egui::Button::new("Download").min_size(egui::vec2(100.0,34.0))).on_disabled_hover_text("Wait for the current task or configure the archive database.").clicked(){selected=Some(sub.clone());}
                             });
                         });
@@ -347,7 +388,7 @@ impl eframe::App for App {
                 }
             });
             if let Some(sub)=selected{
-                if let Some(path)=rfd::FileDialog::new().pick_folder(){
+                if let Some(path)=self.prefs.destination.clone().or_else(||rfd::FileDialog::new().pick_folder()){
                     let (tx,rx)=mpsc::channel();self.pending=Some(rx);self.status="Downloading…".into();
                     let key=self.os_key.clone();let blob=self.blob.clone();
                     std::thread::spawn(move||{let _=tx.send(Event::Download(download(sub,path,key.trim(),blob)));});
@@ -357,14 +398,12 @@ impl eframe::App for App {
     }
 }
 fn accent(dark:bool)->egui::Color32{if dark{egui::Color32::from_rgb(130,180,255)}else{egui::Color32::from_rgb(30,90,190)}}
-fn apply_theme(ctx:&egui::Context,dark:bool){
+fn apply_theme(ctx:&egui::Context,dark:bool,compact:bool){
+    use fluent_egui::winui::{self,FluentTheme,ThemeConfig};
+    winui::apply_theme(ctx,ThemeConfig::new(if dark{FluentTheme::Dark}else{FluentTheme::Light}).with_animations(false));
     let mut style=(*ctx.style()).clone();
-    style.visuals=if dark{egui::Visuals::dark()}else{egui::Visuals::light()};
-    style.visuals.panel_fill=if dark{egui::Color32::from_rgb(25,28,35)}else{egui::Color32::WHITE};
-    style.visuals.extreme_bg_color=if dark{egui::Color32::from_rgb(16,19,25)}else{egui::Color32::from_rgb(240,243,248)};
-    style.spacing.item_spacing=egui::vec2(10.0,8.0);
-    style.spacing.interact_size.y=34.0;
-    style.spacing.button_padding=egui::vec2(12.0,6.0);
+    style.spacing.interact_size.y=if compact{26.0}else{34.0};
+    style.spacing.item_spacing=egui::vec2(8.0,if compact{4.0}else{8.0});
     ctx.set_style(style);
 }
 fn surface(ui:&mut egui::Ui,add:impl FnOnce(&mut egui::Ui)){
@@ -385,7 +424,10 @@ fn database_picker(ui:&mut egui::Ui,label:&str,path:&mut Option<std::path::PathB
     });
 }
 fn language_name(code:&str)->&str{match code{"DE"=>"German","EN"=>"English","AR"=>"Arabic","FR"=>"French","ES"=>"Spanish","IT"=>"Italian","PT"=>"Portuguese","PL"=>"Polish",_=>code}}
+impl Drop for App {fn drop(&mut self){self.persist();self.persist_keys();}}
 fn main()->eframe::Result<()>{
-    let options=eframe::NativeOptions{viewport:egui::ViewportBuilder::default().with_inner_size([900.0,690.0]).with_min_inner_size([420.0,460.0]),..Default::default()};
+    let prefs=preferences::load();
+    let size=[prefs.window_size[0].clamp(420.0,3000.0),prefs.window_size[1].clamp(460.0,2000.0)];
+    let options=eframe::NativeOptions{viewport:egui::ViewportBuilder::default().with_inner_size(size).with_min_inner_size([420.0,460.0]),..Default::default()};
     eframe::run_native("SubHunter RS",options,Box::new(|_|Ok(Box::new(App::default()))))
 }

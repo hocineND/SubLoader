@@ -58,6 +58,29 @@ fn download(sub: Subtitle, path: std::path::PathBuf, os_key: &str, blob: Option<
     if !bytes.starts_with(b"PK") { return Err("Provider did not return a ZIP archive".into()); }
     handle_archive(&bytes, &path, &sub.name, extract_archives)
 }
+fn download_folder(base:&std::path::Path,title:&str,season:&str,episode:&str)->std::path::PathBuf{
+    let clean:String=title.chars().map(|c|if c.is_control()||matches!(c,'/'|'\\'|':'|'*'|'?'|'"'|'<'|'>'|'|'){'_'}else{c}).take(100).collect();
+    let clean=clean.trim_matches(|c|c==' '||c=='.');
+    let clean=if clean.is_empty(){"Subtitles"}else{clean};
+    let mut name=clean.to_owned();
+    if let Ok(n)=season.parse::<u32>(){name.push_str(&format!(" S{n:02}"));}
+    if let Ok(n)=episode.parse::<u32>(){if season.parse::<u32>().is_ok(){name.push_str(&format!("E{n:02}"));}else{name.push_str(&format!(" E{n:02}"));}}
+    let stem=name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    if matches!(stem.as_str(),"CON"|"PRN"|"AUX"|"NUL"|"COM1"|"COM2"|"COM3"|"COM4"|"COM5"|"COM6"|"COM7"|"COM8"|"COM9"|"LPT1"|"LPT2"|"LPT3"|"LPT4"|"LPT5"|"LPT6"|"LPT7"|"LPT8"|"LPT9"){name.insert(0,'_');}
+    base.join(name)
+}
+#[cfg(test)]
+mod folder_tests{
+    use super::*;
+    #[test]fn groups_by_title_and_season(){
+        let base=std::path::Path::new("Downloads");
+        assert_eq!(download_folder(base,"Westworld","1",""),base.join("Westworld S01"));
+        assert_eq!(download_folder(base,"Westworld","1","2"),base.join("Westworld S01E02"));
+        assert_eq!(download_folder(base,"Interstellar","",""),base.join("Interstellar"));
+        assert_eq!(download_folder(base,"../..","",""),base.join("_"));
+        assert_eq!(download_folder(base,"CON","",""),base.join("_CON"));
+    }
+}
 fn handle_archive(bytes: &[u8], folder: &std::path::Path, name: &str, extract: bool) -> Result<String,String> {
     use std::io::{Cursor,Write};
     if extract {return extract_subtitles(bytes,folder);}
@@ -235,6 +258,7 @@ struct App {
     prefs: preferences::Preferences, saved_prefs: preferences::Preferences, settings_page: usize, page: usize, saved_key: String, saved_os_key: String,
     index: Option<std::path::PathBuf>, blob: Option<std::path::PathBuf>,
     key: String, os_key: String, title: String, lang: String, season: String, episode: String,
+    result_title: String, result_season: String, result_episode: String,
     results: Vec<Subtitle>, pending: Option<Receiver<Event>>, status: String,
 }
 impl Default for App {
@@ -246,7 +270,7 @@ impl Default for App {
             settings_page:0,page:0,saved_key:key.clone(),saved_os_key:os_key.clone(),
             index:prefs.index.clone(),blob:prefs.blob.clone(),lang:prefs.language.clone(),prefs:prefs.clone(),saved_prefs:prefs,
             key,os_key,title:String::new(),season:String::new(),episode:String::new(),
-            results:vec![],pending:None,status:"Ready. Configure a local database or enable online providers.".into()}
+            result_title:String::new(),result_season:String::new(),result_episode:String::new(),results:vec![],pending:None,status:"Ready. Configure a local database or enable online providers.".into()}
     }
 }
 impl App {
@@ -379,6 +403,7 @@ impl eframe::App for App {
                     let (tx,rx)=mpsc::channel();
                     let (k,o,t,l,s,e)=(if self.prefs.online {self.key.clone()}else{String::new()},if self.prefs.online{self.os_key.clone()}else{String::new()},self.title.clone(),self.lang.clone(),self.season.clone(),self.episode.clone());
                     let index=self.index.clone();
+                    self.result_title=t.trim().to_owned();self.result_season=s.clone();self.result_episode=e.clone();
                     self.results.clear();self.result_filter.clear();self.pending=Some(rx);self.searched=true;self.status="Searching…".into();
                     std::thread::spawn(move||{let _=tx.send(Event::Search(search_all(k.trim(),o.trim(),index,t.trim(),&l,&s,&e)));});
                 }
@@ -439,7 +464,8 @@ impl eframe::App for App {
                 if let Some(path)=self.prefs.destination.clone().or_else(||rfd::FileDialog::new().pick_folder()){
                     let (tx,rx)=mpsc::channel();self.pending=Some(rx);self.status="Downloading…".into();
                     let key=self.os_key.clone();let blob=self.blob.clone();let extract_archives=self.prefs.extract_archives;
-                    std::thread::spawn(move||{let _=tx.send(Event::Download(download(sub,path,key.trim(),blob,extract_archives)));});
+                    let folder=download_folder(&path,&self.result_title,&self.result_season,&self.result_episode);
+                    std::thread::spawn(move||{let result=std::fs::create_dir_all(&folder).map_err(|e|format!("Cannot create subtitle folder: {e}")).and_then(|_|download(sub,folder,key.trim(),blob,extract_archives));let _=tx.send(Event::Download(result));});
                 }
             }
         });

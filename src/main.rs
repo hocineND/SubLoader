@@ -298,9 +298,9 @@ impl eframe::App for App {
                     ui.label(egui::RichText::new(format!("{providers} configured provider(s)")).weak().size(12.0));
                     if providers==0 && ui.link("Configure providers").clicked(){self.settings=true;}
                     if providers>0 {
-                        if !self.key.trim().is_empty(){ui.label(egui::RichText::new("SubDL").color(accent(self.dark));}
-                        if !self.os_key.trim().is_empty(){ui.label(egui::RichText::new("OpenSubtitles").color(accent(self.dark));}
-                        if self.index.is_some(){ui.label(egui::RichText::new("Offline").color(accent(self.dark));}
+                        if !self.key.trim().is_empty(){ui.label(egui::RichText::new("SubDL").color(accent(self.dark)));}
+                        if !self.os_key.trim().is_empty(){ui.label(egui::RichText::new("OpenSubtitles").color(accent(self.dark)));}
+                        if self.index.is_some(){ui.label(egui::RichText::new("Offline").color(accent(self.dark)));}
                     }
                 });
             });

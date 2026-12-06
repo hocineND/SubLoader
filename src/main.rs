@@ -41,10 +41,10 @@ fn search(key: &str, title: &str, lang: &str, season: &str, episode: &str) -> Re
     if !response.status { return Err("Provider rejected search; check API key and query".into()); }
     Ok(response.subtitles)
 }
-fn download(sub: Subtitle, path: std::path::PathBuf, os_key: &str, blob: Option<std::path::PathBuf>) -> Result<String, String> {
+fn download(sub: Subtitle, path: std::path::PathBuf, os_key: &str, blob: Option<std::path::PathBuf>, extract_archives: bool) -> Result<String, String> {
     use std::io::Read;
-    if let Some(id) = sub.offline_id { return offline::extract(&blob.ok_or("Select the archive database first")?, id, &path); }
-    if let Some(id) = sub.os_id { return download_os(os_key, id, &path); }
+    if let Some(id) = sub.offline_id { return offline::extract(&blob.ok_or("Select the archive database first")?, id, &path, extract_archives); }
+    if let Some(id) = sub.os_id { return download_os(os_key, id, &path, extract_archives); }
     let url = reqwest::Url::parse("https://dl.subdl.com").map_err(|e| e.to_string())?
         .join(&sub.url).map_err(|e| e.to_string())?;
     if url.scheme() != "https" || url.host_str() != Some("dl.subdl.com") {
@@ -56,7 +56,53 @@ fn download(sub: Subtitle, path: std::path::PathBuf, os_key: &str, blob: Option<
     response.take(25 * 1024 * 1024 + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
     if bytes.len() > 25 * 1024 * 1024 { return Err("Download exceeds 25 MiB".into()); }
     if !bytes.starts_with(b"PK") { return Err("Provider did not return a ZIP archive".into()); }
-    extract_subtitles(&bytes, &path)
+    handle_archive(&bytes, &path, &sub.name, extract_archives)
+}
+fn handle_archive(bytes: &[u8], folder: &std::path::Path, name: &str, extract: bool) -> Result<String,String> {
+    use std::io::{Cursor,Write};
+    if extract {return extract_subtitles(bytes,folder);}
+    // Validate the archive structure without decompressing or altering the original bytes.
+    zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e|format!("Invalid ZIP archive: {e}"))?;
+    let stem=std::path::Path::new(name).file_stem().and_then(|s|s.to_str()).unwrap_or("subtitle");
+    let stem:String=stem.chars().map(|c|if c.is_alphanumeric()||matches!(c,' '|'-'|'_'|'.'){c}else{'_'}).take(100).collect();
+    let stem=stem.trim_matches(|c|c=='.'||c==' ');
+    let stem=if stem.is_empty(){"subtitle"}else{stem};
+    for n in 0..1000 {
+        let filename=if n==0{format!("sub-{stem}.zip")}else{format!("sub-{stem}-{n}.zip")};
+        let path=folder.join(&filename);
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path){
+            Ok(mut file)=>{
+                if let Err(e)=file.write_all(bytes){drop(file);let _=std::fs::remove_file(&path);return Err(e.to_string());}
+                return Ok(format!("Saved original archive: {}",path.display()));
+            }
+            Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>continue,
+            Err(e)=>return Err(e.to_string()),
+        }
+    }
+    Err("Could not allocate a unique archive filename".into())
+}
+#[cfg(test)]
+mod archive_tests {
+    use super::*;
+    use std::io::{Cursor,Write};
+    #[test]
+    fn original_archive_is_preserved_and_extraction_is_optional(){
+        let folder=std::env::temp_dir().join(format!("subhunter-archive-test-{}",std::process::id()));
+        let _=std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut writer=zip::ZipWriter::new(Cursor::new(Vec::new()));
+        writer.start_file("sample.srt",zip::write::SimpleFileOptions::default()).unwrap();
+        writer.write_all(b"1\n00:00:00,000 --> 00:00:01,000\nHello\n").unwrap();
+        let bytes=writer.finish().unwrap().into_inner();
+        handle_archive(&bytes,&folder,"sample.zip",false).unwrap();
+        assert_eq!(std::fs::read(folder.join("sub-sample.zip")).unwrap(),bytes);
+        handle_archive(&bytes,&folder,"sample.zip",false).unwrap();
+        assert!(folder.join("sub-sample-1.zip").exists());
+        assert!(!folder.join("sub-sample.srt").exists());
+        handle_archive(&bytes,&folder,"sample.zip",true).unwrap();
+        assert!(folder.join("sub-sample.srt").exists());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 }
 fn extract_subtitles(bytes: &[u8], folder: &std::path::Path) -> Result<String, String> {
     use std::io::{Cursor, Read, Write};
@@ -150,7 +196,7 @@ fn search_all(subdl: &str, os: &str, index: Option<std::path::PathBuf>, title: &
     if successes == 0 { Err(if warning.is_empty() { "No provider configured".into() } else { warning }) }
     else { Ok((results,warning)) }
 }
-fn download_os(key: &str, id: u64, folder: &std::path::Path) -> Result<String, String> {
+fn download_os(key: &str, id: u64, folder: &std::path::Path, extract_archives: bool) -> Result<String, String> {
     use std::io::{Read, Write};
     if key.trim().is_empty() { return Err("OpenSubtitles API key required".into()); }
     let c = os_client()?;
@@ -171,7 +217,7 @@ fn download_os(key: &str, id: u64, folder: &std::path::Path) -> Result<String, S
     let mut data = Vec::new();
     response.take(4*1024*1024+1).read_to_end(&mut data).map_err(|_| "File read failed".to_owned())?;
     if data.len()>4*1024*1024 || data.is_empty() { return Err("Invalid subtitle file size".into()); }
-    if data.starts_with(b"PK") { return extract_subtitles(&data,folder); }
+    if data.starts_with(b"PK") { return handle_archive(&data,folder,&format!("opensubtitles-{id}"),extract_archives); }
     if !data.windows(3).any(|w| w == b"-->") { return Err("Response does not look like SRT".into()); }
     for n in 0..1000 {
         let name = format!("opensubtitles-{id}-{n}.srt");
@@ -292,7 +338,7 @@ impl eframe::App for App {
                                 0=>{ui.heading("General");ui.checkbox(&mut self.prefs.online,"Enable online providers");ui.label("Online searches are opt-in. Local database access works offline.");ui.hyperlink_to("Check for updates","https://github.com/hocineND/SubHunter-RS/releases");}
                                 1=>{ui.heading("Appearance");ui.horizontal(|ui|{for t in ["System","Light","Dark"]{if ui.selectable_value(&mut self.prefs.theme,t.into(),t).changed(){self.styled=false;}}});if ui.checkbox(&mut self.prefs.compact,"Compact controls").changed(){self.styled=false;}}
                                 2=>{ui.heading("Providers");ui.checkbox(&mut self.prefs.online,"Enable online search");ui.label("SubDL API key");ui.add(egui::TextEdit::singleline(&mut self.key).password(true).hint_text("API key").desired_width(f32::INFINITY));ui.hyperlink_to("Get a SubDL key","https://subdl.com/panel/api");ui.label("OpenSubtitles API key");ui.add(egui::TextEdit::singleline(&mut self.os_key).password(true).hint_text("API key").desired_width(f32::INFINITY));ui.hyperlink_to("Get an OpenSubtitles key","https://www.opensubtitles.com/");if ui.button("Save credentials").clicked(){self.persist_keys();}ui.label("Windows Credential Manager; no plaintext keys in settings.json.");}
-                                3=>{ui.heading("Downloads");ui.label("Default destination (optional)");if ui.button("Choose folder").clicked(){if let Some(p)=rfd::FileDialog::new().pick_folder(){self.prefs.destination=Some(p);}}if ui.button("Ask every time").clicked(){self.prefs.destination=None;}ui.label(self.prefs.destination.as_ref().map(|p|p.display().to_string()).unwrap_or("Ask every time".into()));}
+                                3=>{ui.heading("Downloads");ui.label("Archive handling");ui.radio_value(&mut self.prefs.extract_archives,true,"Extract subtitle files automatically");ui.radio_value(&mut self.prefs.extract_archives,false,"Keep original ZIP archive");ui.label("Already uncompressed subtitles are saved directly in either mode.");ui.separator();ui.label("Default destination (optional)");if ui.button("Choose folder").clicked(){if let Some(p)=rfd::FileDialog::new().pick_folder(){self.prefs.destination=Some(p);}}if ui.button("Ask every time").clicked(){self.prefs.destination=None;}ui.label(self.prefs.destination.as_ref().map(|p|p.display().to_string()).unwrap_or("Ask every time".into()));}
                                 4=>{ui.heading("Offline library");database_picker(ui,"Search index",&mut self.index);database_picker(ui,"Archive database",&mut self.blob);ui.label("Read-only access. Select subtitles.db and opensubs.db.");}
                                 5=>{ui.heading("Advanced");ui.label("Local data only. No telemetry or background service.");ui.label("Network timeout: 30 seconds. Archive safety limits enabled.");}
                                 _=>{ui.heading("SubHunter RS");ui.label(format!("Version {}",env!("CARGO_PKG_VERSION")));ui.label("Native Rust • Fluent-egui • SQLite • GPL-3.0");ui.hyperlink_to("Source code","https://github.com/hocineND/SubHunter-RS");ui.hyperlink_to("Report an issue","https://github.com/hocineND/SubHunter-RS/issues");ui.hyperlink_to("Fluent-egui","https://github.com/laststudio/fluent-egui");}
@@ -392,8 +438,8 @@ impl eframe::App for App {
             if let Some(sub)=selected{
                 if let Some(path)=self.prefs.destination.clone().or_else(||rfd::FileDialog::new().pick_folder()){
                     let (tx,rx)=mpsc::channel();self.pending=Some(rx);self.status="Downloading…".into();
-                    let key=self.os_key.clone();let blob=self.blob.clone();
-                    std::thread::spawn(move||{let _=tx.send(Event::Download(download(sub,path,key.trim(),blob)));});
+                    let key=self.os_key.clone();let blob=self.blob.clone();let extract_archives=self.prefs.extract_archives;
+                    std::thread::spawn(move||{let _=tx.send(Event::Download(download(sub,path,key.trim(),blob,extract_archives)));});
                 }
             }
         });

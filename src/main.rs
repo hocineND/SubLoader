@@ -47,8 +47,43 @@ fn download(sub: Subtitle, path: std::path::PathBuf) -> Result<String, String> {
     response.take(25 * 1024 * 1024 + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
     if bytes.len() > 25 * 1024 * 1024 { return Err("Download exceeds 25 MiB".into()); }
     if !bytes.starts_with(b"PK") { return Err("Provider did not return a ZIP archive".into()); }
-    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
-    Ok(format!("Saved {}", path.display()))
+    extract_subtitles(&bytes, &path)
+}
+fn extract_subtitles(bytes: &[u8], folder: &std::path::Path) -> Result<String, String> {
+    use std::io::{Cursor, Read, Write};
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    if archive.len() > 2000 { return Err("Too many archive entries".into()); }
+    let mut count = 0;
+    let mut total = 0usize;
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
+        if entry.is_dir() { continue; }
+        let Some(safe) = entry.enclosed_name() else { continue; };
+        let Some(name) = safe.file_name().and_then(|n| n.to_str()) else { continue; };
+        let extension = std::path::Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        if !matches!(extension.as_str(), "srt" | "ass" | "ssa" | "vtt" | "sub") { continue; }
+        let mut data = Vec::new();
+        (&mut entry).take(4 * 1024 * 1024 + 1).read_to_end(&mut data).map_err(|e| e.to_string())?;
+        if data.len() > 4 * 1024 * 1024 { return Err("Subtitle exceeds 4 MiB".into()); }
+        total += data.len();
+        if total > 32 * 1024 * 1024 { return Err("Extracted subtitles exceed 32 MiB".into()); }
+        let stem = std::path::Path::new(name).file_stem().and_then(|s| s.to_str()).unwrap_or("subtitle");
+        let stem: String = stem.chars().map(|c| if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.') { c } else { '_' }).take(100).collect();
+        let stem = stem.trim_matches(|c| c == '.' || c == ' ');
+        // Prefix avoids Windows reserved device names; create_new never overwrites.
+        let mut saved = false;
+        for suffix in 0..1000 {
+            let filename = if suffix == 0 { format!("sub-{stem}.{extension}") } else { format!("sub-{stem}-{suffix}.{extension}") };
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(folder.join(filename)) {
+                Ok(mut file) => { file.write_all(&data).map_err(|e| e.to_string())?; count += 1; saved = true; break; }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        if !saved { return Err("Could not allocate a unique filename".into()); }
+    }
+    if count == 0 { return Err("No supported subtitle files in archive".into()); }
+    Ok(format!("Saved {count} subtitle(s) to {}", folder.display()))
 }
 struct App {
     key: String, title: String, lang: String, season: String, episode: String,
@@ -106,14 +141,14 @@ impl eframe::App for App {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 for sub in &self.results {
                     ui.horizontal_wrapped(|ui| {
-                        if ui.add_enabled(self.pending.is_none(), egui::Button::new("Save ZIP")).clicked() { selected = Some(sub.clone()); }
+                        if ui.add_enabled(self.pending.is_none(), egui::Button::new("Download subtitles")).clicked() { selected = Some(sub.clone()); }
                         ui.label(if sub.release_name.is_empty() { &sub.name } else { &sub.release_name });
                     });
                     ui.separator();
                 }
             });
             if let Some(sub) = selected {
-                if let Some(path) = rfd::FileDialog::new().set_file_name("subtitle.zip").add_filter("ZIP archive", &["zip"]).save_file() {
+                if let Some(path) = rfd::FileDialog::new().pick_folder() {
                     let (tx,rx) = mpsc::channel(); self.pending = Some(rx); self.status = "Downloading...".into();
                     std::thread::spawn(move || { let _ = tx.send(Event::Download(download(sub,path))); });
                 }

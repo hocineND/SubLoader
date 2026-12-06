@@ -9,7 +9,10 @@ struct Subtitle {
     release_name: String,
     #[serde(default)]
     name: String,
+    #[serde(default)]
     url: String,
+    #[serde(default)]
+    os_id: Option<u64>,
 }
 #[derive(Deserialize)]
 struct SearchResponse {
@@ -17,7 +20,7 @@ struct SearchResponse {
     #[serde(default)]
     subtitles: Vec<Subtitle>,
 }
-enum Event { Search(Result<Vec<Subtitle>, String>), Download(Result<String, String>) }
+enum Event { Search(Result<(Vec<Subtitle>, String), String>), Download(Result<String, String>) }
 fn client() -> Result<Client, String> {
     Client::builder().timeout(Duration::from_secs(30)).build().map_err(|e| e.to_string())
 }
@@ -34,8 +37,9 @@ fn search(key: &str, title: &str, lang: &str, season: &str, episode: &str) -> Re
     if !response.status { return Err("Provider rejected search; check API key and query".into()); }
     Ok(response.subtitles)
 }
-fn download(sub: Subtitle, path: std::path::PathBuf) -> Result<String, String> {
+fn download(sub: Subtitle, path: std::path::PathBuf, os_key: &str) -> Result<String, String> {
     use std::io::Read;
+    if let Some(id) = sub.os_id { return download_os(os_key, id, &path); }
     let url = reqwest::Url::parse("https://dl.subdl.com").map_err(|e| e.to_string())?
         .join(&sub.url).map_err(|e| e.to_string())?;
     if url.scheme() != "https" || url.host_str() != Some("dl.subdl.com") {
@@ -85,14 +89,103 @@ fn extract_subtitles(bytes: &[u8], folder: &std::path::Path) -> Result<String, S
     if count == 0 { return Err("No supported subtitle files in archive".into()); }
     Ok(format!("Saved {count} subtitle(s) to {}", folder.display()))
 }
+
+#[derive(Deserialize)]
+struct OsResponse { data: Vec<OsItem> }
+#[derive(Deserialize)]
+struct OsItem { attributes: OsAttributes }
+#[derive(Deserialize)]
+struct OsAttributes { #[serde(default)] release: String, files: Vec<OsFile> }
+#[derive(Deserialize)]
+struct OsFile { file_id: u64, #[serde(default)] file_name: String }
+#[derive(Deserialize)]
+struct OsDownload { link: String }
+#[derive(serde::Serialize)]
+struct OsDownloadRequest { file_id: u64 }
+fn os_client() -> Result<Client, String> {
+    Client::builder().user_agent("SubHunter-RS v0.3.0")
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(30)).build().map_err(|_| "OpenSubtitles client failed".into())
+}
+fn search_os(key: &str, title: &str, lang: &str, season: &str, episode: &str) -> Result<Vec<Subtitle>, String> {
+    let c = os_client()?;
+    let language = lang.to_ascii_lowercase();
+    let mut q = c.get("https://api.opensubtitles.com/api/v1/subtitles")
+        .header("Api-Key", key).query(&[("query", title), ("languages", language.as_str())]);
+    if !season.is_empty() { q = q.query(&[("season_number", season)]); }
+    if !episode.is_empty() { q = q.query(&[("episode_number", episode)]); }
+    let response = q.send().map_err(|_| "OpenSubtitles request failed".to_owned())?;
+    if !response.status().is_success() { return Err(format!("OpenSubtitles HTTP {}", response.status())); }
+    let response = response.json::<OsResponse>().map_err(|_| "Invalid OpenSubtitles response".to_owned())?;
+    Ok(response.data.into_iter().flat_map(|item| {
+        let release = item.attributes.release;
+        item.attributes.files.into_iter().map(move |file| Subtitle {
+            release_name: release.clone(), name: file.file_name, url: String::new(), os_id: Some(file.file_id)
+        })
+    }).collect())
+}
+fn search_all(subdl: &str, os: &str, title: &str, lang: &str, season: &str, episode: &str) -> Result<(Vec<Subtitle>, String), String> {
+    let mut results = Vec::new();
+    let mut errors = Vec::new();
+    let mut successes = 0;
+    std::thread::scope(|scope| {
+        let a = scope.spawn(|| if subdl.is_empty() { None } else { Some(search(subdl,title,lang,season,episode)) });
+        let b = scope.spawn(|| if os.is_empty() { None } else { Some(search_os(os,title,lang,season,episode)) });
+        for (name, outcome) in [("SubDL",a.join()),("OpenSubtitles",b.join())] {
+            match outcome {
+                Ok(Some(Ok(mut rows))) => { successes += 1; results.append(&mut rows); }
+                Ok(Some(Err(e))) => errors.push(format!("{name}: {e}")),
+                Err(_) => errors.push(format!("{name}: worker failed")),
+                Ok(None) => {}
+            }
+        }
+    });
+    let warning = errors.join("; ");
+    if successes == 0 { Err(if warning.is_empty() { "No provider configured".into() } else { warning }) }
+    else { Ok((results,warning)) }
+}
+fn download_os(key: &str, id: u64, folder: &std::path::Path) -> Result<String, String> {
+    use std::io::{Read, Write};
+    if key.trim().is_empty() { return Err("OpenSubtitles API key required".into()); }
+    let c = os_client()?;
+    let response = c.post("https://api.opensubtitles.com/api/v1/download")
+        .header("Api-Key",key).json(&OsDownloadRequest { file_id: id }).send()
+        .map_err(|_| "OpenSubtitles download request failed".to_owned())?;
+    if !response.status().is_success() { return Err(format!("OpenSubtitles HTTP {}",response.status())); }
+    let info = response.json::<OsDownload>().map_err(|_| "Invalid download response".to_owned())?;
+    let url = reqwest::Url::parse(&info.link).map_err(|_| "Invalid download link".to_owned())?;
+    let allowed = |u: &reqwest::Url| u.scheme() == "https" && u.host_str().is_some_and(|h| h == "opensubtitles.com" || h.ends_with(".opensubtitles.com") || h == "opensubtitles.org" || h.ends_with(".opensubtitles.org"));
+    if !allowed(&url) { return Err("Unexpected OpenSubtitles download host".into()); }
+    // Never forward API credentials to the file host.
+    let file_client = Client::builder().timeout(Duration::from_secs(30)).redirect(reqwest::redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() >= 5 || !allowed(attempt.url()) { attempt.error("Unexpected redirect") } else { attempt.follow() }
+    })).build().map_err(|_| "Download client failed".to_owned())?;
+    let response = file_client.get(url).send().map_err(|_| "Subtitle file request failed".to_owned())?
+        .error_for_status().map_err(|_| "Subtitle file HTTP error".to_owned())?;
+    let mut data = Vec::new();
+    response.take(4*1024*1024+1).read_to_end(&mut data).map_err(|_| "File read failed".to_owned())?;
+    if data.len()>4*1024*1024 || data.is_empty() { return Err("Invalid subtitle file size".into()); }
+    if data.starts_with(b"PK") { return extract_subtitles(&data,folder); }
+    if !data.windows(3).any(|w| w == b"-->") { return Err("Response does not look like SRT".into()); }
+    for n in 0..1000 {
+        let name = format!("opensubtitles-{id}-{n}.srt");
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(folder.join(&name)) {
+            Ok(mut file) => { file.write_all(&data).map_err(|e| e.to_string())?; return Ok(format!("Saved {name}")); }
+            Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Err("Could not allocate filename".into())
+}
+
 struct App {
-    key: String, title: String, lang: String, season: String, episode: String,
+    key: String, os_key: String, title: String, lang: String, season: String, episode: String,
     results: Vec<Subtitle>, pending: Option<Receiver<Event>>, status: String,
 }
 impl Default for App {
-    fn default() -> Self { Self { key: String::new(), title: String::new(), lang: "DE".into(),
+    fn default() -> Self { Self { key: String::new(), os_key: String::new(), title: String::new(), lang: "DE".into(),
         season: String::new(), episode: String::new(), results: vec![], pending: None,
-        status: "Enter a SubDL API key and a title.".into() } }
+        status: "Enter at least one provider API key and a title.".into() } }
 }
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
@@ -101,7 +194,7 @@ impl eframe::App for App {
                 Ok(event) => {
                     self.pending = None;
                     match event {
-                        Event::Search(Ok(v)) => { self.status = format!("{} results", v.len()); self.results = v; }
+                        Event::Search(Ok((v,w))) => { self.status = format!("{} results. {}", v.len(), w); self.results = v; }
                         Event::Download(Ok(s)) => self.status = s,
                         Event::Search(Err(e)) | Event::Download(Err(e)) => self.status = e,
                     }
@@ -113,7 +206,9 @@ impl eframe::App for App {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.heading("SubHunter RS");
             ui.horizontal(|ui| { ui.label("SubDL API key"); ui.add(egui::TextEdit::singleline(&mut self.key).password(true)); });
-            ui.hyperlink_to("Get an API key", "https://subdl.com/");
+            ui.hyperlink_to("SubDL API key", "https://subdl.com/");
+            ui.horizontal(|ui| { ui.label("OpenSubtitles API key"); ui.add(egui::TextEdit::singleline(&mut self.os_key).password(true)); });
+            ui.hyperlink_to("OpenSubtitles API key", "https://www.opensubtitles.com/");
             ui.add_space(8.0);
             ui.horizontal(|ui| { ui.label("Title"); ui.text_edit_singleline(&mut self.title); });
             ui.horizontal(|ui| {
@@ -127,13 +222,13 @@ impl eframe::App for App {
                 ui.label("Season"); ui.add(egui::TextEdit::singleline(&mut self.season).desired_width(45.0));
                 ui.label("Episode"); ui.add(egui::TextEdit::singleline(&mut self.episode).desired_width(45.0));
             });
-            let valid = !self.key.trim().is_empty() && !self.title.trim().is_empty() &&
+            let valid = (!self.key.trim().is_empty() || !self.os_key.trim().is_empty()) && !self.title.trim().is_empty() &&
                 [&self.season, &self.episode].iter().all(|v| v.is_empty() || v.parse::<u32>().is_ok());
             if ui.add_enabled(valid && self.pending.is_none(), egui::Button::new("Search subtitles")).clicked() {
                 let (tx, rx) = mpsc::channel();
-                let (k,t,l,s,e) = (self.key.clone(),self.title.clone(),self.lang.clone(),self.season.clone(),self.episode.clone());
+                let (k,o,t,l,s,e) = (self.key.clone(),self.os_key.clone(),self.title.clone(),self.lang.clone(),self.season.clone(),self.episode.clone());
                 self.results.clear(); self.pending = Some(rx); self.status = "Searching...".into();
-                std::thread::spawn(move || { let _ = tx.send(Event::Search(search(k.trim(),t.trim(),&l,&s,&e))); });
+                std::thread::spawn(move || { let _ = tx.send(Event::Search(search_all(k.trim(),o.trim(),t.trim(),&l,&s,&e))); });
             }
             ui.label(&self.status);
             ui.separator();
@@ -142,6 +237,7 @@ impl eframe::App for App {
                 for sub in &self.results {
                     ui.horizontal_wrapped(|ui| {
                         if ui.add_enabled(self.pending.is_none(), egui::Button::new("Download subtitles")).clicked() { selected = Some(sub.clone()); }
+                        ui.label(if sub.os_id.is_some() { "OpenSubtitles" } else { "SubDL" });
                         ui.label(if sub.release_name.is_empty() { &sub.name } else { &sub.release_name });
                     });
                     ui.separator();
@@ -150,7 +246,8 @@ impl eframe::App for App {
             if let Some(sub) = selected {
                 if let Some(path) = rfd::FileDialog::new().pick_folder() {
                     let (tx,rx) = mpsc::channel(); self.pending = Some(rx); self.status = "Downloading...".into();
-                    std::thread::spawn(move || { let _ = tx.send(Event::Download(download(sub,path))); });
+                    let key = self.os_key.clone();
+                    std::thread::spawn(move || { let _ = tx.send(Event::Download(download(sub,path,key.trim()))); });
                 }
             }
         });

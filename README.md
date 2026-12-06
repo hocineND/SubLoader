@@ -26,3 +26,7 @@ Obtain the metadata index `subtitles.db` (schema documented by [opensubs-db-sear
 ## Interface refresh (v0.5.0)
 
 Search-first layout, separate provider settings, dark/light themes, larger controls, result filtering and scrollable result cards. Settings are still session-only. Visual and touch testing on Windows is pending.
+
+## Fluent and local-first (v0.6.0)
+
+Fluent-egui 0.1.1 with eframe 0.35. Online searches are opt-in. Preferences are stored locally under APPDATA/SubHunter-RS/settings.json and Windows provider credentials use Windows Credential Manager. Save credentials in Settings > Providers. The local library remains read-only. System/light/dark themes, compact controls, remembered window size and default download folder are supported. This iteration requires compilation and Windows runtime validation. History, batch downloads, preview, icons and custom title bar are not yet implemented.

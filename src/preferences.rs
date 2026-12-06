@@ -1,0 +1,40 @@
+use serde::{Deserialize,Serialize};
+use std::path::PathBuf;
+#[derive(Clone,Debug,PartialEq,Serialize,Deserialize)]
+#[serde(default)]
+pub struct Preferences {
+    pub theme:String, pub compact:bool, pub language:String,
+    pub index:Option<PathBuf>, pub blob:Option<PathBuf>, pub destination:Option<PathBuf>,
+    pub online:bool, pub window_size:[f32;2],
+}
+impl Default for Preferences {
+    fn default()->Self {Self{theme:"System".into(),compact:false,language:"DE".into(),index:None,blob:None,destination:None,online:false,window_size:[900.0,690.0]}}
+}
+fn path()->Result<PathBuf,String>{
+    let base=std::env::var_os("APPDATA").or_else(||std::env::var_os("XDG_CONFIG_HOME")).map(PathBuf::from).or_else(||std::env::var_os("HOME").map(|p|PathBuf::from(p).join(".config"))).ok_or("No local configuration directory")?;
+    Ok(base.join("SubHunter-RS").join("settings.json"))
+}
+pub fn load()->Preferences{path().ok().and_then(|p|std::fs::read(p).ok()).and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default()}
+pub fn save(p:&Preferences)->Result<(),String>{
+    let path=path()?;std::fs::create_dir_all(path.parent().ok_or("Invalid config path")?).map_err(|e|e.to_string())?;
+    let bytes=serde_json::to_vec_pretty(p).map_err(|e|e.to_string())?;
+    let temp=path.with_extension("tmp");
+    std::fs::write(&temp,bytes).map_err(|e|e.to_string())?;
+    std::fs::rename(temp,path).map_err(|e|e.to_string())
+}
+#[cfg(windows)]
+pub fn load_key(provider:&str)->String{keyring::Entry::new("SubHunter-RS",provider).and_then(|e|e.get_password()).unwrap_or_default()}
+#[cfg(not(windows))]
+pub fn load_key(_: &str)->String{String::new()}
+#[cfg(windows)]
+pub fn save_key(provider:&str,key:&str)->Result<(),String>{
+    let e=keyring::Entry::new("SubHunter-RS",provider).map_err(|e|e.to_string())?;
+    if key.is_empty(){match e.delete_credential(){Ok(())|Err(keyring::Error::NoEntry)=>Ok(()),Err(e)=>Err(e.to_string())}}
+    else{e.set_password(key).map_err(|e|e.to_string())}
+}
+#[cfg(not(windows))]
+pub fn save_key(_: &str,_:&str)->Result<(),String>{Err("Persistent credentials are only supported on Windows".into())}
+#[cfg(test)]
+mod tests{
+    #[test]fn config_contains_no_secrets(){let p=super::Preferences::default();let s=serde_json::to_string(&p).unwrap();assert!(!s.contains("api_key"));assert_eq!(serde_json::from_str::<super::Preferences>(&s).unwrap(),p);}
+}

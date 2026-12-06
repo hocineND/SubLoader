@@ -243,6 +243,8 @@ impl eframe::App for App {
             apply_theme(ctx,self.dark,self.prefs.compact);
             self.styled=true;
         }
+        let theme=if self.dark {egui::Theme::Dark} else {egui::Theme::Light};
+        root.set_style(ctx.style_of(theme));
         let busy=self.pending.is_some();
         let providers=usize::from(self.prefs.online&&!self.key.trim().is_empty())+usize::from(self.prefs.online&&!self.os_key.trim().is_empty())+usize::from(self.index.is_some());
         egui::Panel::top("navigation").frame(egui::Frame::default().fill(ctx.style_of(if self.dark {egui::Theme::Dark} else {egui::Theme::Light}).visuals.panel_fill).inner_margin(egui::Margin::symmetric(22,14))).show(root,|ui|{
@@ -263,7 +265,7 @@ impl eframe::App for App {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{ui.label(egui::RichText::new(env!("CARGO_PKG_VERSION")).weak().size(12.0));});
             });
         });
-        egui::Panel::left("sidebar").resizable(false).default_size(148.0).show(root,|ui|{
+        egui::Panel::left("sidebar").resizable(false).default_size(148.0).frame(egui::Frame::default().fill(ctx.style_of(theme).visuals.panel_fill).inner_margin(egui::Margin::same(10))).show(root,|ui|{
             ui.add_space(12.0);
             for (i,label) in ["Search","Library","Settings"].iter().enumerate(){
                 if ui.selectable_label(if self.settings {i==2}else{self.page==i},*label).clicked(){
@@ -289,7 +291,7 @@ impl eframe::App for App {
                             match self.settings_page{
                                 0=>{ui.heading("General");ui.checkbox(&mut self.prefs.online,"Enable online providers");ui.label("Online searches are opt-in. Local database access works offline.");ui.hyperlink_to("Check for updates","https://github.com/hocineND/SubHunter-RS/releases");}
                                 1=>{ui.heading("Appearance");ui.horizontal(|ui|{for t in ["System","Light","Dark"]{if ui.selectable_value(&mut self.prefs.theme,t.into(),t).changed(){self.styled=false;}}});if ui.checkbox(&mut self.prefs.compact,"Compact controls").changed(){self.styled=false;}}
-                                2=>{ui.heading("Providers");ui.checkbox(&mut self.prefs.online,"Enable online search");ui.label("SubDL API key");ui.add(egui::TextEdit::singleline(&mut self.key).password(true).hint_text("API key").desired_width(f32::INFINITY));ui.hyperlink_to("Get a SubDL key","https://subdl.com/");ui.label("OpenSubtitles API key");ui.add(egui::TextEdit::singleline(&mut self.os_key).password(true).hint_text("API key").desired_width(f32::INFINITY));ui.hyperlink_to("Get an OpenSubtitles key","https://www.opensubtitles.com/");if ui.button("Save credentials").clicked(){self.persist_keys();}ui.label("Windows Credential Manager; no plaintext keys in settings.json.");}
+                                2=>{ui.heading("Providers");ui.checkbox(&mut self.prefs.online,"Enable online search");ui.label("SubDL API key");ui.add(egui::TextEdit::singleline(&mut self.key).password(true).hint_text("API key").desired_width(f32::INFINITY));ui.hyperlink_to("Get a SubDL key","https://subdl.com/panel/api");ui.label("OpenSubtitles API key");ui.add(egui::TextEdit::singleline(&mut self.os_key).password(true).hint_text("API key").desired_width(f32::INFINITY));ui.hyperlink_to("Get an OpenSubtitles key","https://www.opensubtitles.com/");if ui.button("Save credentials").clicked(){self.persist_keys();}ui.label("Windows Credential Manager; no plaintext keys in settings.json.");}
                                 3=>{ui.heading("Downloads");ui.label("Default destination (optional)");if ui.button("Choose folder").clicked(){if let Some(p)=rfd::FileDialog::new().pick_folder(){self.prefs.destination=Some(p);}}if ui.button("Ask every time").clicked(){self.prefs.destination=None;}ui.label(self.prefs.destination.as_ref().map(|p|p.display().to_string()).unwrap_or("Ask every time".into()));}
                                 4=>{ui.heading("Offline library");database_picker(ui,"Search index",&mut self.index);database_picker(ui,"Archive database",&mut self.blob);ui.label("Read-only access. Select subtitles.db and opensubs.db.");}
                                 5=>{ui.heading("Advanced");ui.label("Local data only. No telemetry or background service.");ui.label("Network timeout: 30 seconds. Archive safety limits enabled.");}
@@ -337,7 +339,7 @@ impl eframe::App for App {
                 ui.add_space(7.0);
                 ui.horizontal_wrapped(|ui|{
                     ui.label(egui::RichText::new(format!("{providers} configured provider(s)")).weak().size(12.0));
-                    if providers==0 && ui.link("Configure providers").clicked(){self.settings=true;}
+                    if ui.link("Configure providers").clicked(){self.settings_page=2;self.settings=true;}
                     if providers>0 {
                         if self.prefs.online&&!self.key.trim().is_empty(){ui.label(egui::RichText::new("SubDL").color(accent(self.dark)));}
                         if self.prefs.online&&!self.os_key.trim().is_empty(){ui.label(egui::RichText::new("OpenSubtitles").color(accent(self.dark)));}
@@ -403,6 +405,13 @@ fn apply_theme(ctx:&egui::Context,dark:bool,compact:bool){
     winui::apply_theme(ctx,ThemeConfig::new(if dark{FluentTheme::Dark}else{FluentTheme::Light}).with_animations(false));
     let theme=if dark {egui::Theme::Dark} else {egui::Theme::Light};
     let mut style=(*ctx.style_of(theme)).clone();
+    // Fluent provides widget styling; enforce opaque, consistent application surfaces.
+    style.visuals.dark_mode=dark;
+    style.visuals.panel_fill=if dark {egui::Color32::from_rgb(32,32,32)} else {egui::Color32::WHITE};
+    style.visuals.extreme_bg_color=if dark {egui::Color32::from_rgb(25,25,25)} else {egui::Color32::from_rgb(250,250,250)};
+    style.visuals.window_fill=style.visuals.panel_fill;
+    style.visuals.override_text_color=Some(if dark {egui::Color32::from_rgb(240,240,240)} else {egui::Color32::from_rgb(27,27,27)});
+    ctx.set_theme(theme);
     style.spacing.interact_size.y=if compact{26.0}else{34.0};
     style.spacing.item_spacing=egui::vec2(8.0,if compact{4.0}else{8.0});
     ctx.set_style_of(theme,style);

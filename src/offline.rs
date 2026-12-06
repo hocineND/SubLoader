@@ -31,10 +31,10 @@ pub fn search(index: &Path, title: &str, lang: &str, season: &str, episode: &str
     }).map_err(|e|e.to_string())?;
     rows.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())
 }
-pub fn extract(blob: &Path,id:i64,folder:&Path)->Result<String,String>{
+pub fn extract(blob: &Path,id:i64,folder:&Path,extract_archives:bool)->Result<String,String>{
     let c=open(blob)?;
     let data:Vec<u8>=c.query_row("SELECT file FROM subz WHERE num=?1 AND length(file)<=26214400",params![id],|r|r.get(0)).map_err(|e|format!("Subtitle archive unavailable: {e}"))?;
-    crate::extract_subtitles(&data,folder)
+    crate::handle_archive(&data,folder,&format!("offline-{id}"),extract_archives)
 }
 #[cfg(test)]
 mod tests {

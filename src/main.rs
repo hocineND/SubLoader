@@ -254,7 +254,7 @@ fn download_os(key: &str, id: u64, folder: &std::path::Path, extract_archives: b
 }
 
 struct App {
-    settings: bool, dark: bool, styled: bool, searched: bool, result_filter: String,
+    settings: bool, sidebar_collapsed: bool, compact_results: bool, dark: bool, styled: bool, searched: bool, result_filter: String,
     prefs: preferences::Preferences, saved_prefs: preferences::Preferences, settings_page: usize, page: usize, saved_key: String, saved_os_key: String,
     index: Option<std::path::PathBuf>, blob: Option<std::path::PathBuf>,
     key: String, os_key: String, title: String, lang: String, season: String, episode: String,
@@ -266,7 +266,7 @@ impl Default for App {
         let prefs=preferences::load();
         let key=preferences::load_key("SubDL");
         let os_key=preferences::load_key("OpenSubtitles");
-        Self {settings:false,dark:prefs.theme!="Light",styled:false,searched:false,result_filter:String::new(),
+        Self {settings:false,sidebar_collapsed:false,compact_results:false,dark:prefs.theme!="Light",styled:false,searched:false,result_filter:String::new(),
             settings_page:0,page:0,saved_key:key.clone(),saved_os_key:os_key.clone(),
             index:prefs.index.clone(),blob:prefs.blob.clone(),lang:prefs.language.clone(),prefs:prefs.clone(),saved_prefs:prefs,
             key,os_key,title:String::new(),season:String::new(),episode:String::new(),
@@ -335,16 +335,21 @@ impl eframe::App for App {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{ui.label(egui::RichText::new(env!("CARGO_PKG_VERSION")).weak().size(12.0));});
             });
         });
-        egui::Panel::left("sidebar").resizable(false).default_size(148.0).frame(egui::Frame::default().fill(ctx.style_of(theme).visuals.panel_fill).inner_margin(egui::Margin::same(10))).show(root,|ui|{
-            ui.add_space(12.0);
-            for (i,label) in ["Search","Library","Settings"].iter().enumerate(){
-                if ui.selectable_label(if self.settings {i==2}else{self.page==i},*label).clicked(){
+        let sidebar_width=if self.sidebar_collapsed{56.0}else{166.0};
+        egui::Panel::left("sidebar").resizable(false).default_size(sidebar_width).size_range(sidebar_width..=sidebar_width).frame(egui::Frame::default().fill(ctx.style_of(theme).visuals.panel_fill).inner_margin(egui::Margin::same(10))).show(root,|ui|{
+            if icon_button(ui,"menu",None,false,38.0,"Toggle navigation").clicked(){self.sidebar_collapsed=!self.sidebar_collapsed;}
+            ui.add_space(8.0);
+            for (i,label,icon) in [(0,"Search","search"),(1,"Library","library"),(3,"Tools","tools"),(2,"Settings","settings")]{
+                let selected=if self.settings {i==2}else{self.page==i};
+                let label_text=if self.sidebar_collapsed{None}else{Some(label)};
+                if icon_button(ui,icon,label_text,selected,ui.available_width(),label).clicked(){
                     if self.settings && i!=2 {self.persist_keys();}
-                    self.settings=i==2;if i<2{self.page=i;}
+                    self.settings=i==2;if i!=2{self.page=i;}
                 }
             }
             ui.add_space(14.0);ui.separator();
-            ui.label(if self.prefs.online {"Local + online"}else{"Local only"});
+            if !self.sidebar_collapsed{ui.label(if self.prefs.online {"Local + online"}else{"Local only"});}
+
         });
         egui::CentralPanel::default().frame(egui::Frame::default().fill(ctx.style_of(if self.dark {egui::Theme::Dark} else {egui::Theme::Light}).visuals.extreme_bg_color).inner_margin(egui::Margin::same(22))).show(root, |ui| {
             if self.settings {
@@ -370,6 +375,12 @@ impl eframe::App for App {
                         });
                     });
                 });
+                return;
+            }
+            if self.page==3 {
+                ui.heading("Subtitle tools");
+                ui.label("The workspace for subtitle editing and processing.");
+                surface(ui,|ui|{ui.label("Timing correction, encoding conversion and bilingual subtitles are planned for the next stage. No tools are installed yet.");});
                 return;
             }
             if self.page==1 {
@@ -422,6 +433,8 @@ impl eframe::App for App {
             ui.horizontal_wrapped(|ui|{
                 ui.heading("Results");
                 ui.label(egui::RichText::new(format!("{}",self.results.len())).weak());
+                if icon_button(ui,"list",None,self.compact_results,32.0,"Compact results").clicked(){self.compact_results=true;}
+                if icon_button(ui,"cards",None,!self.compact_results,32.0,"Card results").clicked(){self.compact_results=false;}
                 if !self.results.is_empty(){ui.add(egui::TextEdit::singleline(&mut self.result_filter).hint_text("Filter results…").desired_width(180.0));}
             });
             ui.add_space(6.0);
@@ -443,17 +456,19 @@ impl eframe::App for App {
                     let provider=if sub.offline_id.is_some(){"Offline"}else if sub.os_id.is_some(){"OpenSubtitles"}else{"SubDL"};
                     let label=if sub.release_name.is_empty(){&sub.name}else{&sub.release_name};
                     if !filter.is_empty() && !format!("{label} {} {provider}",sub.name).to_lowercase().contains(&filter){continue;}
-                    surface(ui,|ui|{
+                    let result_frame=egui::Frame::default().fill(ui.visuals().panel_fill).stroke(ui.visuals().widgets.noninteractive.bg_stroke).corner_radius(8).inner_margin(egui::Margin::same(if self.compact_results{6}else{14}));
+                    result_frame.show(ui,|ui|{
+                        ui.set_min_width(ui.available_width());
                         ui.horizontal(|ui|{
-                            let width=(ui.available_width()-115.0).max(80.0);
+                            let width=(ui.available_width()-52.0).max(80.0);
                             ui.allocate_ui_with_layout(egui::vec2(width,0.0),egui::Layout::top_down(egui::Align::Min),|ui|{
                                 ui.label(egui::RichText::new(provider).color(accent(self.dark)).size(12.0).strong());
                                 ui.label(egui::RichText::new(label).size(15.0));
-                                if !sub.name.is_empty()&&sub.name!=*label {ui.label(egui::RichText::new(&sub.name).weak().size(12.0));}
+                                if !self.compact_results&&!sub.name.is_empty()&&sub.name!=*label {ui.label(egui::RichText::new(&sub.name).weak().size(12.0));}
                             });
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
                                 let ready=!busy&&if sub.offline_id.is_some(){self.blob.is_some()}else{self.prefs.online};
-                                if ui.add_enabled(ready,egui::Button::new("Download").min_size(egui::vec2(100.0,34.0))).on_disabled_hover_text("Wait for the current task or configure the archive database.").clicked(){selected=Some(sub.clone());}
+                                ui.add_enabled_ui(ready,|ui|{if icon_button(ui,"download",None,false,38.0,"Download subtitle").clicked(){selected=Some(sub.clone());}});
                             });
                         });
                     });
@@ -470,6 +485,32 @@ impl eframe::App for App {
             }
         });
     }
+}
+// Small native vector icons: no icon font, image loader or additional runtime.
+fn icon_button(ui:&mut egui::Ui,icon:&str,label:Option<&str>,selected:bool,width:f32,tooltip:&str)->egui::Response{
+    let (rect,response)=ui.allocate_exact_size(egui::vec2(width.max(30.0),34.0),egui::Sense::click());
+    let visuals=ui.visuals();
+    let fill=if selected{visuals.selection.bg_fill}else if response.hovered(){visuals.widgets.hovered.bg_fill}else{egui::Color32::TRANSPARENT};
+    let painter=ui.painter();
+    painter.rect_filled(rect,6,fill);
+    let color=if selected{visuals.selection.stroke.color}else{visuals.text_color()};
+    let center=egui::pos2(if label.is_some(){rect.left()+17.0}else{rect.center().x},rect.center().y);
+    let stroke=egui::Stroke::new(1.6,color);
+    let p=|x:f32,y:f32|center+egui::vec2(x,y);
+    let line=|x:f32,y:f32,a:f32,b:f32|{painter.line_segment([p(x,y),p(a,b)],stroke);};
+    match icon{
+        "menu"=>{for y in [-5.0,0.0,5.0]{line(-7.0,y,7.0,y);}},
+        "search"=>{painter.circle_stroke(p(-2.0,-2.0),5.0,stroke);line(2.0,2.0,7.0,7.0);},
+        "library"=>{for x in [-6.0,-1.0,4.0]{line(x,-7.0,x,7.0);}line(-8.0,7.0,8.0,7.0);},
+        "tools"=>{line(-6.0,6.0,4.0,-4.0);line(-3.0,7.0,6.0,-2.0);line(4.0,-4.0,1.0,-7.0);line(6.0,-2.0,8.0,-5.0);},
+        "settings"=>{painter.circle_stroke(center,5.5,stroke);painter.circle_stroke(center,2.0,stroke);for i in 0..8{let a=i as f32*std::f32::consts::FRAC_PI_4;line(a.cos()*5.5,a.sin()*5.5,a.cos()*8.0,a.sin()*8.0);}},
+        "download"=>{line(0.0,-7.0,0.0,3.0);line(-4.0,-1.0,0.0,3.0);line(4.0,-1.0,0.0,3.0);line(-7.0,4.0,-7.0,7.0);line(-7.0,7.0,7.0,7.0);line(7.0,7.0,7.0,4.0);},
+        "list"=>{for y in [-5.0,0.0,5.0]{painter.circle_filled(p(-6.0,y),1.0,color);line(-2.0,y,7.0,y);}},
+        "cards"=>{for y in [-6.0,1.0]{for x in [-6.0,1.0]{let r=egui::Rect::from_min_size(p(x,y),egui::vec2(5.0,5.0));painter.rect_stroke(r,1,stroke,egui::StrokeKind::Inside);}}},
+        _=>{}
+    }
+    if let Some(label)=label{painter.text(egui::pos2(rect.left()+34.0,rect.center().y),egui::Align2::LEFT_CENTER,label,egui::FontId::proportional(14.0),color);}
+    response.on_hover_text(tooltip)
 }
 fn accent(dark:bool)->egui::Color32{if dark{egui::Color32::from_rgb(130,180,255)}else{egui::Color32::from_rgb(30,90,190)}}
 fn apply_theme(ctx:&egui::Context,dark:bool,compact:bool){

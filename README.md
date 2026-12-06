@@ -22,3 +22,7 @@ The first version is untested against the live provider and needs CI and manual 
 ## Offline mode (v0.4.0)
 
 Obtain the metadata index `subtitles.db` (schema documented by [opensubs-db-search](https://github.com/Lowitle/opensubs-db-search)) and the matching archive database `opensubs.db` separately. The application does not bundle these large datasets. Open Offline databases, select both files, leave provider keys blank and search by title, language, season or episode. Both databases are opened read-only. Results are limited to 300. Index creation from raw TSV is not yet built into this app. A fixture test checks search filtering; real dump extraction still needs testing.
+
+## Interface refresh (v0.5.0)
+
+Search-first layout, separate provider settings, dark/light themes, larger controls, result filtering and scrollable result cards. Settings are still session-only. Visual and touch testing on Windows is pending.

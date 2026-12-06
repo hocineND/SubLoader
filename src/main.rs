@@ -256,7 +256,7 @@ impl eframe::App for App {
                 });
             });
         });
-        egui::Panel::bottom("status").frame(egui::Frame::default().fill(ctx.style_of(if self.dark {egui::Theme::Dark} else {egui::Theme::Light}).visuals.panel_fill).inner_margin(egui::Margin::symmetric(22,10))).show(ctx,|ui|{
+        egui::Panel::bottom("status").frame(egui::Frame::default().fill(ctx.style_of(if self.dark {egui::Theme::Dark} else {egui::Theme::Light}).visuals.panel_fill).inner_margin(egui::Margin::symmetric(22,10))).show(root, |ui|{
             ui.horizontal_wrapped(|ui|{
                 if busy {ui.spinner();}
                 ui.label(egui::RichText::new(&self.status).size(12.0));

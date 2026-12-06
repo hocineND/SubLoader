@@ -1,4 +1,5 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+mod offline;
 use eframe::egui;
 use reqwest::blocking::Client;
 use serde::Deserialize;
@@ -13,6 +14,8 @@ struct Subtitle {
     url: String,
     #[serde(default)]
     os_id: Option<u64>,
+    #[serde(default)]
+    offline_id: Option<i64>,
 }
 #[derive(Deserialize)]
 struct SearchResponse {
@@ -37,8 +40,9 @@ fn search(key: &str, title: &str, lang: &str, season: &str, episode: &str) -> Re
     if !response.status { return Err("Provider rejected search; check API key and query".into()); }
     Ok(response.subtitles)
 }
-fn download(sub: Subtitle, path: std::path::PathBuf, os_key: &str) -> Result<String, String> {
+fn download(sub: Subtitle, path: std::path::PathBuf, os_key: &str, blob: Option<std::path::PathBuf>) -> Result<String, String> {
     use std::io::Read;
+    if let Some(id) = sub.offline_id { return offline::extract(&blob.ok_or("Select the archive database first")?, id, &path); }
     if let Some(id) = sub.os_id { return download_os(os_key, id, &path); }
     let url = reqwest::Url::parse("https://dl.subdl.com").map_err(|e| e.to_string())?
         .join(&sub.url).map_err(|e| e.to_string())?;
@@ -120,18 +124,19 @@ fn search_os(key: &str, title: &str, lang: &str, season: &str, episode: &str) ->
     Ok(response.data.into_iter().flat_map(|item| {
         let release = item.attributes.release;
         item.attributes.files.into_iter().map(move |file| Subtitle {
-            release_name: release.clone(), name: file.file_name, url: String::new(), os_id: Some(file.file_id)
+            release_name: release.clone(), name: file.file_name, url: String::new(), os_id: Some(file.file_id), offline_id: None
         })
     }).collect())
 }
-fn search_all(subdl: &str, os: &str, title: &str, lang: &str, season: &str, episode: &str) -> Result<(Vec<Subtitle>, String), String> {
+fn search_all(subdl: &str, os: &str, index: Option<std::path::PathBuf>, title: &str, lang: &str, season: &str, episode: &str) -> Result<(Vec<Subtitle>, String), String> {
     let mut results = Vec::new();
     let mut errors = Vec::new();
     let mut successes = 0;
     std::thread::scope(|scope| {
         let a = scope.spawn(|| if subdl.is_empty() { None } else { Some(search(subdl,title,lang,season,episode)) });
         let b = scope.spawn(|| if os.is_empty() { None } else { Some(search_os(os,title,lang,season,episode)) });
-        for (name, outcome) in [("SubDL",a.join()),("OpenSubtitles",b.join())] {
+        let c = scope.spawn(|| index.as_ref().map(|p| offline::search(p,title,lang,season,episode)));
+        for (name, outcome) in [("SubDL",a.join()),("OpenSubtitles",b.join()),("Offline",c.join())] {
             match outcome {
                 Ok(Some(Ok(mut rows))) => { successes += 1; results.append(&mut rows); }
                 Ok(Some(Err(e))) => errors.push(format!("{name}: {e}")),
@@ -179,13 +184,14 @@ fn download_os(key: &str, id: u64, folder: &std::path::Path) -> Result<String, S
 }
 
 struct App {
+    index: Option<std::path::PathBuf>, blob: Option<std::path::PathBuf>,
     key: String, os_key: String, title: String, lang: String, season: String, episode: String,
     results: Vec<Subtitle>, pending: Option<Receiver<Event>>, status: String,
 }
 impl Default for App {
-    fn default() -> Self { Self { key: String::new(), os_key: String::new(), title: String::new(), lang: "DE".into(),
+    fn default() -> Self { Self { index: None, blob: None, key: String::new(), os_key: String::new(), title: String::new(), lang: "DE".into(),
         season: String::new(), episode: String::new(), results: vec![], pending: None,
-        status: "Enter at least one provider API key and a title.".into() } }
+        status: "Select an offline index or enter a provider API key, then search.".into() } }
 }
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
@@ -209,6 +215,25 @@ impl eframe::App for App {
             ui.hyperlink_to("SubDL API key", "https://subdl.com/");
             ui.horizontal(|ui| { ui.label("OpenSubtitles API key"); ui.add(egui::TextEdit::singleline(&mut self.os_key).password(true)); });
             ui.hyperlink_to("OpenSubtitles API key", "https://www.opensubtitles.com/");
+            ui.collapsing("Offline databases", |ui| {
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(self.pending.is_none(), egui::Button::new("Select search index")).clicked() {
+                        self.index = rfd::FileDialog::new().add_filter("SQLite database", &["db","sqlite","sqlite3"]).pick_file().or_else(||self.index.clone());
+                        self.results.clear();
+                    }
+                    if ui.button("Clear").clicked() { self.index=None; self.results.clear(); }
+                    ui.label(self.index.as_ref().map(|p|p.display().to_string()).unwrap_or("No index".into()));
+                });
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(self.pending.is_none(), egui::Button::new("Select archive database")).clicked() {
+                        self.blob = rfd::FileDialog::new().add_filter("SQLite database", &["db","sqlite","sqlite3"]).pick_file().or_else(||self.blob.clone());
+                        self.results.clear();
+                    }
+                    if ui.button("Clear").clicked() { self.blob=None; self.results.clear(); }
+                    ui.label(self.blob.as_ref().map(|p|p.display().to_string()).unwrap_or("No archive".into()));
+                });
+                ui.label("Use subtitles.db for search and opensubs.db for extraction. Both are read-only.");
+            });
             ui.add_space(8.0);
             ui.horizontal(|ui| { ui.label("Title"); ui.text_edit_singleline(&mut self.title); });
             ui.horizontal(|ui| {
@@ -222,13 +247,14 @@ impl eframe::App for App {
                 ui.label("Season"); ui.add(egui::TextEdit::singleline(&mut self.season).desired_width(45.0));
                 ui.label("Episode"); ui.add(egui::TextEdit::singleline(&mut self.episode).desired_width(45.0));
             });
-            let valid = (!self.key.trim().is_empty() || !self.os_key.trim().is_empty()) && !self.title.trim().is_empty() &&
+            let valid = (!self.key.trim().is_empty() || !self.os_key.trim().is_empty() || self.index.is_some()) && !self.title.trim().is_empty() &&
                 [&self.season, &self.episode].iter().all(|v| v.is_empty() || v.parse::<u32>().is_ok());
             if ui.add_enabled(valid && self.pending.is_none(), egui::Button::new("Search subtitles")).clicked() {
                 let (tx, rx) = mpsc::channel();
                 let (k,o,t,l,s,e) = (self.key.clone(),self.os_key.clone(),self.title.clone(),self.lang.clone(),self.season.clone(),self.episode.clone());
+                let index = self.index.clone();
                 self.results.clear(); self.pending = Some(rx); self.status = "Searching...".into();
-                std::thread::spawn(move || { let _ = tx.send(Event::Search(search_all(k.trim(),o.trim(),t.trim(),&l,&s,&e))); });
+                std::thread::spawn(move || { let _ = tx.send(Event::Search(search_all(k.trim(),o.trim(),index,t.trim(),&l,&s,&e))); });
             }
             ui.label(&self.status);
             ui.separator();
@@ -237,7 +263,7 @@ impl eframe::App for App {
                 for sub in &self.results {
                     ui.horizontal_wrapped(|ui| {
                         if ui.add_enabled(self.pending.is_none(), egui::Button::new("Download subtitles")).clicked() { selected = Some(sub.clone()); }
-                        ui.label(if sub.os_id.is_some() { "OpenSubtitles" } else { "SubDL" });
+                        ui.label(if sub.offline_id.is_some() { "Offline" } else if sub.os_id.is_some() { "OpenSubtitles" } else { "SubDL" });
                         ui.label(if sub.release_name.is_empty() { &sub.name } else { &sub.release_name });
                     });
                     ui.separator();
@@ -247,7 +273,8 @@ impl eframe::App for App {
                 if let Some(path) = rfd::FileDialog::new().pick_folder() {
                     let (tx,rx) = mpsc::channel(); self.pending = Some(rx); self.status = "Downloading...".into();
                     let key = self.os_key.clone();
-                    std::thread::spawn(move || { let _ = tx.send(Event::Download(download(sub,path,key.trim()))); });
+                    let blob = self.blob.clone();
+                    std::thread::spawn(move || { let _ = tx.send(Event::Download(download(sub,path,key.trim(),blob))); });
                 }
             }
         });

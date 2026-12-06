@@ -245,25 +245,25 @@ impl eframe::App for App {
         }
         let busy=self.pending.is_some();
         let providers=usize::from(self.prefs.online&&!self.key.trim().is_empty())+usize::from(self.prefs.online&&!self.os_key.trim().is_empty())+usize::from(self.index.is_some());
-        egui::TopBottomPanel::top("navigation").frame(egui::Frame::default().fill(ctx.style().visuals.panel_fill).inner_margin(egui::Margin::symmetric(22,14))).show(root,|ui|{
+        egui::Panel::top("navigation").frame(egui::Frame::default().fill(ctx.style_of(if self.dark {egui::Theme::Dark} else {egui::Theme::Light}).visuals.panel_fill).inner_margin(egui::Margin::symmetric(22,14))).show(root,|ui|{
             ui.horizontal(|ui|{
                 ui.label(egui::RichText::new("SUB").strong().size(22.0).color(accent(self.dark)));
                 ui.label(egui::RichText::new("Hunter").strong().size(22.0));
                 ui.label(egui::RichText::new("RS").weak().size(12.0));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
                     if ui.button(if self.settings {"Back to search"} else {"Settings"}).clicked(){if self.settings {self.persist_keys();} self.settings=!self.settings;}
-                    if ui.button(if self.dark {"Light"} else {"Dark"}).clicked(){self.dark=!self.dark;apply_theme(ctx,self.dark);}
+                    if ui.button(if self.dark {"Light"} else {"Dark"}).clicked(){self.prefs.theme=if self.dark {"Light".into()}else{"Dark".into()};self.styled=false;}
                 });
             });
         });
-        egui::TopBottomPanel::bottom("status").frame(egui::Frame::default().fill(ctx.style().visuals.panel_fill).inner_margin(egui::Margin::symmetric(22,10))).show(ctx,|ui|{
+        egui::Panel::bottom("status").frame(egui::Frame::default().fill(ctx.style_of(if self.dark {egui::Theme::Dark} else {egui::Theme::Light}).visuals.panel_fill).inner_margin(egui::Margin::symmetric(22,10))).show(ctx,|ui|{
             ui.horizontal_wrapped(|ui|{
                 if busy {ui.spinner();}
                 ui.label(egui::RichText::new(&self.status).size(12.0));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{ui.label(egui::RichText::new(env!("CARGO_PKG_VERSION")).weak().size(12.0));});
             });
         });
-        egui::SidePanel::left("sidebar").resizable(false).default_width(148.0).show(root,|ui|{
+        egui::Panel::left("sidebar").resizable(false).default_size(148.0).show(root,|ui|{
             ui.add_space(12.0);
             for (i,label) in ["Search","Library","Settings"].iter().enumerate(){
                 if ui.selectable_label(if self.settings {i==2}else{self.page==i},*label).clicked(){
@@ -274,7 +274,7 @@ impl eframe::App for App {
             ui.add_space(14.0);ui.separator();
             ui.label(if self.prefs.online {"Local + online"}else{"Local only"});
         });
-        egui::CentralPanel::default().frame(egui::Frame::default().fill(ctx.style().visuals.extreme_bg_color).inner_margin(egui::Margin::same(22))).show(root, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::default().fill(ctx.style_of(if self.dark {egui::Theme::Dark} else {egui::Theme::Light}).visuals.extreme_bg_color).inner_margin(egui::Margin::same(22))).show(root, |ui| {
             if self.settings {
                 ui.heading("Settings");
                 ui.horizontal_wrapped(|ui|{
@@ -401,10 +401,11 @@ fn accent(dark:bool)->egui::Color32{if dark{egui::Color32::from_rgb(130,180,255)
 fn apply_theme(ctx:&egui::Context,dark:bool,compact:bool){
     use fluent_egui::winui::{self,FluentTheme,ThemeConfig};
     winui::apply_theme(ctx,ThemeConfig::new(if dark{FluentTheme::Dark}else{FluentTheme::Light}).with_animations(false));
-    let mut style=(*ctx.style()).clone();
+    let theme=if dark {egui::Theme::Dark} else {egui::Theme::Light};
+    let mut style=(*ctx.style_of(theme)).clone();
     style.spacing.interact_size.y=if compact{26.0}else{34.0};
     style.spacing.item_spacing=egui::vec2(8.0,if compact{4.0}else{8.0});
-    ctx.set_style(style);
+    ctx.set_style_of(theme,style);
 }
 fn surface(ui:&mut egui::Ui,add:impl FnOnce(&mut egui::Ui)){
     let fill=ui.visuals().panel_fill;

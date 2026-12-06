@@ -1,0 +1,51 @@
+name: Publish v0.3.0
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-v0.3.0.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: release-v0.3.0
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1d84ef8bb530c7b549c62b76d3ce394f3a3e3e80
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test
+      - run: cargo build --release
+      - name: Publish prerelease
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = 'v0.3.0'
+          $asset = 'SubHunter-RS-v0.3.0-windows-x64.exe'
+          Copy-Item target/release/subhunter-rs.exe $asset
+          gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host 'Release already exists; leaving it unchanged.'
+            exit 0
+          }
+          $notes = @'
+          Early native Rust Windows build.
+
+          - SubDL and OpenSubtitles title search with separate API keys.
+          - Language, season and episode filters.
+          - Parallel provider search and direct subtitle extraction.
+          - No Python, Electron or WebView2 required.
+
+          Download the EXE below and run it directly.
+          This is a prerelease: live provider downloads remain unverified.
+          Offline database, account login, and video hash matching are not implemented.
+          GPL-3.0. Inspired by Hyzokaaa/SubHunter.
+          '@
+          gh release create $tag $asset --repo $env:GITHUB_REPOSITORY --target 1d84ef8bb530c7b549c62b76d3ce394f3a3e3e80 --title 'SubHunter-RS v0.3.0' --notes $notes --prerelease
+          if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }

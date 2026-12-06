@@ -5,10 +5,11 @@ use std::path::PathBuf;
 pub struct Preferences {
     pub theme:String, pub compact:bool, pub language:String,
     pub index:Option<PathBuf>, pub blob:Option<PathBuf>, pub destination:Option<PathBuf>,
+    pub extract_archives:bool,
     pub online:bool, pub window_size:[f32;2],
 }
 impl Default for Preferences {
-    fn default()->Self {Self{theme:"System".into(),compact:false,language:"DE".into(),index:None,blob:None,destination:None,online:false,window_size:[900.0,690.0]}}
+    fn default()->Self {Self{theme:"System".into(),compact:false,language:"DE".into(),index:None,blob:None,destination:None,extract_archives:true,online:false,window_size:[900.0,690.0]}}
 }
 fn path()->Result<PathBuf,String>{
     let base=std::env::var_os("APPDATA").or_else(||std::env::var_os("XDG_CONFIG_HOME")).map(PathBuf::from).or_else(||std::env::var_os("HOME").map(|p|PathBuf::from(p).join(".config"))).ok_or("No local configuration directory")?;
@@ -36,5 +37,6 @@ pub fn save_key(provider:&str,key:&str)->Result<(),String>{
 pub fn save_key(_: &str,_:&str)->Result<(),String>{Err("Persistent credentials are only supported on Windows".into())}
 #[cfg(test)]
 mod tests{
+    #[test]fn archive_preference_defaults_and_persists(){let mut p:super::Preferences=serde_json::from_str("{}").unwrap();assert!(p.extract_archives);p.extract_archives=false;let s=serde_json::to_string(&p).unwrap();assert!(!serde_json::from_str::<super::Preferences>(&s).unwrap().extract_archives);}
     #[test]fn config_contains_no_secrets(){let p=super::Preferences::default();let s=serde_json::to_string(&p).unwrap();assert!(!s.contains("api_key"));assert_eq!(serde_json::from_str::<super::Preferences>(&s).unwrap(),p);}
 }

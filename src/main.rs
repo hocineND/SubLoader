@@ -184,12 +184,13 @@ fn download_os(key: &str, id: u64, folder: &std::path::Path) -> Result<String, S
 }
 
 struct App {
+    settings: bool, dark: bool, styled: bool, searched: bool, result_filter: String,
     index: Option<std::path::PathBuf>, blob: Option<std::path::PathBuf>,
     key: String, os_key: String, title: String, lang: String, season: String, episode: String,
     results: Vec<Subtitle>, pending: Option<Receiver<Event>>, status: String,
 }
 impl Default for App {
-    fn default() -> Self { Self { index: None, blob: None, key: String::new(), os_key: String::new(), title: String::new(), lang: "DE".into(),
+    fn default() -> Self { Self { settings: false, dark: true, styled: false, searched: false, result_filter: String::new(), index: None, blob: None, key: String::new(), os_key: String::new(), title: String::new(), lang: "DE".into(),
         season: String::new(), episode: String::new(), results: vec![], pending: None,
         status: "Select an offline index or enter a provider API key, then search.".into() } }
 }
@@ -209,77 +210,182 @@ impl eframe::App for App {
                 Err(mpsc::TryRecvError::Empty) => { ctx.request_repaint_after(Duration::from_millis(100)); }
             }
         }
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading("SubHunter RS");
-            ui.horizontal(|ui| { ui.label("SubDL API key"); ui.add(egui::TextEdit::singleline(&mut self.key).password(true)); });
-            ui.hyperlink_to("SubDL API key", "https://subdl.com/");
-            ui.horizontal(|ui| { ui.label("OpenSubtitles API key"); ui.add(egui::TextEdit::singleline(&mut self.os_key).password(true)); });
-            ui.hyperlink_to("OpenSubtitles API key", "https://www.opensubtitles.com/");
-            ui.collapsing("Offline databases", |ui| {
-                ui.horizontal(|ui| {
-                    if ui.add_enabled(self.pending.is_none(), egui::Button::new("Select search index")).clicked() {
-                        self.index = rfd::FileDialog::new().add_filter("SQLite database", &["db","sqlite","sqlite3"]).pick_file().or_else(||self.index.clone());
-                        self.results.clear();
-                    }
-                    if ui.button("Clear").clicked() { self.index=None; self.results.clear(); }
-                    ui.label(self.index.as_ref().map(|p|p.display().to_string()).unwrap_or("No index".into()));
-                });
-                ui.horizontal(|ui| {
-                    if ui.add_enabled(self.pending.is_none(), egui::Button::new("Select archive database")).clicked() {
-                        self.blob = rfd::FileDialog::new().add_filter("SQLite database", &["db","sqlite","sqlite3"]).pick_file().or_else(||self.blob.clone());
-                        self.results.clear();
-                    }
-                    if ui.button("Clear").clicked() { self.blob=None; self.results.clear(); }
-                    ui.label(self.blob.as_ref().map(|p|p.display().to_string()).unwrap_or("No archive".into()));
-                });
-                ui.label("Use subtitles.db for search and opensubs.db for extraction. Both are read-only.");
-            });
-            ui.add_space(8.0);
-            ui.horizontal(|ui| { ui.label("Title"); ui.text_edit_singleline(&mut self.title); });
-            ui.horizontal(|ui| {
-                egui::ComboBox::from_label("Language").selected_text(&self.lang).show_ui(ui, |ui| {
-                    for (code, name) in [("DE","German"),("EN","English"),("AR","Arabic"),("FR","French"),("ES","Spanish"),("IT","Italian"),("PT","Portuguese"),("PL","Polish")] {
-                        ui.selectable_value(&mut self.lang, code.into(), name);
-                    }
+        if !self.styled {
+            apply_theme(ctx,self.dark);
+            self.styled=true;
+        }
+        let busy=self.pending.is_some();
+        let providers=usize::from(!self.key.trim().is_empty())+usize::from(!self.os_key.trim().is_empty())+usize::from(self.index.is_some());
+        egui::TopBottomPanel::top("navigation").frame(egui::Frame::default().fill(ctx.style().visuals.panel_fill).inner_margin(egui::Margin::symmetric(22,14))).show(ctx,|ui|{
+            ui.horizontal(|ui|{
+                ui.label(egui::RichText::new("SUB").strong().size(22.0).color(accent(self.dark)));
+                ui.label(egui::RichText::new("Hunter").strong().size(22.0));
+                ui.label(egui::RichText::new("RS").weak().size(12.0));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
+                    if ui.button(if self.settings {"Back to search"} else {"Settings"}).clicked(){self.settings=!self.settings;}
+                    if ui.button(if self.dark {"Light"} else {"Dark"}).clicked(){self.dark=!self.dark;apply_theme(ctx,self.dark);}
                 });
             });
-            ui.horizontal(|ui| {
-                ui.label("Season"); ui.add(egui::TextEdit::singleline(&mut self.season).desired_width(45.0));
-                ui.label("Episode"); ui.add(egui::TextEdit::singleline(&mut self.episode).desired_width(45.0));
+        });
+        egui::TopBottomPanel::bottom("status").frame(egui::Frame::default().fill(ctx.style().visuals.panel_fill).inner_margin(egui::Margin::symmetric(22,10))).show(ctx,|ui|{
+            ui.horizontal_wrapped(|ui|{
+                if busy {ui.spinner();}
+                ui.label(egui::RichText::new(&self.status).size(12.0));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{ui.label(egui::RichText::new("v0.5.0").weak().size(12.0));});
             });
-            let valid = (!self.key.trim().is_empty() || !self.os_key.trim().is_empty() || self.index.is_some()) && !self.title.trim().is_empty() &&
-                [&self.season, &self.episode].iter().all(|v| v.is_empty() || v.parse::<u32>().is_ok());
-            if ui.add_enabled(valid && self.pending.is_none(), egui::Button::new("Search subtitles")).clicked() {
-                let (tx, rx) = mpsc::channel();
-                let (k,o,t,l,s,e) = (self.key.clone(),self.os_key.clone(),self.title.clone(),self.lang.clone(),self.season.clone(),self.episode.clone());
-                let index = self.index.clone();
-                self.results.clear(); self.pending = Some(rx); self.status = "Searching...".into();
-                std::thread::spawn(move || { let _ = tx.send(Event::Search(search_all(k.trim(),o.trim(),index,t.trim(),&l,&s,&e))); });
-            }
-            ui.label(&self.status);
-            ui.separator();
-            let mut selected = None;
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                for sub in &self.results {
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.add_enabled(self.pending.is_none(), egui::Button::new("Download subtitles")).clicked() { selected = Some(sub.clone()); }
-                        ui.label(if sub.offline_id.is_some() { "Offline" } else if sub.os_id.is_some() { "OpenSubtitles" } else { "SubDL" });
-                        ui.label(if sub.release_name.is_empty() { &sub.name } else { &sub.release_name });
+        });
+        egui::CentralPanel::default().frame(egui::Frame::default().fill(ctx.style().visuals.extreme_bg_color).inner_margin(egui::Margin::same(22))).show(ctx, |ui| {
+            if self.settings {
+                egui::ScrollArea::vertical().show(ui,|ui|{
+                    ui.heading("Settings");
+                    ui.label(egui::RichText::new("Manage subtitle providers and local databases.").weak());
+                    ui.add_space(16.0);
+                    ui.add_enabled_ui(!busy,|ui|{
+                        surface(ui,|ui|{
+                            ui.heading("Online providers");
+                            ui.label("SubDL");
+                            ui.add(egui::TextEdit::singleline(&mut self.key).password(true).hint_text("API key").desired_width(f32::INFINITY));
+                            ui.hyperlink_to("Get a SubDL key","https://subdl.com/");
+                            ui.add_space(12.0);
+                            ui.label("OpenSubtitles");
+                            ui.add(egui::TextEdit::singleline(&mut self.os_key).password(true).hint_text("API key").desired_width(f32::INFINITY));
+                            ui.hyperlink_to("Get an OpenSubtitles key","https://www.opensubtitles.com/");
+                            ui.label(egui::RichText::new("Keys are held in memory only.").weak().size(12.0));
+                        });
+                        ui.add_space(14.0);
+                        surface(ui,|ui|{
+                            ui.heading("Offline library");
+                            database_picker(ui,"Search index",&mut self.index);
+                            ui.add_space(10.0);
+                            database_picker(ui,"Archive database",&mut self.blob);
+                            ui.label(egui::RichText::new("Select subtitles.db and opensubs.db. Read-only access.").weak());
+                        });
                     });
-                    ui.separator();
+                });
+                return;
+            }
+            ui.heading(egui::RichText::new("Find subtitles").size(30.0).strong());
+            ui.label(egui::RichText::new("Movies and TV shows, all in one place.").weak());
+            ui.add_space(18.0);
+            surface(ui,|ui|{
+                ui.label(egui::RichText::new("Movie or series").strong());
+                let response=ui.add_sized([ui.available_width(),40.0],egui::TextEdit::singleline(&mut self.title).hint_text("Search by title…"));
+                let enter=response.lost_focus() && ui.input(|i|i.key_pressed(egui::Key::Enter));
+                ui.add_space(8.0);
+                ui.horizontal_wrapped(|ui|{
+                    egui::ComboBox::from_id_salt("language").selected_text(language_name(&self.lang)).width(130.0).show_ui(ui,|ui|{
+                        for (code,name) in [("DE","German"),("EN","English"),("AR","Arabic"),("FR","French"),("ES","Spanish"),("IT","Italian"),("PT","Portuguese"),("PL","Polish")]{
+                            ui.selectable_value(&mut self.lang,code.into(),name);
+                        }
+                    });
+                    ui.label("Season");
+                    ui.add(egui::TextEdit::singleline(&mut self.season).desired_width(42.0).hint_text("All"));
+                    ui.label("Episode");
+                    ui.add(egui::TextEdit::singleline(&mut self.episode).desired_width(42.0).hint_text("All"));
+                });
+                ui.add_space(10.0);
+                let valid=providers>0 && !self.title.trim().is_empty() && [&self.season,&self.episode].iter().all(|v|v.is_empty()||v.parse::<u32>().is_ok());
+                let search_button=egui::Button::new(egui::RichText::new("Search subtitles").strong().color(egui::Color32::WHITE)).fill(egui::Color32::from_rgb(35,104,220)).min_size(egui::vec2(ui.available_width(),38.0));
+                if ui.add_enabled(valid&&!busy,search_button).clicked() || (enter&&valid&&!busy){
+                    let (tx,rx)=mpsc::channel();
+                    let (k,o,t,l,s,e)=(self.key.clone(),self.os_key.clone(),self.title.clone(),self.lang.clone(),self.season.clone(),self.episode.clone());
+                    let index=self.index.clone();
+                    self.results.clear();self.result_filter.clear();self.pending=Some(rx);self.searched=true;self.status="Searching…".into();
+                    std::thread::spawn(move||{let _=tx.send(Event::Search(search_all(k.trim(),o.trim(),index,t.trim(),&l,&s,&e)));});
+                }
+                ui.add_space(7.0);
+                ui.horizontal_wrapped(|ui|{
+                    ui.label(egui::RichText::new(format!("{providers} configured provider(s)")).weak().size(12.0));
+                    if providers==0 && ui.link("Configure providers").clicked(){self.settings=true;}
+                    if providers>0 {
+                        if !self.key.trim().is_empty(){ui.label(egui::RichText::new("SubDL").color(accent(self.dark));}
+                        if !self.os_key.trim().is_empty(){ui.label(egui::RichText::new("OpenSubtitles").color(accent(self.dark));}
+                        if self.index.is_some(){ui.label(egui::RichText::new("Offline").color(accent(self.dark));}
+                    }
+                });
+            });
+            ui.add_space(18.0);
+            ui.horizontal_wrapped(|ui|{
+                ui.heading("Results");
+                ui.label(egui::RichText::new(format!("{}",self.results.len())).weak());
+                if !self.results.is_empty(){ui.add(egui::TextEdit::singleline(&mut self.result_filter).hint_text("Filter results…").desired_width(180.0));}
+            });
+            ui.add_space(6.0);
+            if self.results.is_empty(){
+                surface(ui,|ui|{
+                    ui.vertical_centered(|ui|{
+                        ui.add_space(22.0);
+                        ui.heading(if busy {"Searching providers…"} else if self.searched {"No results to display"} else {"Your subtitles will appear here"});
+                        ui.label(egui::RichText::new(if self.searched {"Check the status below or try another search."} else {"Enter a title and select a language to begin."}).weak());
+                        ui.add_space(22.0);
+                    });
+                });
+                return;
+            }
+            let filter=self.result_filter.to_lowercase();
+            let mut selected=None;
+            egui::ScrollArea::vertical().auto_shrink([false,false]).show(ui,|ui|{
+                for sub in &self.results {
+                    let provider=if sub.offline_id.is_some(){"Offline"}else if sub.os_id.is_some(){"OpenSubtitles"}else{"SubDL"};
+                    let label=if sub.release_name.is_empty(){&sub.name}else{&sub.release_name};
+                    if !filter.is_empty() && !format!("{label} {} {provider}",sub.name).to_lowercase().contains(&filter){continue;}
+                    surface(ui,|ui|{
+                        ui.horizontal(|ui|{
+                            let width=(ui.available_width()-115.0).max(80.0);
+                            ui.allocate_ui_with_layout(egui::vec2(width,0.0),egui::Layout::top_down(egui::Align::Min),|ui|{
+                                ui.label(egui::RichText::new(provider).color(accent(self.dark)).size(12.0).strong());
+                                ui.label(egui::RichText::new(label).size(15.0));
+                                if !sub.name.is_empty()&&sub.name!=*label {ui.label(egui::RichText::new(&sub.name).weak().size(12.0));}
+                            });
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
+                                let ready=!busy&&(sub.offline_id.is_none()||self.blob.is_some());
+                                if ui.add_enabled(ready,egui::Button::new("Download").min_size(egui::vec2(100.0,34.0))).on_disabled_hover_text("Wait for the current task or configure the archive database.").clicked(){selected=Some(sub.clone());}
+                            });
+                        });
+                    });
+                    ui.add_space(6.0);
                 }
             });
-            if let Some(sub) = selected {
-                if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                    let (tx,rx) = mpsc::channel(); self.pending = Some(rx); self.status = "Downloading...".into();
-                    let key = self.os_key.clone();
-                    let blob = self.blob.clone();
-                    std::thread::spawn(move || { let _ = tx.send(Event::Download(download(sub,path,key.trim(),blob))); });
+            if let Some(sub)=selected{
+                if let Some(path)=rfd::FileDialog::new().pick_folder(){
+                    let (tx,rx)=mpsc::channel();self.pending=Some(rx);self.status="Downloading…".into();
+                    let key=self.os_key.clone();let blob=self.blob.clone();
+                    std::thread::spawn(move||{let _=tx.send(Event::Download(download(sub,path,key.trim(),blob)));});
                 }
             }
         });
     }
 }
-fn main() -> eframe::Result<()> {
-    eframe::run_native("SubHunter RS", eframe::NativeOptions::default(), Box::new(|_| Ok(Box::new(App::default()))))
+fn accent(dark:bool)->egui::Color32{if dark{egui::Color32::from_rgb(130,180,255)}else{egui::Color32::from_rgb(30,90,190)}}
+fn apply_theme(ctx:&egui::Context,dark:bool){
+    let mut style=(*ctx.style()).clone();
+    style.visuals=if dark{egui::Visuals::dark()}else{egui::Visuals::light()};
+    style.visuals.panel_fill=if dark{egui::Color32::from_rgb(25,28,35)}else{egui::Color32::WHITE};
+    style.visuals.extreme_bg_color=if dark{egui::Color32::from_rgb(16,19,25)}else{egui::Color32::from_rgb(240,243,248)};
+    style.spacing.item_spacing=egui::vec2(10.0,8.0);
+    style.spacing.interact_size.y=34.0;
+    style.spacing.button_padding=egui::vec2(12.0,6.0);
+    ctx.set_style(style);
+}
+fn surface(ui:&mut egui::Ui,add:impl FnOnce(&mut egui::Ui)){
+    let fill=ui.visuals().panel_fill;
+    let stroke=ui.visuals().widgets.noninteractive.bg_stroke;
+    egui::Frame::default().fill(fill).stroke(stroke).corner_radius(10).inner_margin(egui::Margin::same(14)).show(ui,|ui|{
+        ui.set_min_width(ui.available_width());add(ui);
+    });
+}
+fn database_picker(ui:&mut egui::Ui,label:&str,path:&mut Option<std::path::PathBuf>){
+    ui.label(egui::RichText::new(label).strong());
+    ui.horizontal_wrapped(|ui|{
+        if ui.button("Browse…").clicked(){
+            if let Some(p)=rfd::FileDialog::new().add_filter("SQLite database",&["db","sqlite","sqlite3"]).pick_file(){*path=Some(p);}
+        }
+        if ui.button("Clear").clicked(){*path=None;}
+        ui.label(path.as_ref().map(|p|p.display().to_string()).unwrap_or("Not selected".into()));
+    });
+}
+fn language_name(code:&str)->&str{match code{"DE"=>"German","EN"=>"English","AR"=>"Arabic","FR"=>"French","ES"=>"Spanish","IT"=>"Italian","PT"=>"Portuguese","PL"=>"Polish",_=>code}}
+fn main()->eframe::Result<()>{
+    let options=eframe::NativeOptions{viewport:egui::ViewportBuilder::default().with_inner_size([900.0,690.0]).with_min_inner_size([420.0,460.0]),..Default::default()};
+    eframe::run_native("SubHunter RS",options,Box::new(|_|Ok(Box::new(App::default()))))
 }

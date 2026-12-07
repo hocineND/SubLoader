@@ -20,6 +20,8 @@ mod updates;
 mod extension_protocol;
 mod extension_registry;
 mod extension_worker;
+mod extension_packages;
+mod translation_ui;
 mod extensions_ui;
 mod subtitle_ops;
 mod subtitle_encoding;

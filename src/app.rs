@@ -4,6 +4,7 @@ use std::{sync::mpsc::{self,Receiver},time::Duration};
 pub(crate) struct App {
     pub(crate) tools:crate::tools_ui::Tools,
     extensions:crate::extensions_ui::Extensions,
+    translation:crate::translation_ui::Translation,
     close_confirm:bool,
     pub(crate) mica_active:bool,backdrop_state:Option<(bool,bool)>,
     pub(crate) search_expanded:bool, pub(crate) search_running:bool, pub(crate) search_provider:crate::search_ui::Provider, pub(crate) result_language:String, pub(crate) result_provider:crate::search_ui::Provider,
@@ -20,7 +21,7 @@ impl Default for App {
         let prefs=preferences::load();
         let key=preferences::load_key("SubDL");
         let os_key=preferences::load_key("OpenSubtitles");
-        Self {tools:crate::tools_ui::Tools::default(),extensions:crate::extensions_ui::Extensions::default(),close_confirm:false,mica_active:false,backdrop_state:None,search_expanded:true,search_running:false,search_provider:crate::search_ui::Provider::All,result_language:String::new(),result_provider:crate::search_ui::Provider::All,settings:false,sidebar_collapsed:false,result_language_filter:String::new(),dark:prefs.theme!="Light",styled:false,searched:false,result_filter:String::new(),
+        Self {tools:crate::tools_ui::Tools::default(),extensions:crate::extensions_ui::Extensions::default(),translation:crate::translation_ui::Translation::default(),close_confirm:false,mica_active:false,backdrop_state:None,search_expanded:true,search_running:false,search_provider:crate::search_ui::Provider::All,result_language:String::new(),result_provider:crate::search_ui::Provider::All,settings:false,sidebar_collapsed:false,result_language_filter:String::new(),dark:prefs.theme!="Light",styled:false,searched:false,result_filter:String::new(),
             settings_page:0,page:0,saved_key:key.clone(),saved_os_key:os_key.clone(),
             index:prefs.index.clone(),blob:prefs.blob.clone(),lang:crate::search_ui::normalized_languages(&prefs.language),prefs:prefs.clone(),saved_prefs:prefs,
             key,os_key,title:String::new(),season:String::new(),episode:String::new(),
@@ -46,6 +47,7 @@ impl eframe::App for App {
     fn clear_color(&self,_:&egui::Visuals)->[f32;4]{if self.mica_active{[0.0,0.0,0.0,0.0]}else if self.dark{[0.10,0.10,0.10,1.0]}else{[0.98,0.98,0.98,1.0]}}
     fn ui(&mut self, root: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx=&root.ctx().clone();
+        if ctx.input(|i|i.viewport().close_requested())&&self.translation.active(){self.translation.cancel();ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);self.settings=false;self.page=4;}
         if ctx.input(|i|i.viewport().close_requested())&&self.tools.has_unsaved_edits(){ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);self.close_confirm=true;}
         if self.close_confirm{
             egui::Window::new("Unsaved subtitle edits").collapsible(false).resizable(false).show(ctx,|ui|{
@@ -123,10 +125,11 @@ impl eframe::App for App {
                 self.tools.show(ui);
                 return;
             }
-            if self.page==4 {crate::coming_soon::translation(ui);return;}
+            if self.page==4 {self.translation.show(ui);return;}
             if self.page==5 {self.extensions.show(ui);return;}
             if self.page==1 {
                 ui.heading("Local library");
+                surface(ui,|ui|{ui.strong("Get the offline library");ui.hyperlink_to("OpenSubtitles database and index instructions","https://github.com/Lowitle/opensubs-db-search");ui.label("Download or build the compatible SQLite index and archive database, then select both files below. Large files are not bundled.");});
                 surface(ui,|ui|{database_picker(ui,"Search index",&mut self.index);database_picker(ui,"Archive database",&mut self.blob);ui.label("Search your local library from Search. No network required.");});
                 return;
             }

@@ -5,6 +5,7 @@ use crate::{extension_registry::{self,Inventory},theme::surface};
 pub(crate) struct Extensions{
     inventory:Option<Inventory>,pending:Option<Receiver<Result<Inventory,String>>>,status:String,
     approval:Option<String>,test:Option<Receiver<Result<(),String>>>,cancel:Option<crate::extension_worker::Cancel>,test_status:String,
+    package:Option<std::path::PathBuf>,checksum:String,package_job:Option<Receiver<Result<String,String>>>,package_status:String,remove_confirm:Option<String>,
 }
 impl Extensions{
     fn refresh(&mut self,ctx:&egui::Context){
@@ -21,6 +22,11 @@ impl Extensions{
         let ctx=ctx.clone();std::thread::spawn(move||{let _=tx.send(crate::extension_worker::handshake(&id,cancel));ctx.request_repaint();});
     }
     pub(crate) fn show(&mut self,ui:&mut egui::Ui){
+        if let Some(rx)=&self.package_job{match rx.try_recv(){
+            Ok(result)=>{self.package_job=None;self.package_status=result.unwrap_or_else(|e|e);self.refresh(ui.ctx());}
+            Err(mpsc::TryRecvError::Disconnected)=>{self.package_job=None;self.package_status="Package task stopped".into();}
+            Err(mpsc::TryRecvError::Empty)=>ui.ctx().request_repaint_after(std::time::Duration::from_millis(100)),
+        }}
         if let Some(rx)=&self.test{match rx.try_recv(){
             Ok(result)=>{self.test=None;self.cancel=None;self.test_status=match result{Ok(())=>"Protocol handshake passed; worker stopped.".into(),Err(e)=>e};}
             Err(mpsc::TryRecvError::Disconnected)=>{self.test=None;self.cancel=None;self.test_status="Test stopped".into();}
@@ -43,6 +49,21 @@ impl Extensions{
             if self.pending.is_some(){ui.spinner();}
             ui.label(&self.status);
         });
+        surface(ui,|ui|{
+            ui.strong("Install local extension package");
+            ui.label("Use a trusted ZIP containing manifest.json, worker.exe and optional model files. Verify its SHA-256 from the publisher separately.");
+            ui.add_enabled_ui(self.package_job.is_none()&&self.test.is_none(),|ui|{
+                if ui.button("Select ZIP…").clicked(){self.package=rfd::FileDialog::new().add_filter("Extension ZIP",&["zip"]).pick_file();}
+                if let Some(path)=&self.package{ui.label(path.display().to_string());}
+                ui.add(egui::TextEdit::singleline(&mut self.checksum).hint_text("Expected SHA-256 (64 hexadecimal digits)"));
+                if ui.add_enabled(self.package.is_some()&&self.checksum.len()==64,egui::Button::new("Verify and install")).clicked(){
+                    let path=self.package.clone().unwrap();let sum=self.checksum.clone();let (tx,rx)=mpsc::channel();self.package_job=Some(rx);
+                    self.package_status="Verifying and importing…".into();let ctx=ui.ctx().clone();
+                    std::thread::spawn(move||{let _=tx.send(crate::extension_packages::install(&path,&sum).map(|id|format!("Installed {id}")));ctx.request_repaint();});
+                }
+            });ui.label(&self.package_status);
+        });
+        let mut remove=None;
         let mut requested=None;
         egui::ScrollArea::vertical().show(ui,|ui|{
             if let Some(inv)=&self.inventory{
@@ -51,12 +72,21 @@ impl Extensions{
                     ui.strong(&entry.manifest.name);ui.label(format!("{} · protocol {}",entry.manifest.id,entry.manifest.protocol_version));
                     ui.label(format!("Worker: {}",entry.executable.display()));
                     ui.label("Translation capability · Discovered, not verified or running");
-                    if ui.add_enabled(self.test.is_none(),egui::Button::new("Test worker…")).clicked(){requested=Some(entry.manifest.id.clone());}
+                    if ui.add_enabled(self.test.is_none()&&self.package_job.is_none(),egui::Button::new("Test worker…")).clicked(){requested=Some(entry.manifest.id.clone());}
+                    if ui.add_enabled(self.test.is_none()&&self.package_job.is_none(),egui::Button::new("Remove…")).clicked(){remove=Some(entry.manifest.id.clone());}
                 });}
                 for rejected in &inv.rejected{ui.label(egui::RichText::new(rejected).color(ui.visuals().warn_fg_color));}
             }
-            surface(ui,|ui|{ui.strong("Offline translation");ui.label("Protocol testing is available. Translation, trusted package installation and model downloads are not available yet.");});
+            surface(ui,|ui|{ui.strong("Offline translation");ui.label("Local package import and protocol testing are available. Model files may be included in a trusted worker package. No official engine package is published yet.");});
         });
+        if let Some(id)=remove{self.remove_confirm=Some(id);}
+        if let Some(id)=self.remove_confirm.clone(){surface(ui,|ui|{
+            ui.label(format!("Remove {id} from active extensions? Files will be moved to removed-extensions."));
+            if ui.button("Keep").clicked(){self.remove_confirm=None;}
+            if ui.add_enabled(self.package_job.is_none()&&self.test.is_none(),egui::Button::new("Remove extension")).clicked(){
+                self.remove_confirm=None;self.package_status=crate::extension_packages::remove(&id).unwrap_or_else(|e|e);self.refresh(ui.ctx());
+            }
+        });}
         if let Some(id)=requested{self.approval=Some(id);}
         if let Some(id)=self.approval.clone(){
             surface(ui,|ui|{

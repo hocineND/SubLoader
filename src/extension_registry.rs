@@ -8,7 +8,7 @@ pub(crate) struct Entry{pub manifest:Manifest,pub executable:PathBuf}
 #[derive(Default,Debug)]
 pub(crate) struct Inventory{pub entries:Vec<Entry>,pub rejected:Vec<String>}
 pub(crate) fn root()->Result<PathBuf,String>{crate::preferences::extension_root()}
-fn ordinary(path:&Path,dir:bool)->Result<(),String>{
+pub(crate) fn ordinary(path:&Path,dir:bool)->Result<(),String>{
     let meta=std::fs::symlink_metadata(path).map_err(|e|format!("Cannot inspect file: {e}"))?;
     if meta.file_type().is_symlink(){return Err("Symbolic links are not supported".into());}
     #[cfg(windows)]{
@@ -18,7 +18,7 @@ fn ordinary(path:&Path,dir:bool)->Result<(),String>{
     if if dir{!meta.is_dir()}else{!meta.is_file()}{return Err("Unexpected file type".into());}
     Ok(())
 }
-fn inspect(dir:&Path)->Result<Entry,String>{
+pub(crate) fn inspect(dir:&Path)->Result<Entry,String>{
     ordinary(dir,true)?;
     let path=dir.join("manifest.json");ordinary(&path,false)?;
     let mut bytes=Vec::new();

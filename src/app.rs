@@ -1,4 +1,4 @@
-use crate::{preferences, settings_ui, icons::icon_button, model::Subtitle, workers::Event, theme::{accent,apply_theme,surface,database_picker}};
+use crate::{preferences, settings_ui, icons::icon_button, model::Subtitle, workers::Event, theme::{apply_theme,surface,database_picker}};
 use eframe::egui;
 use std::{sync::mpsc::{self,Receiver},time::Duration};
 pub(crate) struct App {
@@ -93,24 +93,6 @@ impl eframe::App for App {
         root.set_style(ctx.style_of(theme));
         let busy=self.pending.is_some();
         let providers=usize::from(self.prefs.online&&!self.key.trim().is_empty())+usize::from(self.prefs.online&&!self.os_key.trim().is_empty())+usize::from(self.index.is_some());
-        egui::Panel::top("navigation").frame(egui::Frame::default().fill(ctx.style_of(if self.dark {egui::Theme::Dark} else {egui::Theme::Light}).visuals.panel_fill).inner_margin(egui::Margin::symmetric(22,14))).show(root,|ui|{
-            ui.horizontal(|ui|{
-                ui.label(egui::RichText::new("SUB").strong().size(22.0).color(accent(self.dark)));
-                ui.label(egui::RichText::new("Hunter").strong().size(22.0));
-                ui.label(egui::RichText::new("RS").weak().size(12.0));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
-                    if ui.button(if self.settings {"Back to search"} else {"Settings"}).clicked(){if self.settings {self.persist_keys();} self.settings=!self.settings;}
-                    if ui.button(if self.dark {"Light"} else {"Dark"}).clicked(){self.prefs.theme=if self.dark {"Light".into()}else{"Dark".into()};self.styled=false;}
-                });
-            });
-        });
-        egui::Panel::bottom("status").frame(egui::Frame::default().fill(ctx.style_of(if self.dark {egui::Theme::Dark} else {egui::Theme::Light}).visuals.panel_fill).inner_margin(egui::Margin::symmetric(22,10))).show(root, |ui|{
-            ui.horizontal_wrapped(|ui|{
-                if busy {ui.spinner();}
-                ui.label(egui::RichText::new(&self.status).size(12.0));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{ui.label(egui::RichText::new(env!("CARGO_PKG_VERSION")).weak().size(12.0));});
-            });
-        });
         let sidebar_width=if self.sidebar_collapsed{56.0}else{166.0};
         egui::Panel::left("sidebar").resizable(false).default_size(sidebar_width).size_range(sidebar_width..=sidebar_width).frame(egui::Frame::default().fill(ctx.style_of(theme).visuals.panel_fill).inner_margin(egui::Margin::same(10))).show(root,|ui|{
             if icon_button(ui,"menu",None,false,38.0,"Toggle navigation").clicked(){self.sidebar_collapsed=!self.sidebar_collapsed;}
@@ -124,7 +106,7 @@ impl eframe::App for App {
                 }
             }
             ui.add_space(14.0);ui.separator();
-            if !self.sidebar_collapsed{ui.label(if self.prefs.online {"Local + online"}else{"Local only"});}
+            if !self.sidebar_collapsed{ui.label(egui::RichText::new(if self.prefs.online {"Local + online"}else{"Local only"}).weak().size(12.0));}
 
         });
         egui::CentralPanel::default().frame(egui::Frame::default().fill(ctx.style_of(if self.dark {egui::Theme::Dark} else {egui::Theme::Light}).visuals.extreme_bg_color).inner_margin(egui::Margin::same(22))).show(root, |ui| {

@@ -41,7 +41,9 @@ pub(crate) fn validate(input:&str)->Report{
         else{report.add(Error,cue,line+1,"Missing timing and dialogue");continue;};
         let content=dialogue.iter().map(|(_,s)|*s).collect::<Vec<_>>().join("\n");
         if content.trim().is_empty(){report.add(Error,cue,line+1,"Empty dialogue");}
+        if content.contains('\0'){report.add(Error,cue,line+1,"Dialogue contains a NUL character");}
         if content.len()>64*1024{report.add(Error,cue,line+1,"Dialogue exceeds 64 KiB");}
+        if dialogue.windows(2).any(|w|w[0].1.trim().parse::<u64>().is_ok()&&w[1].1.contains("-->")){report.add(Error,cue,line+1,"Possible missing blank separator before next cue");}
         let Some((a,b))=timing.split_once("-->")else{report.add(Error,cue,timing_line+1,"Missing timestamp arrow");continue;};
         let (Ok(start),Ok(end))=(timestamp(a.trim()),timestamp(b.trim()))else{report.add(Error,cue,timing_line+1,"Invalid timestamp");continue;};
         if end<=start{report.add(Error,cue,timing_line+1,"End must be after start");continue;}
@@ -73,5 +75,7 @@ pub(crate) fn validate(input:&str)->Report{
     #[test]fn duplicate_nested_and_numbering(){let r=validate("1\n00:00:00,000 --> 00:00:06,000\nA\n\n3\n00:00:01,000 --> 00:00:02,000\nB\n\n4\n00:00:01,000 --> 00:00:02,000\nB\n");assert_eq!(r.errors,0);assert!(r.issues.iter().any(|i|i.message.contains("duplicate")));assert_eq!(r.issues.iter().filter(|i|i.message.contains("Overlaps")).count(),2);}
     #[test]fn adjacent_not_overlapping(){let r=validate("1\n00:00:00,000 --> 00:00:01,000\nA\n\n2\n00:00:01,000 --> 00:00:02,000\nB\n");assert_eq!(r.warnings,0);}
     #[test]fn missing_index(){let r=validate("00:00:01,000 --> 00:00:02,000\nA\n");assert_eq!(r.errors,1);}
+    #[test]fn missing_separator(){let r=validate("1\n00:00:01,000 --> 00:00:02,000\nA\n2\n00:00:02,000 --> 00:00:03,000\nB");assert!(r.errors>0);}
+    #[test]fn bounded_findings(){let input=(0..3000).map(|_|"bad\nbad\nx\n\n").collect::<String>();let r=validate(&input);assert_eq!(r.errors,6000);assert_eq!(r.issues.len(),2000);}
     #[test]fn reading_speed(){let r=validate("1\n00:00:01,000 --> 00:00:01,100\nVery long dialogue\n");assert_eq!(r.errors,0);assert_eq!(r.warnings,2);}
 }

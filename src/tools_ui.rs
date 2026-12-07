@@ -18,10 +18,11 @@ enum Preview{Synced(Vec<Cue>,crate::subtitle_sync::Estimate),Validated(crate::su
 fn read_text(path:&PathBuf,encoding:Encoding)->Result<(String,Encoding),String>{
     let mut bytes=Vec::new();
     std::fs::File::open(path).map_err(|e|e.to_string())?.take(4*1024*1024+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
-    if bytes.len()>4*1024*1024{return Err("SRT exceeds 4 MiB".into());}
+    if bytes.len()>4*1024*1024{return Err("Subtitle exceeds 4 MiB".into());}
     subtitle_encoding::decode(&bytes,encoding)
 }
 fn read(path:&PathBuf,encoding:Encoding)->Result<Vec<Cue>,String>{
+    if crate::subtitle_formats::Format::from_path(path)?!=crate::subtitle_formats::Format::Srt{return Err("This tool requires an SRT file.".into());}
     let (text,_)=read_text(path,encoding)?;parse_srt(&text)
 }
 fn encoding_picker(ui:&mut egui::Ui,id:&str,value:&mut Encoding)->bool{
@@ -90,15 +91,17 @@ impl Tools{
                     });
                 }else if self.page==5{
                     ui.label("Clean an SRT without guessing which dialogue should be removed. Cue numbers are regenerated on export.");
-                    changed|=ui.checkbox(&mut self.clean_options.trim,"Trim trailing spaces and tabs").changed();
-                    changed|=ui.checkbox(&mut self.clean_options.duplicates,"Remove exact duplicate cues").changed();
-                    changed|=ui.checkbox(&mut self.clean_options.sort,"Sort by start time (optional)").changed();
+                    ui.horizontal(|ui|{changed|=crate::theme::toggle(ui,&mut self.clean_options.trim).changed();ui.label("Trim trailing spaces and tabs");});
+                    ui.horizontal(|ui|{changed|=crate::theme::toggle(ui,&mut self.clean_options.duplicates).changed();ui.label("Remove exact duplicate cues");});
+                    ui.horizontal(|ui|{changed|=crate::theme::toggle(ui,&mut self.clean_options.sort).changed();ui.label("Sort by start time (optional)");});
                     ui.label("Repeated dialogue with different timing is retained. Accessibility captions and formatting are preserved.");
                 }else if self.page==6{ui.label("Read-only SRT checks. Errors indicate malformed blocks; warnings are advisory. Readability thresholds: 0.5–7 seconds and 20 characters/second (approximate, including markup).");}else{ui.label("Load an SRT and select a cue to edit its text and timestamps.");}
             });
         });
         if changed{self.validation=None;self.editor.reset();self.output.clear();self.converted=None;self.status.clear();}
-        let ready=self.primary.is_some()&&(![1,7].contains(&self.page)||self.secondary.is_some());
+        let valid_srt=|p:&PathBuf|crate::subtitle_formats::Format::from_path(p)==Ok(crate::subtitle_formats::Format::Srt);
+        let ready=self.primary.as_ref().is_some_and(|p|if self.page==4{crate::subtitle_formats::Format::from_path(p).is_ok()}else{valid_srt(p)})&&(![1,7].contains(&self.page)||self.secondary.as_ref().is_some_and(valid_srt));
+        if self.primary.is_some()&&!ready&&!busy{ui.label("Select supported source files for this tool.");}
         if editing&&ui.button("Discard edits…").clicked(){self.discard_confirm=true;}
         if self.discard_confirm{ui.group(|ui|{ui.label("Discard all unsaved changes?");ui.horizontal(|ui|{
             if ui.button("Keep editing").clicked(){self.discard_confirm=false;}

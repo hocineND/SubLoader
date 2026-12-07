@@ -19,9 +19,10 @@ fn median(mut values:Vec<f64>)->f64{
     if n%2==0{(values[n/2-1]+values[n/2])/2.0}else{values[n/2]}
 }
 pub(crate) fn synchronize(source:&[Cue],reference:&[Cue],drift:bool)->Result<(Vec<Cue>,Estimate),String>{
+    if source.iter().chain(reference).any(|c|c.end_ms<=c.start_ms||c.end_ms>7*24*3600*1000){return Err("Synchronization requires positive-duration cues within a seven-day timeline.".into());}
     let a=unique(source);let b=unique(reference);
     let mut anchors:Vec<(f64,f64)>=a.iter().filter_map(|(k,x)|Some(((*x)? as f64,(*b.get(k)?)? as f64))).collect();
-    anchors.sort_by(|a,b|a.0.total_cmp(&b.0));
+    anchors.sort_by(|a,b|a.0.total_cmp(&b.0).then_with(||a.1.total_cmp(&b.1)));
     if anchors.len()<6{return Err("Need at least six unique matching dialogue cues in the same language.".into());}
     let span=anchors.last().unwrap().0-anchors[0].0;
     if span<30_000.0{return Err("Matching cues must span at least 30 seconds.".into());}
@@ -49,6 +50,13 @@ pub(crate) fn synchronize(source:&[Cue],reference:&[Cue],drift:bool)->Result<(Ve
         return Err("Inconsistent timing matches: synchronization refused. Check the reference or use manual timing.".into());
     }
     if drift&&inliers.last().unwrap().0-inliers[0].0<120_000.0{return Err("Reliable drift matches do not cover two minutes.".into());}
+    let earliest=source.iter().map(|c|c.start_ms).min().ok_or("Empty source")? as f64;
+    let latest=source.iter().map(|c|c.start_ms).max().unwrap() as f64;
+    let total_span=latest-earliest;
+    // Do not extrapolate a fit from a tiny shared fragment of a different cut.
+    if inliers[0].0-earliest>total_span*0.25||latest-inliers.last().unwrap().0>total_span*0.25{
+        return Err("Reliable matches do not cover the beginning and end of the source timeline.".into());
+    }
     let residual=median(residuals);
     let transform=|ms:u64|->Result<u64,String>{
         let v=(scale*ms as f64+offset).round();
@@ -70,5 +78,6 @@ pub(crate) fn synchronize(source:&[Cue],reference:&[Cue],drift:bool)->Result<(Ve
     #[test]fn drift(){let a=track();let mut b=a.clone();for c in &mut b{c.start_ms=c.start_ms*104/100+1000;c.end_ms=c.end_ms*104/100+1000;}let (out,e)=synchronize(&a,&b,true).unwrap();assert_eq!(out,b);assert!((e.scale-1.04).abs()<0.00001);}
     #[test]fn rejects_inconsistent(){let a=track();let mut b=a.clone();for (i,c) in b.iter_mut().enumerate(){c.start_ms+=i as u64*1000;c.end_ms+=i as u64*1000;}assert!(synchronize(&a,&b,false).is_err());}
     #[test]fn rejects_unrelated(){let a=track();let mut b=a.clone();for c in &mut b{c.text="Other dialogue".into();}assert!(synchronize(&a,&b,false).is_err());}
+    #[test]fn rejects_partial_coverage(){let mut a=track();a.push(Cue{start_ms:900_000,end_ms:901_000,text:"Unmatched later scene".into()});assert!(synchronize(&a,&track(),false).is_err());}
     #[test]fn rejects_negative(){let mut a=track();a.insert(0,Cue{start_ms:0,end_ms:1000,text:"Unmatched opening line".into()});let mut b=track();for c in &mut b{c.start_ms-=5000;c.end_ms-=5000;}assert!(synchronize(&a,&b,false).is_err());}
 }

@@ -37,7 +37,7 @@ fn plain_markup(s:&str)->String{
     let mut out=String::new();let mut rest=s;
     while let Some(i)=rest.find('<'){
         out.push_str(&rest[..i]);rest=&rest[i..];
-        if let Some(j)=rest.find('>'){
+        if let Some(j)=rest[1..].find(['<','>']).map(|i|i+1).filter(|&i|rest.as_bytes()[i]==b'>'){
             let tag=&rest[1..j];let low=tag.to_ascii_lowercase();
             let known=["b","/b","i","/i","u","/u","c","/c","/v","/lang","/font","ruby","/ruby","rt","/rt"].contains(&low.as_str())
                 ||["c.","v ","lang ","font "].iter().any(|p|low.starts_with(p))
@@ -56,7 +56,7 @@ fn ass_plain(s:&str)->Result<String,String>{
         if rest.starts_with("{\\"){
             let j=rest.find('}').ok_or("Unclosed ASS override block")?;
             // Drawing events are not text and must not silently become dialogue.
-            if rest[..j].contains("\\p") {return Err("ASS drawing overrides are not supported".into());}
+            if rest[..j].split('\\').skip(1).any(|tag|tag.strip_prefix('p').is_some_and(|s|s.starts_with(|c:char|c.is_ascii_digit())||s.starts_with('-'))) {return Err("ASS drawing overrides are not supported".into());}
             rest=&rest[j+1..];
         }else{out.push('{');rest=&rest[1..];}
     }
@@ -66,7 +66,8 @@ fn ass_plain(s:&str)->Result<String,String>{
 pub(crate) fn parse(input:&str,format:Format)->Result<Vec<Cue>,String>{
     if format==Format::Srt{
         let mut cues=parse_srt(input)?;
-        for c in &mut cues{c.text=plain_markup(&c.text);if c.text.trim().is_empty()||c.text.lines().any(|l|l.trim().is_empty()){return Err("Empty dialogue after removing markup".into());}}
+        if cues.is_empty(){return Err("No dialogue cues found".into());}
+        for c in &mut cues{c.text=plain_markup(&c.text);if c.text.trim().is_empty()||c.text.lines().any(|l|l.trim().is_empty())||c.text.ends_with('\n')||c.text.contains('\0'){return Err("Invalid dialogue after removing markup".into());}}
         return Ok(cues);
     }
     let input=input.trim_start_matches('\u{feff}').replace("\r\n","\n").replace('\r',"\n");
@@ -76,7 +77,7 @@ pub(crate) fn parse(input:&str,format:Format)->Result<Vec<Cue>,String>{
         let header=lines.next().ok_or("Missing WEBVTT header")?;
         if header!="WEBVTT"&&!header.starts_with("WEBVTT ")&&!header.starts_with("WEBVTT\t"){return Err("Missing WEBVTT header".into());}
         // Header metadata ends at first blank line.
-        while lines.peek().is_some_and(|s|!s.trim().is_empty()){lines.next();}
+        while lines.peek().is_some_and(|s|!s.trim().is_empty()){if lines.next().unwrap().contains("-->"){return Err("Missing blank line after WEBVTT header".into());}}
         while lines.peek().is_some(){
             while lines.peek().is_some_and(|s|s.trim().is_empty()){lines.next();}
             let Some(first)=lines.next()else{break;};
@@ -92,13 +93,14 @@ pub(crate) fn parse(input:&str,format:Format)->Result<Vec<Cue>,String>{
         }
     }else{
         let mut events=false;let mut columns:Vec<String>=Vec::new();
-        for line in input.lines().map(str::trim){
-            if line.starts_with('['){events=line.eq_ignore_ascii_case("[Events]");columns.clear();continue;}
+        for line in input.lines().map(str::trim_start){
+            if line.starts_with('['){events=line.trim_end().eq_ignore_ascii_case("[Events]");columns.clear();continue;}
             if !events{continue;}
             let Some((kind,value))=line.split_once(':')else{continue;};
-            if kind.eq_ignore_ascii_case("Format"){
-                columns=value.split(',').map(|s|s.trim().to_ascii_lowercase()).collect();
-            }else if kind.eq_ignore_ascii_case("Dialogue"){
+            if kind.trim().eq_ignore_ascii_case("Format"){
+                columns=value.split(',').take(65).map(|s|s.trim().to_ascii_lowercase()).collect();
+                if columns.len()>64{return Err("Too many ASS/SSA event columns".into());}
+            }else if kind.trim().eq_ignore_ascii_case("Dialogue"){
                 if columns.last().map(String::as_str)!=Some("text"){return Err("ASS/SSA event Format with final Text column required".into());}
                 let a=columns.iter().position(|s|s=="start").ok_or("Missing Start column")?;
                 let b=columns.iter().position(|s|s=="end").ok_or("Missing End column")?;
@@ -113,6 +115,13 @@ pub(crate) fn parse(input:&str,format:Format)->Result<Vec<Cue>,String>{
 }
 pub(crate) fn write(cues:&[Cue],format:Format)->Result<String,String>{
     if cues.is_empty(){return Err("No dialogue cues found".into());}
+    if cues.len()>50_000{return Err("Output exceeds 50,000 cues".into());}
+    let mut budget=0usize;
+    for c in cues{
+        if c.end_ms<=c.start_ms||c.text.len()>64*1024||c.text.trim().is_empty()||c.text.contains(['\0','\r'])||c.text.ends_with('\n')||c.text.lines().any(|l|l.trim().is_empty()){return Err("Invalid cue for format export".into());}
+        budget=budget.saturating_add(c.text.len().saturating_mul(6)).saturating_add(160);
+    }
+    if budget>40*1024*1024{return Err("Conservative format export size limit exceeded".into());}
     if format==Format::Srt{return Ok(write_srt(cues));}
     let mut out=String::new();
     if format==Format::Vtt{
@@ -141,5 +150,10 @@ pub(crate) fn write(cues:&[Cue],format:Format)->Result<String,String>{
     #[test]fn roundtrip(){let c=vec![Cue{start_ms:1010,end_ms:2040,text:"Hallo, Welt\nمرحبا".into()}];for f in Format::ALL{assert_eq!(parse(&write(&c,f).unwrap(),f).unwrap(),c);}}
     #[test]fn vtt_metadata(){let v="WEBVTT\n\nNOTE comment\nignore\n\ncue-a\n00:01.000 --> 00:02.500 align:start\n<i>Hello</i> &amp; world\n";let c=parse(v,Format::Vtt).unwrap();assert_eq!(c[0].text,"Hello & world");assert_eq!(c[0].end_ms,2500);}
     #[test]fn ass_overrides(){let a="[Events]\nFormat: Layer, Start, End, Text\nDialogue: 0,0:00:01.00,0:00:02.00,{\\i1}Hello, world\\NSecond\n";assert_eq!(parse(a,Format::Ass).unwrap()[0].text,"Hello, world\nSecond");}
+    #[test]fn position_override_is_not_drawing(){assert_eq!(ass_plain("{\\pos(100,200)}Hello").unwrap(),"Hello");}
+    #[test]fn literal_brackets(){assert_eq!(plain_markup("a <<<< <i>hello</i>"),"a <<<< hello");}
+    #[test]fn missing_vtt_separator(){assert!(parse("WEBVTT\n00:01.000 --> 00:02.000\nA\n",Format::Vtt).is_err());}
+    #[test]fn rejects_empty_srt(){assert!(parse("",Format::Srt).is_err());}
+    #[test]fn rounding_outward(){let c=vec![Cue{start_ms:1011,end_ms:1012,text:"A".into()}];let out=parse(&write(&c,Format::Ass).unwrap(),Format::Ass).unwrap();assert_eq!((out[0].start_ms,out[0].end_ms),(1010,1020));}
     #[test]fn rejects_drawing(){assert!(ass_plain("{\\p1}m 0 0").is_err());}
 }

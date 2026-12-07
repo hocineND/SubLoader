@@ -24,7 +24,7 @@ fn select(releases:&[Release],installed:&str,include_pre:bool)->Result<Outcome,S
     })
 }
 fn check(token:&str,include_pre:bool)->Result<Outcome,String>{
-    let client=reqwest::blocking::Client::builder().user_agent(concat!("SubHunter-RS/",env!("CARGO_PKG_VERSION")))
+    let client=reqwest::blocking::Client::builder().user_agent(concat!("SubLoader/",env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(15)).redirect(reqwest::redirect::Policy::none()).build().map_err(|_|"Cannot create update client")?;
     let mut request=client.get("https://api.github.com/repos/hocineND/SubHunter-RS/releases?per_page=100")
         .header("Accept","application/vnd.github+json").header("X-GitHub-Api-Version","2022-11-28");

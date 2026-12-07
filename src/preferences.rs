@@ -11,11 +11,23 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default()->Self {Self{theme:"System".into(),compact:false,language:"DE".into(),index:None,blob:None,destination:None,extract_archives:true,include_prereleases:true,online:false,window_size:[900.0,690.0]}}
 }
-fn path()->Result<PathBuf,String>{
+fn config_path(name:&str)->Result<PathBuf,String>{
     let base=std::env::var_os("APPDATA").or_else(||std::env::var_os("XDG_CONFIG_HOME")).map(PathBuf::from).or_else(||std::env::var_os("HOME").map(|p|PathBuf::from(p).join(".config"))).ok_or("No local configuration directory")?;
-    Ok(base.join("SubHunter-RS").join("settings.json"))
+    Ok(base.join(name).join("settings.json"))
 }
-pub fn load()->Preferences{path().ok().and_then(|p|std::fs::read(p).ok()).and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default()}
+fn path()->Result<PathBuf,String>{config_path("SubLoader")}
+pub fn load()->Preferences{
+    let Ok(new)=path() else{return Preferences::default();};
+    match std::fs::read(&new){
+        Ok(bytes)=>serde_json::from_slice(&bytes).unwrap_or_default(),
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{
+            if let Some(old)=config_path("SubHunter-RS").ok().and_then(|p|std::fs::read(p).ok()).and_then(|b|serde_json::from_slice::<Preferences>(&b).ok()){
+                let _=save(&old);old
+            }else{Preferences::default()}
+        }
+        Err(_)=>Preferences::default()
+    }
+}
 pub fn save(p:&Preferences)->Result<(),String>{
     let path=path()?;std::fs::create_dir_all(path.parent().ok_or("Invalid config path")?).map_err(|e|e.to_string())?;
     let bytes=serde_json::to_vec_pretty(p).map_err(|e|e.to_string())?;
@@ -23,6 +35,7 @@ pub fn save(p:&Preferences)->Result<(),String>{
     std::fs::write(&temp,bytes).map_err(|e|e.to_string())?;
     std::fs::rename(temp,path).map_err(|e|e.to_string())
 }
+// Keep the legacy credential service identifier for compatibility with existing installs.
 #[cfg(windows)]
 pub fn load_key(provider:&str)->String{keyring::Entry::new("SubHunter-RS",provider).and_then(|e|e.get_password()).unwrap_or_default()}
 #[cfg(not(windows))]

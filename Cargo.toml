@@ -1,5 +1,5 @@
 [package]
-name = "subhunter-rs"
+name = "subloader"
 version = "0.8.0"
 edition = "2021"
 license = "GPL-3.0-only"

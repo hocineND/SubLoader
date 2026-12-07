@@ -8,7 +8,7 @@ A Windows subtitle downloader and toolbox written in Rust, with a Fluent-inspire
 
 ## Download
 
-The published prerelease [v0.7.0](https://github.com/hocineND/SubHunter-RS/releases/tag/v0.7.0) retains the previous name. SubLoader v0.8.0 is merged into main; v0.8.1 is merged into main; v0.9.0 is under development. test builds are available through GitHub Actions for authorized repository users.
+The published prerelease [v0.7.0](https://github.com/hocineND/SubHunter-RS/releases/tag/v0.7.0) retains the previous name. The v0.9.0 release candidate adds the features below. Windows test builds are available through GitHub Actions for authorized repository users. See [Windows acceptance tests](docs/windows-acceptance.md) before publishing.
 
 Run the standalone Windows x64 executable directly. No installer, Python, Electron or WebView2 is required. Preferences and credentials are stored per Windows user.
 
@@ -24,11 +24,11 @@ Run the standalone Windows x64 executable directly. No installer, Python, Electr
 | Automatic title/season/episode folders and duplicate-safe filenames | Implemented |
 | Native vector icons and collapsible navigation | Implemented |
 | System, light and dark themes | Implemented |
-| Compact search with automatic collapse and distinct list/card layouts | v0.8.0 development |
-| Consistent settings cards and toggle switches | v0.8.0 development |
-| SRT timing, bilingual merge, encoding conversion and cue editing | v0.8.0 development |
+| Responsive search with Tree, Compact, Cards and Grid layouts | Implemented |
+| Consistent settings cards and toggle switches | Implemented |
+| SRT timing, bilingual merge, encoding conversion and cue editing | Implemented |
 | Optional native Mica Alt | Experimental; Windows runtime validation pending |
-| Optional offline translation and extensions | Planned |
+| Optional translation worker protocol and extensions | Implemented; external compatible engine required |
 
 ## Getting started
 
@@ -147,3 +147,7 @@ Library can inspect up to 256 entries in a selected folder for compatible read-o
 
 ### Direct database download
 Library can stream a trusted direct SQLite HTTPS URL with independently supplied SHA-256 to a chosen local path, verify the expected schema and publish without overwriting existing files (requires hard-link support). Up to 256 GiB, cancellation between reads, no automatic torrent/TSV conversion or official prebuilt index URL. Failed downloads are removed on normal error exits; forced termination may leave a partial file. Select the verified database from detected results.
+
+## v0.9.0 release scope
+
+The release candidate includes multi-language search, season/episode tree navigation, expanded subtitle tools, database detection and checksum-verified direct database downloads, extension package installation, and a persistent external translation worker interface. An actual neural runtime and downloadable model catalogue are deferred: no bundled AI engine or one-click AI installation is claimed. Database URLs and SHA-256 values must be obtained independently from a trusted source. The release workflow is manual tag-driven, not triggered by merging a branch. Automated CI is not a substitute for the Windows acceptance tests.

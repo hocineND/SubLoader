@@ -140,3 +140,7 @@ New configurations default to Tree view. Results are grouped by season and episo
 ### Persistent translation worker
 
 Translation now starts one protocol-v1 JSON-lines worker per subtitle job, sends handshake followed by sequential requests with unique IDs, and shuts down the direct child at job completion, failure or cancellation. Worker packages must keep stdin open and respond to multiple requests; the previous one-shot worker convention is no longer sufficient. This is not a sandbox or process-tree cleanup guarantee. Actual neural model performance remains to be verified.
+
+### Guided database discovery and remote extension import
+
+Library can inspect up to 256 entries in a selected folder for compatible read-only SQLite schemas and let the user choose detected files. It does not download the archive or generate the index. Extensions accepts explicit HTTPS ZIP URLs and independently supplied SHA-256 checksums, streams to staging with a 2 GiB cap, verifies before import and exposes byte progress/cancellation. Cancellation is cooperative and can be delayed by blocking network reads or final installation. The existing model package publication gap remains; arbitrary downloaded code is not trusted automatically or launched during installation.

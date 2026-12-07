@@ -58,3 +58,34 @@ pub(crate) fn remove(id:&str)->Result<String,String>{
     let target=removed.join(format!("{}-{}",id,std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e|e.to_string())?.as_nanos()));
     std::fs::rename(dir,&target).map_err(|e|e.to_string())?;Ok(format!("Moved to {}",target.display()))
 }
+
+// Explicit HTTPS package URL and independently supplied checksum. No provider keys,
+// no redirects to plaintext, no execution during download/install.
+pub(crate) fn download_install(url:&str,expected:&str,cancel:crate::extension_worker::Cancel,progress:std::sync::Arc<std::sync::atomic::AtomicU64>)->Result<String,String>{
+    use std::sync::atomic::Ordering;
+    let expected=expected.trim().to_ascii_lowercase();
+    if expected.len()!=64||!expected.bytes().all(|b|b.is_ascii_hexdigit()){return Err("Expected SHA-256 required".into());}
+    let url=reqwest::Url::parse(url.trim()).map_err(|_|"Invalid package URL")?;
+    let allowed=|u:&reqwest::Url|u.scheme()=="https"&&u.host_str().is_some()&&u.username().is_empty()&&u.password().is_none();
+    if !allowed(&url){return Err("Use an HTTPS package URL without credentials".into());}
+    let root=extension_registry::root()?;std::fs::create_dir_all(&root).map_err(|e|e.to_string())?;ordinary(&root,true)?;
+    let stage=root.join(format!(".download-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e|e.to_string())?.as_nanos()));
+    std::fs::create_dir(&stage).map_err(|e|e.to_string())?;let _guard=Stage(stage.clone());
+    let file=stage.join("package.zip");
+    let client=reqwest::blocking::Client::builder().connect_timeout(std::time::Duration::from_secs(15)).timeout(std::time::Duration::from_secs(1800)).redirect(reqwest::redirect::Policy::custom(move|a|{if a.previous().len()>=5||!allowed(a.url()){a.error("Unsafe redirect")}else{a.follow()}})).build().map_err(|_|"Download client failed")?;
+    let mut response=client.get(url).send().map_err(|_|"Package download failed")?.error_for_status().map_err(|_|"Package server returned an error")?;
+    if response.content_length().is_some_and(|n|n>LIMIT){return Err("Package exceeds 2 GiB".into());}
+    let mut out=std::fs::OpenOptions::new().create_new(true).write(true).open(&file).map_err(|e|e.to_string())?;
+    let mut bytes=[0u8;65536];let mut total=0u64;let mut digest=Sha256::new();
+    loop{
+        if cancel.load(Ordering::Acquire){return Err("Cancelled".into());}
+        let n=response.read(&mut bytes).map_err(|_|"Download read failed")?;
+        if n==0{break;}
+        total+=n as u64;if total>LIMIT{return Err("Package exceeds 2 GiB".into());}
+        out.write_all(&bytes[..n]).map_err(|e|e.to_string())?;digest.update(&bytes[..n]);progress.store(total,Ordering::Release);
+    }
+    out.sync_all().map_err(|e|e.to_string())?;drop(out);
+    if format!("{:x}",digest.finalize())!=expected{return Err("Package checksum mismatch".into());}
+    if cancel.load(Ordering::Acquire){return Err("Cancelled".into());}
+    install(&file,&expected)
+}

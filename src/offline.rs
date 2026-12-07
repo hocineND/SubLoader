@@ -8,6 +8,12 @@ fn open(path: &Path) -> Result<Connection,String> {
     c.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;").map_err(|e|e.to_string())?;
     Ok(c)
 }
+pub(crate) fn inspect_database(path:&Path)->Result<(bool,bool),String>{
+    let c=open(path)?;
+    let index=c.prepare("SELECT s.IDSubtitle,s.MovieName,s.MovieReleaseName,s.SeriesSeason,s.SeriesEpisode,s.ISO639,s.SubAddDate FROM subs_fts JOIN subtitles s ON s.IDSubtitle=subs_fts.rowid LIMIT 0").is_ok();
+    let archive=c.prepare("SELECT num,file FROM subz LIMIT 0").is_ok();
+    Ok((index,archive))
+}
 pub fn search(index: &Path, title: &str, lang: &str, season: &str, episode: &str) -> Result<Vec<Subtitle>,String> {
     let c=open(index)?;
     let tokens=title.split_whitespace().map(|t|format!("\"{}\"",t.replace('"',"\"\""))).collect::<Vec<_>>().join(" ");

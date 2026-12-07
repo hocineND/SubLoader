@@ -6,6 +6,7 @@ pub(crate) struct Extensions{
     inventory:Option<Inventory>,pending:Option<Receiver<Result<Inventory,String>>>,status:String,
     approval:Option<String>,test:Option<Receiver<Result<(),String>>>,cancel:Option<crate::extension_worker::Cancel>,test_status:String,
     package:Option<std::path::PathBuf>,checksum:String,package_job:Option<Receiver<Result<String,String>>>,package_status:String,remove_confirm:Option<String>,
+    url:String,download_cancel:Option<crate::extension_worker::Cancel>,download_progress:std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 impl Extensions{
     fn refresh(&mut self,ctx:&egui::Context){
@@ -23,8 +24,8 @@ impl Extensions{
     }
     pub(crate) fn show(&mut self,ui:&mut egui::Ui){
         if let Some(rx)=&self.package_job{match rx.try_recv(){
-            Ok(result)=>{self.package_job=None;self.package_status=result.unwrap_or_else(|e|e);self.refresh(ui.ctx());}
-            Err(mpsc::TryRecvError::Disconnected)=>{self.package_job=None;self.package_status="Package task stopped".into();}
+            Ok(result)=>{self.package_job=None;self.download_cancel=None;self.package_status=result.unwrap_or_else(|e|e);self.refresh(ui.ctx());}
+            Err(mpsc::TryRecvError::Disconnected)=>{self.package_job=None;self.download_cancel=None;self.package_status="Package task stopped".into();}
             Err(mpsc::TryRecvError::Empty)=>ui.ctx().request_repaint_after(std::time::Duration::from_millis(100)),
         }}
         if let Some(rx)=&self.test{match rx.try_recv(){
@@ -62,6 +63,24 @@ impl Extensions{
                     std::thread::spawn(move||{let _=tx.send(crate::extension_packages::install(&path,&sum).map(|id|format!("Installed {id}")));ctx.request_repaint();});
                 }
             });ui.label(&self.package_status);
+        });
+        surface(ui,|ui|{
+            ui.strong("Download extension package");
+            ui.label("Enter a trusted publisher's HTTPS ZIP link and independently verified SHA-256. No official engine package is published yet.");
+            ui.add_enabled_ui(self.package_job.is_none()&&self.test.is_none(),|ui|{
+                ui.add(egui::TextEdit::singleline(&mut self.url).hint_text("https://…/extension.zip"));
+                ui.add(egui::TextEdit::singleline(&mut self.checksum).hint_text("Expected SHA-256"));
+                if ui.add_enabled(self.url.starts_with("https://")&&self.checksum.len()==64,egui::Button::new("Download and verify")).clicked(){
+                    let url=self.url.clone();let sum=self.checksum.clone();let cancel=std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                    self.download_cancel=Some(cancel.clone());let progress=self.download_progress.clone();progress.store(0,std::sync::atomic::Ordering::Release);
+                    let (tx,rx)=mpsc::channel();self.package_job=Some(rx);self.package_status="Downloading and verifying…".into();let ctx=ui.ctx().clone();
+                    std::thread::spawn(move||{let _=tx.send(crate::extension_packages::download_install(&url,&sum,cancel,progress).map(|id|format!("Installed {id}")));ctx.request_repaint();});
+                }
+            });
+            if let Some(cancel)=&self.download_cancel{
+                ui.label(format!("{:.1} MiB downloaded",self.download_progress.load(std::sync::atomic::Ordering::Acquire) as f64/1048576.0));
+                if ui.button("Cancel download").clicked(){cancel.store(true,std::sync::atomic::Ordering::Release);}
+            }
         });
         let mut remove=None;
         let mut requested=None;
@@ -102,4 +121,4 @@ impl Extensions{
         ui.label(&self.test_status);
     }
 }
-impl Drop for Extensions{fn drop(&mut self){if let Some(c)=&self.cancel{c.store(true,std::sync::atomic::Ordering::Release);}}}
+impl Drop for Extensions{fn drop(&mut self){if let Some(c)=&self.download_cancel{c.store(true,std::sync::atomic::Ordering::Release);}if let Some(c)=&self.cancel{c.store(true,std::sync::atomic::Ordering::Release);}}}

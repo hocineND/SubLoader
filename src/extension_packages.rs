@@ -42,7 +42,7 @@ pub(crate) fn install(path:&Path,expected:&str)->Result<String,String>{
     let mut total=0u64;
     for i in 0..zip.len(){
         let mut entry=zip.by_index(i).map_err(|e|e.to_string())?;
-        let name=entry.name().to_owned();
+        let name=entry.name().map_err(|e|format!("Invalid ZIP entry name: {e}"))?.into_owned();
         if !safe_name(&name){return Err("Unsafe ZIP path".into());}
         let relative=entry.enclosed_name().ok_or("Unsafe ZIP path")?.to_owned();
         if relative.components().count()>8{return Err("Package path too deep".into());}

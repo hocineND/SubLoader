@@ -1,6 +1,9 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod offline;
 mod preferences;
+mod settings_ui;
+mod icons;
+use icons::icon_button;
 use eframe::egui;
 use reqwest::blocking::Client;
 use serde::Deserialize;
@@ -352,31 +355,7 @@ impl eframe::App for App {
 
         });
         egui::CentralPanel::default().frame(egui::Frame::default().fill(ctx.style_of(if self.dark {egui::Theme::Dark} else {egui::Theme::Light}).visuals.extreme_bg_color).inner_margin(egui::Margin::same(22))).show(root, |ui| {
-            if self.settings {
-                ui.heading("Settings");
-                ui.horizontal_wrapped(|ui|{
-                    for (i,name) in ["General","Appearance","Providers","Downloads","Offline library","Advanced","About"].iter().enumerate(){
-                        if ui.selectable_label(self.settings_page==i,*name).clicked(){self.settings_page=i;}
-                    }
-                });
-                ui.separator();
-                egui::ScrollArea::vertical().show(ui,|ui|{
-                    ui.add_enabled_ui(!busy,|ui|{
-                        surface(ui,|ui|{
-                            match self.settings_page{
-                                0=>{ui.heading("General");ui.checkbox(&mut self.prefs.online,"Enable online providers");ui.label("Online searches are opt-in. Local database access works offline.");ui.hyperlink_to("Check for updates","https://github.com/hocineND/SubHunter-RS/releases");}
-                                1=>{ui.heading("Appearance");ui.horizontal(|ui|{for t in ["System","Light","Dark"]{if ui.selectable_value(&mut self.prefs.theme,t.into(),t).changed(){self.styled=false;}}});if ui.checkbox(&mut self.prefs.compact,"Compact controls").changed(){self.styled=false;}}
-                                2=>{ui.heading("Providers");ui.checkbox(&mut self.prefs.online,"Enable online search");ui.label("SubDL API key");ui.add(egui::TextEdit::singleline(&mut self.key).password(true).hint_text("API key").desired_width(f32::INFINITY));ui.hyperlink_to("Get a SubDL key","https://subdl.com/panel/api");ui.label("OpenSubtitles API key");ui.add(egui::TextEdit::singleline(&mut self.os_key).password(true).hint_text("API key").desired_width(f32::INFINITY));ui.hyperlink_to("Get an OpenSubtitles key","https://www.opensubtitles.com/");if ui.button("Save credentials").clicked(){self.persist_keys();}ui.label("Windows Credential Manager; no plaintext keys in settings.json.");}
-                                3=>{ui.heading("Downloads");ui.label("Archive handling");ui.radio_value(&mut self.prefs.extract_archives,true,"Extract subtitle files automatically");ui.radio_value(&mut self.prefs.extract_archives,false,"Keep original ZIP archive");ui.label("Already uncompressed subtitles are saved directly in either mode.");ui.separator();ui.label("Default destination (optional)");if ui.button("Choose folder").clicked(){if let Some(p)=rfd::FileDialog::new().pick_folder(){self.prefs.destination=Some(p);}}if ui.button("Ask every time").clicked(){self.prefs.destination=None;}ui.label(self.prefs.destination.as_ref().map(|p|p.display().to_string()).unwrap_or("Ask every time".into()));}
-                                4=>{ui.heading("Offline library");database_picker(ui,"Search index",&mut self.index);database_picker(ui,"Archive database",&mut self.blob);ui.label("Read-only access. Select subtitles.db and opensubs.db.");}
-                                5=>{ui.heading("Advanced");ui.label("Local data only. No telemetry or background service.");ui.label("Network timeout: 30 seconds. Archive safety limits enabled.");}
-                                _=>{ui.heading("SubHunter RS");ui.label(format!("Version {}",env!("CARGO_PKG_VERSION")));ui.label("Native Rust • Fluent-egui • SQLite • GPL-3.0");ui.hyperlink_to("Source code","https://github.com/hocineND/SubHunter-RS");ui.hyperlink_to("Report an issue","https://github.com/hocineND/SubHunter-RS/issues");ui.hyperlink_to("Fluent-egui","https://github.com/laststudio/fluent-egui");}
-                            }
-                        });
-                    });
-                });
-                return;
-            }
+            if self.settings {settings_ui::show(self,ui,busy);return;}
             if self.page==3 {
                 ui.heading("Subtitle tools");
                 ui.label("The workspace for subtitle editing and processing.");
@@ -487,31 +466,6 @@ impl eframe::App for App {
     }
 }
 // Small native vector icons: no icon font, image loader or additional runtime.
-fn icon_button(ui:&mut egui::Ui,icon:&str,label:Option<&str>,selected:bool,width:f32,tooltip:&str)->egui::Response{
-    let (rect,response)=ui.allocate_exact_size(egui::vec2(width.max(30.0),34.0),egui::Sense::click());
-    let visuals=ui.visuals();
-    let fill=if selected{visuals.selection.bg_fill}else if response.hovered(){visuals.widgets.hovered.bg_fill}else{egui::Color32::TRANSPARENT};
-    let painter=ui.painter();
-    painter.rect_filled(rect,6,fill);
-    let color=if selected{visuals.selection.stroke.color}else{visuals.text_color()};
-    let center=egui::pos2(if label.is_some(){rect.left()+17.0}else{rect.center().x},rect.center().y);
-    let stroke=egui::Stroke::new(1.6,color);
-    let p=|x:f32,y:f32|center+egui::vec2(x,y);
-    let line=|x:f32,y:f32,a:f32,b:f32|{painter.line_segment([p(x,y),p(a,b)],stroke);};
-    match icon{
-        "menu"=>{for y in [-5.0,0.0,5.0]{line(-7.0,y,7.0,y);}},
-        "search"=>{painter.circle_stroke(p(-2.0,-2.0),5.0,stroke);line(2.0,2.0,7.0,7.0);},
-        "library"=>{for x in [-6.0,-1.0,4.0]{line(x,-7.0,x,7.0);}line(-8.0,7.0,8.0,7.0);},
-        "tools"=>{line(-6.0,6.0,4.0,-4.0);line(-3.0,7.0,6.0,-2.0);line(4.0,-4.0,1.0,-7.0);line(6.0,-2.0,8.0,-5.0);},
-        "settings"=>{painter.circle_stroke(center,5.5,stroke);painter.circle_stroke(center,2.0,stroke);for i in 0..8{let a=i as f32*std::f32::consts::FRAC_PI_4;line(a.cos()*5.5,a.sin()*5.5,a.cos()*8.0,a.sin()*8.0);}},
-        "download"=>{line(0.0,-7.0,0.0,3.0);line(-4.0,-1.0,0.0,3.0);line(4.0,-1.0,0.0,3.0);line(-7.0,4.0,-7.0,7.0);line(-7.0,7.0,7.0,7.0);line(7.0,7.0,7.0,4.0);},
-        "list"=>{for y in [-5.0,0.0,5.0]{painter.circle_filled(p(-6.0,y),1.0,color);line(-2.0,y,7.0,y);}},
-        "cards"=>{for y in [-6.0,1.0]{for x in [-6.0,1.0]{let r=egui::Rect::from_min_size(p(x,y),egui::vec2(5.0,5.0));painter.rect_stroke(r,1,stroke,egui::StrokeKind::Inside);}}},
-        _=>{}
-    }
-    if let Some(label)=label{painter.text(egui::pos2(rect.left()+34.0,rect.center().y),egui::Align2::LEFT_CENTER,label,egui::FontId::proportional(14.0),color);}
-    response.on_hover_text(tooltip)
-}
 fn accent(dark:bool)->egui::Color32{if dark{egui::Color32::from_rgb(130,180,255)}else{egui::Color32::from_rgb(30,90,190)}}
 fn apply_theme(ctx:&egui::Context,dark:bool,compact:bool){
     use fluent_egui::winui::{self,FluentTheme,ThemeConfig};

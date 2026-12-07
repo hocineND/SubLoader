@@ -2,7 +2,7 @@
 #![allow(dead_code)]
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub(crate) struct Cue {pub start_ms:u64,pub end_ms:u64,pub text:String}
-fn timestamp(s:&str)->Result<u64,String>{
+pub(crate) fn timestamp(s:&str)->Result<u64,String>{
     let (h,rest)=s.split_once(':').ok_or("Invalid timestamp")?;
     let (m,rest)=rest.split_once(':').ok_or("Invalid timestamp")?;
     let (sec,ms)=rest.split_once(',').ok_or("Invalid timestamp")?;
@@ -12,7 +12,7 @@ fn timestamp(s:&str)->Result<u64,String>{
     if m>=60||sec>=60{return Err("Invalid timestamp range".into());}
     h.checked_mul(3600000).and_then(|n|n.checked_add(m*60000+sec*1000+ms)).ok_or("Timestamp overflow".into())
 }
-fn format_time(ms:u64)->String{format!("{:02}:{:02}:{:02},{:03}",ms/3600000,ms/60000%60,ms/1000%60,ms%1000)}
+pub(crate) fn format_time(ms:u64)->String{format!("{:02}:{:02}:{:02},{:03}",ms/3600000,ms/60000%60,ms/1000%60,ms%1000)}
 pub(crate) fn parse_srt(input:&str)->Result<Vec<Cue>,String>{
     let normalized=input.trim_start_matches('\u{feff}').replace("\r\n","\n").replace('\r',"\n");
     let mut cues=Vec::new();

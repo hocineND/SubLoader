@@ -93,7 +93,7 @@ src/
   extension_protocol.rs  Versioned data-only worker protocol
 ```
 
-Search views and background workers are separated. A strict UTF-8 SRT parser foundation is present with round-trip tests; the feature branch adds timing, merging and encoding conversion; full editor and other formats are not yet implemented. A versioned JSON extension protocol and manifest validation exist; actual process isolation, installation, discovery and translation execution are not implemented.
+Search views and background workers are separated. A strict UTF-8 SRT parser foundation is present with round-trip tests; the feature branch adds timing, merging and encoding conversion; individual cue editing is implemented on the feature branch; other formats remain planned. A versioned JSON extension protocol and manifest validation exist; actual process isolation, installation, discovery and translation execution are not implemented.
 
 ## Build and contribute
 
@@ -116,4 +116,4 @@ GPL-3.0-only. Inspired by [SubHunter](https://github.com/Hyzokaaa/SubHunter) by 
 
 ## v0.8.0 feature branch
 
-Initial Tools workspace supports UTF-8 SRT timing offsets and bilingual timestamp-overlap merging, with local preview and save-as to a new file. Unmatched cues are retained; source files are never overwritten. Encoding conversion supports UTF-8, UTF-16 LE/BE, Windows-1252, Windows-1256 (Arabic) and Windows-1250 (Central Europe). Unicode BOMs are detected automatically; ambiguous legacy encodings require explicit selection. Conversion exports UTF-8 without rewriting subtitle text structure. Timing and merging also accept these input encodings independently. Full editing remains planned. This branch is experimental and requires manual validation.
+Initial Tools workspace supports UTF-8 SRT timing offsets and bilingual timestamp-overlap merging, with local preview and save-as to a new file. Unmatched cues are retained; source files are never overwritten. Encoding conversion supports UTF-8, UTF-16 LE/BE, Windows-1252, Windows-1256 (Arabic) and Windows-1250 (Central Europe). Unicode BOMs are detected automatically; ambiguous legacy encodings require explicit selection. Conversion exports UTF-8 without rewriting subtitle text structure. Timing and merging also accept these input encodings independently. The cue editor supports individual text and timestamp edits, validation, text filtering, paginated browsing, draft apply/revert and UTF-8 save-as. Insertion, deletion and bulk editing remain planned. This branch is experimental and requires manual validation.

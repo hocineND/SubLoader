@@ -17,6 +17,7 @@ mod extension_protocol;
 mod subtitle_ops;
 mod subtitle_encoding;
 mod tools_ui;
+mod editor_ui;
 use app::App;
 use eframe::egui;
 fn main()->eframe::Result<()>{

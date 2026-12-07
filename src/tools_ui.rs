@@ -3,7 +3,7 @@ use std::{path::PathBuf,io::{Read,Write},sync::mpsc::{self,Receiver}};
 use crate::{subtitle_text::{Cue,parse_srt,write_srt},subtitle_ops,subtitle_encoding::{self,Encoding},theme::surface};
 #[derive(Default)]
 pub(crate) struct Tools{
-    page:usize,encoding:Encoding,secondary_encoding:Encoding,primary:Option<PathBuf>,secondary:Option<PathBuf>,offset:i64,output:Vec<Cue>,status:String,
+    editor:crate::editor_ui::Editor,page:usize,encoding:Encoding,secondary_encoding:Encoding,primary:Option<PathBuf>,secondary:Option<PathBuf>,offset:i64,output:Vec<Cue>,status:String,
     converted:Option<String>,converted_encoding:Option<Encoding>,
     pending:Option<Receiver<Result<Preview,String>>>,
 }
@@ -45,14 +45,16 @@ impl Tools{
         ui.heading("Subtitle tools");
         let busy=self.pending.is_some();
         let mut changed=false;
-        ui.add_enabled_ui(!busy,|ui|{
+        let editing=self.page==3&&self.editor.has_edits();
+        ui.add_enabled_ui(!busy&&!editing,|ui|{
             ui.horizontal_wrapped(|ui|{
                 changed|=ui.selectable_value(&mut self.page,0,"Timing").changed();
                 changed|=ui.selectable_value(&mut self.page,1,"Bilingual merge").changed();
                 changed|=ui.selectable_value(&mut self.page,2,"Encoding").changed();
-                changed|=ui.selectable_value(&mut self.page,3,"Coming soon").changed();
+                changed|=ui.selectable_value(&mut self.page,3,"Editor").changed();
+                changed|=ui.selectable_value(&mut self.page,4,"Coming soon").changed();
             });
-            if self.page==3{ui.label("Preview/editor · Format conversion · Cleaning · Synchronization");return;}
+            if self.page==4{ui.label("Format conversion · Cleaning · Synchronization");return;}
             surface(ui,|ui|{
                 changed|=picker(ui,if self.page==1{"Top subtitle track"}else{"Subtitle file"},&mut self.primary);
                 changed|=encoding_picker(ui,"primary_encoding",&mut self.encoding);
@@ -60,31 +62,34 @@ impl Tools{
                 else if self.page==0{
                     ui.horizontal_wrapped(|ui|{ui.label("Offset (ms)");changed|=ui.add(egui::DragValue::new(&mut self.offset).speed(10.0)).changed();if ui.button("−500").clicked(){self.offset=self.offset.saturating_sub(500);changed=true;}if ui.button("+500").clicked(){self.offset=self.offset.saturating_add(500);changed=true;}});
                     ui.label("Positive delays subtitles; negative advances them. Cues before zero are clipped or removed.");
-                }else{ui.label("Convert to UTF-8 without changing timestamps, cue numbering or line endings. Choose the source encoding manually if Auto fails.");}
+                }else if self.page==2{ui.label("Convert to UTF-8 without changing timestamps, cue numbering or line endings. Choose the source encoding manually if Auto fails.");}else{ui.label("Load an SRT and select a cue to edit its text and timestamps.");}
             });
         });
-        if changed{self.output.clear();self.converted=None;self.converted_encoding=None;self.status.clear();}
-        if self.page==3{return;}
+        if changed{self.editor.reset();self.output.clear();self.converted=None;self.converted_encoding=None;self.status.clear();}
+        if self.page==4{return;}
         let ready=self.primary.is_some()&&(self.page!=1||self.secondary.is_some());
-        if ui.add_enabled(ready&&!busy,egui::Button::new("Generate preview")).clicked(){
+        if editing&&ui.button("Discard edits and unlock file controls").clicked(){self.editor.reset();self.output.clear();self.status="Edits discarded. Reload the source file.".into();}
+        if ui.add_enabled(ready&&!busy&&!editing,egui::Button::new(if self.page==3{"Load subtitle"}else{"Generate preview"})).clicked(){
+            self.editor.reset();
             self.output.clear();self.converted=None;self.converted_encoding=None;self.status="Processing…".into();
             let a=self.primary.clone().unwrap();let b=self.secondary.clone();let page=self.page;let offset=self.offset;let encoding=self.encoding;let secondary_encoding=self.secondary_encoding;
             let (tx,rx)=mpsc::channel();self.pending=Some(rx);let ctx=ui.ctx().clone();
             std::thread::spawn(move||{
-                let result=if page==2{read_text(&a,encoding).and_then(|(original,encoding)|{let cues=parse_srt(&original)?;Ok(Preview::Converted{original,encoding,cues})})}else{read(&a,encoding).and_then(|first|if page==0{subtitle_ops::shift(&first,offset)}else{let second=read(&b.ok_or("Select second track")?,secondary_encoding)?;subtitle_ops::merge(&first,&second)}).map(Preview::Cues)};
+                let result=if page==3{read(&a,encoding).map(Preview::Cues)}else if page==2{read_text(&a,encoding).and_then(|(original,encoding)|{let cues=parse_srt(&original)?;Ok(Preview::Converted{original,encoding,cues})})}else{read(&a,encoding).and_then(|first|if page==0{subtitle_ops::shift(&first,offset)}else{let second=read(&b.ok_or("Select second track")?,secondary_encoding)?;subtitle_ops::merge(&first,&second)}).map(Preview::Cues)};
                 let _=tx.send(result);ctx.request_repaint();
             });
         }
         if busy{ui.spinner();}
         ui.label(&self.status);
         if !self.output.is_empty()||self.converted.is_some(){
-            if ui.button("Save as SRT…").clicked(){
-                if let Some(path)=rfd::FileDialog::new().add_filter("SubRip",&["srt"]).set_file_name(match self.page{0=>"shifted.srt",1=>"bilingual.srt",_=>"converted-utf8.srt"}).save_file(){
+            if ui.add_enabled(!busy&&(self.page!=3||self.editor.can_export()),egui::Button::new("Save as SRT…")).clicked(){
+                if let Some(path)=rfd::FileDialog::new().add_filter("SubRip",&["srt"]).set_file_name(match self.page{0=>"shifted.srt",1=>"bilingual.srt",3=>"edited.srt",_=>"converted-utf8.srt"}).save_file(){
                     let text=self.converted.clone().unwrap_or_else(||write_srt(&self.output));
                     let result=std::fs::OpenOptions::new().write(true).create_new(true).open(path).and_then(|mut f|f.write_all(text.as_bytes()));
-                    self.status=match result{Ok(())=>"Saved new SRT file.".into(),Err(e)=>format!("Save failed (existing files are never overwritten): {e}")};
+                    self.status=match result{Ok(())=>{self.editor.mark_saved();"Saved new SRT file.".into()},Err(e)=>format!("Save failed (existing files are never overwritten): {e}")};
                 }
             }
+            if self.page==3{self.editor.show(ui,&mut self.output);return;}
             ui.heading("Preview");
             if self.output.len()>200{ui.label("Showing first 200 cues. Export includes all cues.");}
             egui::ScrollArea::vertical().auto_shrink([false,false]).show(ui,|ui|{

@@ -3,6 +3,9 @@ name = "subloader"
 version = "0.9.0"
 edition = "2021"
 license = "GPL-3.0-only"
+description = "Native Windows subtitle downloader, library and toolbox"
+repository = "https://github.com/hocineND/SubHunter-RS"
+readme = "README.md"
 
 [dependencies]
 encoding_rs = "0.8"

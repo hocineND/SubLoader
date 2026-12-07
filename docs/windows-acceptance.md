@@ -3,6 +3,10 @@
 Record the executable commit, Windows version, display scaling and results. Do not mark tests passed without observing them. Use a disposable destination and trusted sample databases/packages. Never paste credentials into screenshots or logs.
 
 - [ ] Launch standalone executable on Windows; close and reopen.
+- [ ] Install as a standard user without administrator access; verify Start menu and optional desktop shortcuts, launch and version.
+- [ ] Upgrade over the same installation, then uninstall; confirm preferences, credentials, databases, extensions and downloaded subtitles remain untouched.
+- [ ] Verify both executable hashes and review antivirus assessment for exact release artifacts.
+- [ ] Record reviewed security and acceptance clearance in docs/release-clearance-v0.9.0.md before creating the release tag.
 - [ ] Check System, Light, Dark and optional Mica Alt (solid fallback).
 - [ ] Resize from minimum to maximized; toggle sidebar; confirm controls remain visible.
 - [ ] Search a movie and a series in DE/EN/AR; test Tree, Compact, Cards, Grid, filters and title alignment.

@@ -40,7 +40,7 @@ pub(super) fn show(app:&mut App,ui:&mut egui::Ui,busy:bool){
                     }
                     4=>{surface(ui,|ui|database_picker(ui,"Search index",&mut app.index));surface(ui,|ui|database_picker(ui,"Archive database",&mut app.blob));ui.label("Read-only access. Select subtitles.db and opensubs.db.");}
                     5=>{surface(ui,|ui|{ui.strong("Privacy");ui.label("No telemetry or permanent background service.");});surface(ui,|ui|{ui.strong("Network and storage");ui.label("Network timeout: 30 seconds. Archive safety limits enabled.");});}
-                    _=>{surface(ui,|ui|{ui.strong("SubLoader");ui.label(format!("Version {}",env!("CARGO_PKG_VERSION")));ui.label("Native Rust · Fluent-egui · SQLite · GPL-3.0");ui.hyperlink_to("Source code","https://github.com/hocineND/SubHunter-RS");ui.hyperlink_to("Report an issue","https://github.com/hocineND/SubHunter-RS/issues");ui.hyperlink_to("Fluent-egui","https://github.com/laststudio/fluent-egui");});surface(ui,|ui|crate::updates::show(app,ui));}
+                    _=>{surface(ui,|ui|{ui.strong("SubLoader");ui.label(format!("Version {}",env!("CARGO_PKG_VERSION")));ui.label("Native Rust · Fluent-egui · SQLite · GPL-3.0");ui.hyperlink_to("Source code","https://github.com/hocineND/SubHunter-RS");ui.hyperlink_to("Downloads and release notes","https://github.com/hocineND/SubHunter-RS/releases");ui.hyperlink_to("Report an issue","https://github.com/hocineND/SubHunter-RS/issues");ui.hyperlink_to("Fluent-egui","https://github.com/laststudio/fluent-egui");});surface(ui,|ui|crate::updates::show(app,ui));}
                 }
             });
         });

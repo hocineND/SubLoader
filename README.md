@@ -10,7 +10,7 @@ A portable Windows subtitle downloader and toolbox written in Rust, with a Fluen
 
 SubLoader v0.9.0 is a release candidate. The published v0.7.0 prerelease retains the former name. Authorized repository users can download current Windows test builds from Actions.
 
-Extract the build archive and run the standalone Windows x64 executable. No installer, Python, Electron or WebView2 is required by the core application.
+Two Windows x64 distribution formats are prepared: a standalone portable executable and an optional per-user Inno Setup installer. The installer provides Start menu and optional desktop shortcuts plus standard Windows uninstall support. Uninstall preserves user configuration, credentials, databases, extensions and downloads. No Python, Electron or WebView2 is required by the core application. Publication remains on hold pending resolution of the reported Defender detection and manual acceptance tests. Builds are unsigned; do not bypass operating-system security warnings.
 
 ## Features
 
@@ -97,7 +97,7 @@ cargo run
 cargo build --release
 ```
 
-The optimized executable is `target/release/subloader.exe`. GitHub Actions runs Windows compilation and tests. Release publication is tag-driven, with an executable and SHA-256 checksum.
+The optimized executable is `target/release/subloader.exe`. GitHub Actions runs Windows compilation and tests. Release publication is tag-driven, with a portable executable, optional Windows installer, SHA-256 checksums, resolved Cargo.lock and build metadata. To build the installer locally, install [Inno Setup 6](https://jrsoftware.org/isinfo.php), run `cargo build --release`, then run `./installer/build.ps1` in PowerShell. Installer output is placed in `dist/`.
 
 See the [Windows acceptance checklist](docs/windows-acceptance.md) and [v0.9.0 release notes](docs/release-v0.9.0.md).
 

@@ -31,12 +31,20 @@ jobs:
       - if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.executable) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[test-exe]'))
         run: cargo build --locked --release
       - if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.executable) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[test-exe]'))
+        name: Build Windows installer
+        shell: pwsh
+        run: ./installer/build.ps1
+      - if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.executable) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[test-exe]'))
         name: Record executable integrity and build inputs
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $hash = (Get-FileHash target/release/subloader.exe -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  subloader.exe" | Set-Content -Encoding ascii target/release/SHA256SUMS.txt
+          $setup = "SubLoader-v0.9.0-Setup-x64.exe"
+          Copy-Item "dist/$setup" "target/release/$setup"
+          $setupHash = (Get-FileHash "target/release/$setup" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$setupHash  $setup" | Add-Content -Encoding ascii target/release/SHA256SUMS.txt
           Copy-Item Cargo.lock target/release/Cargo.lock
           "Commit: $env:GITHUB_SHA" | Set-Content -Encoding ascii target/release/BUILD.txt
           rustc --version --verbose | Add-Content target/release/BUILD.txt
@@ -47,6 +55,7 @@ jobs:
           name: SubLoader-Windows-x64
           path: |
             target/release/subloader.exe
+            target/release/SubLoader-v0.9.0-Setup-x64.exe
             target/release/SHA256SUMS.txt
             target/release/Cargo.lock
             target/release/BUILD.txt

@@ -22,9 +22,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Release commit must be merged into main' }
           if (-not (Select-String -Path Cargo.toml -Pattern '^version = "0\.9\.0"$')) { throw 'Version mismatch' }
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo check --all-targets
-      - run: cargo test
-      - run: cargo build --release
+      - name: Confirm reviewed security clearance exists
+        shell: pwsh
+        run: |
+          if (-not (Test-Path docs/release-clearance-v0.9.0.md)) { throw 'Security and acceptance clearance is required before publication' }
+      - run: cargo generate-lockfile
+      - run: cargo install cargo-audit --locked
+      - run: cargo audit --file Cargo.lock
+      - run: cargo check --locked --all-targets
+      - run: cargo test --locked
+      - run: cargo build --locked --release
+      - name: Build installer
+        shell: pwsh
+        run: ./installer/build.ps1
       - name: Publish prerelease
         shell: pwsh
         env:
@@ -36,7 +46,14 @@ jobs:
           Copy-Item target/release/subloader.exe $asset
           $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $asset" | Set-Content -Encoding ascii SHA256SUMS.txt
+          $setup = "SubLoader-v0.9.0-Setup-x64.exe"
+          Copy-Item "dist/$setup" $setup
+          $setupHash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$setupHash  $setup" | Add-Content -Encoding ascii SHA256SUMS.txt
+          "Commit: $env:GITHUB_SHA" | Set-Content -Encoding ascii BUILD.txt
+          rustc --version --verbose | Add-Content BUILD.txt
+          cargo --version | Add-Content BUILD.txt
           gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null
           if ($LASTEXITCODE -eq 0) { Write-Host 'Release already exists; leaving unchanged.'; exit 0 }
-          gh release create $tag $asset SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --verify-tag --title 'SubLoader v0.9.0' --notes-file docs/release-v0.9.0.md --prerelease
+          gh release create $tag $asset $setup SHA256SUMS.txt Cargo.lock BUILD.txt --repo $env:GITHUB_REPOSITORY --verify-tag --title 'SubLoader v0.9.0' --notes-file docs/release-v0.9.0.md --prerelease
           if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }

@@ -8,7 +8,7 @@ A Windows subtitle downloader and toolbox written in Rust, with a Fluent-inspire
 
 ## Download
 
-The published prerelease [v0.7.0](https://github.com/hocineND/SubHunter-RS/releases/tag/v0.7.0) retains the previous name. SubLoader v0.8.0 is under development; test builds are available through GitHub Actions for authorized repository users.
+The published prerelease [v0.7.0](https://github.com/hocineND/SubHunter-RS/releases/tag/v0.7.0) retains the previous name. SubLoader v0.8.0 is merged into main; v0.8.1 is under development. test builds are available through GitHub Actions for authorized repository users.
 
 Run the standalone Windows x64 executable directly. No installer, Python, Electron or WebView2 is required. Preferences and credentials are stored per Windows user.
 
@@ -69,8 +69,8 @@ Obtain the metadata index `subtitles.db` (see [opensubs-db-search](https://githu
 | --- | --- | --- |
 | v0.7.0 | Native interface and download organization | Published under former name |
 | v0.7.1 | Modular architecture, search redesign, development CI | Merged into main |
-| v0.8.0 | Subtitle toolbox, UI consistency, SubLoader rebranding | Development branch |
-| v0.8.1 | Format conversion, cleaning, validation, synchronization | Planned |
+| v0.8.0 | Subtitle toolbox, UI consistency, SubLoader rebranding | Merged into main |
+| v0.8.1 | Format conversion, cleaning, validation, synchronization | In development |
 | v0.9.0 | Extensions and offline English/German → Arabic translation | Planned |
 | v1.0.0 | Stability, accessibility, touch UX and performance validation | Planned |
 
@@ -100,3 +100,17 @@ Live providers, credential persistence, configuration import and Windows visual 
 GPL-3.0-only. Inspired by [SubHunter](https://github.com/Hyzokaaa/SubHunter) by Hyzokaaa; SubLoader is a native Rust reimplementation, not a complete port. Built with egui/eframe, fluent-egui, reqwest, rusqlite, encoding_rs and other open-source Rust libraries.
 
 Mica Alt uses the Windows DWM system backdrop API (Windows 11 build 22621+) with solid fallback if the API fails. Enable it under Settings → Appearance. Rendering and compositor behavior require manual Windows testing; the default is solid.
+
+## Advanced tools (v0.8.1 development)
+
+Format conversion supports plain dialogue and timestamps between SRT, WebVTT, ASS and SSA. Styling, positioning, effects, cue identifiers and other metadata are not retained. ASS/SSA export uses a default style and rounds intervals outward to centiseconds. ASS drawing overrides are rejected rather than converted to text. Native Windows tests and real-world format fixtures remain necessary.
+
+SRT cleaning offers optional trailing ASCII whitespace trimming, exact duplicate removal (identical dialogue and timestamps), and stable chronological sorting. It preserves repeated dialogue at different times, tags, accessibility captions and leading indentation. Preview reports the number of modified or removed cues; export renumbers cues and writes a new UTF-8 SRT. Advertisement/credit detection is not implemented.
+
+Read-only SRT validation reports malformed timestamps, nonpositive durations, empty dialogue, invalid or nonsequential numbering, out-of-order cues, exact duplicates, overlaps and heuristic readability warnings (0.5–7 seconds, >20 Unicode characters/second including markup). Blank lines delimit blocks, so malformed separators can affect recovery. Findings include block and line references; up to 2,000 details are displayed, with aggregate counts. No automatic repair. Reference-based synchronization is implemented below.
+
+Reference synchronization (SRT) estimates a global offset and optionally linear drift using unique, normalized, same-language dialogue matches. It requires six consistent anchors, at least 80% agreement within 350 ms, and a 30-second span (two minutes for drift). Drift is limited to ±10% and offset to ±10 minutes. Unreliable estimates or negative adjusted timestamps are rejected. No audio/video decoding, cross-language alignment or scene-dependent correction. The preview reports the estimate and match statistics; export creates a new file without removing cues.
+
+### v0.8.1 stabilization
+
+Regression coverage includes malformed WebVTT headers, literal brackets, ASS position overrides, centisecond rounding, partial synchronization coverage, missing SRT separators and capped diagnostic lists. Synchronization rejects estimates supported only by a small fragment of the source timeline and timestamps outside seven days. Format exports have a conservative 40 MiB allocation budget; SRT-only tools reject other extensions. These are algorithmic limits, not measured process RAM figures. Manual Windows tests and representative media fixtures remain necessary.

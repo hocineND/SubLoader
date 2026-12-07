@@ -12,6 +12,8 @@ mod coming_soon;
 mod workers;
 mod search_ui;
 mod subtitle_text;
+mod updates;
+mod extension_protocol;
 use app::App;
 use eframe::egui;
 fn main()->eframe::Result<()>{

@@ -24,9 +24,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --all-targets
       - run: cargo test
-      - if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.executable)
+      - if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.executable) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[test-exe]'))
         run: cargo build --release
-      - if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.executable)
+      - if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.executable) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[test-exe]'))
         uses: actions/upload-artifact@v4
         with:
           name: SubHunter-RS-Windows-x64

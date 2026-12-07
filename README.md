@@ -65,7 +65,7 @@ Obtain the metadata index `subtitles.db` (see [opensubs-db-search](https://githu
 | v0.9.0 | Downloadable extensions and offline English/German → Arabic translation | Planned |
 | v1.0.0 | Stability, accessibility, touch UX and performance validation | Planned |
 
-A future bilingual subtitle merger may adapt [Submerger](https://github.com/rasmus-kirk/submerger), subject to source review and preservation of its license notices. Offline translation models and their runtime will be optional downloads, not part of the core executable. Update checking through GitHub Releases is planned; private repository authentication must be handled securely. These are plans, not currently available functionality.
+A future bilingual subtitle merger may adapt [Submerger](https://github.com/rasmus-kirk/submerger), subject to source review and preservation of its license notices. Offline translation models and their runtime will be optional downloads, not part of the core executable. Manual GitHub release checking is implemented on the development branch under Settings → About. Private repository access requires a user-supplied fine-grained read token (session only); no token is embedded or saved. The checker supports numeric x.y.z release tags, with GitHub prerelease filtering, and opens the release page for manual download. Automatic checks, download verification and self-replacement are not implemented.
 
 ## Development architecture
 
@@ -87,9 +87,11 @@ src/
   workers.rs       On-demand background jobs
   search_ui.rs     Search and result views
   subtitle_text.rs Shared SRT cue model and parser foundation
+  updates.rs       Manual GitHub release metadata checker
+  extension_protocol.rs  Versioned data-only worker protocol
 ```
 
-Search views and background workers are separated. A strict UTF-8 SRT parser foundation is present with round-trip tests; editor, conversion, merging, other formats and the extension protocol are not yet implemented.
+Search views and background workers are separated. A strict UTF-8 SRT parser foundation is present with round-trip tests; editor, conversion, merging and other formats are not yet implemented. A versioned JSON extension protocol and manifest validation exist; actual process isolation, installation, discovery and translation execution are not implemented.
 
 ## Build and contribute
 
@@ -104,7 +106,7 @@ cargo build --release
 
 The optimized executable is at `target/release/subhunter-rs.exe`.
 
-Development occurs on dedicated branches; the current refactoring branch is [refactor/v0.7.1](https://github.com/hocineND/SubHunter-RS/tree/refactor/v0.7.1). Related file changes are committed atomically. Branch CI uses Rust dependency caching and cancels superseded builds. Development branches run cargo check and tests; optimized executables are built on main or through a manual workflow dispatch. The first modular refactoring build passed on Windows; manual regression testing remains pending. Keep main for reviewed changes and use pull requests before merging.
+Development occurs on dedicated branches; the current refactoring branch is [refactor/v0.7.1](https://github.com/hocineND/SubHunter-RS/tree/refactor/v0.7.1). Related file changes are committed atomically. Branch CI uses Rust dependency caching and cancels superseded builds. Development branches run cargo check and tests; optimized executables are built on main or through a manual workflow dispatch or an explicit [test-exe] marker in a development commit message. The first modular refactoring build passed on Windows; manual regression testing remains pending. Keep main for reviewed changes and use pull requests before merging.
 
 ## License and credits
 

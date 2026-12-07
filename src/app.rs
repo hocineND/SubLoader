@@ -7,6 +7,7 @@ pub(crate) struct App {
     pub(crate) index: Option<std::path::PathBuf>, pub(crate) blob: Option<std::path::PathBuf>,
     pub(crate) key: String, pub(crate) os_key: String, pub(crate) title: String, pub(crate) lang: String, pub(crate) season: String, pub(crate) episode: String,
     pub(crate) result_title: String, pub(crate) result_season: String, pub(crate) result_episode: String,
+    pub(crate) update_token:String, pub(crate) update_status:String, pub(crate) update_pending:Option<Receiver<Result<crate::updates::Outcome,String>>>,
     pub(crate) results: Vec<Subtitle>, pub(crate) pending: Option<Receiver<Event>>, pub(crate) status: String,
 }
 impl Default for App {
@@ -18,6 +19,7 @@ impl Default for App {
             settings_page:0,page:0,saved_key:key.clone(),saved_os_key:os_key.clone(),
             index:prefs.index.clone(),blob:prefs.blob.clone(),lang:prefs.language.clone(),prefs:prefs.clone(),saved_prefs:prefs,
             key,os_key,title:String::new(),season:String::new(),episode:String::new(),
+            update_token:String::new(),update_status:String::new(),update_pending:None,
             result_title:String::new(),result_season:String::new(),result_episode:String::new(),results:vec![],pending:None,status:"Ready. Configure a local database or enable online providers.".into()}
     }
 }
@@ -55,6 +57,18 @@ impl eframe::App for App {
                 }
                 Err(mpsc::TryRecvError::Disconnected) => { self.pending = None; self.status = "Worker stopped".into(); }
                 Err(mpsc::TryRecvError::Empty) => { ctx.request_repaint_after(Duration::from_millis(100)); }
+            }
+        }
+        if let Some(rx)=&self.update_pending{
+            match rx.try_recv(){
+                Ok(result)=>{self.update_pending=None;self.update_status=match result{
+                    Ok(crate::updates::Outcome::Current)=>"You are up to date.".into(),
+                    Ok(crate::updates::Outcome::Available(tag))=>format!("Update available: {tag}. Open releases to download."),
+                    Ok(crate::updates::Outcome::NoCompatibleRelease)=>"No compatible release found for this channel.".into(),
+                    Err(e)=>e,
+                };}
+                Err(mpsc::TryRecvError::Disconnected)=>{self.update_pending=None;self.update_status="Update worker stopped".into();}
+                Err(mpsc::TryRecvError::Empty)=>{ctx.request_repaint_after(Duration::from_millis(100));}
             }
         }
         if !self.styled {

@@ -16,6 +16,7 @@ fn config_path(name:&str)->Result<PathBuf,String>{
     Ok(base.join(name).join("settings.json"))
 }
 fn path()->Result<PathBuf,String>{config_path("SubLoader")}
+pub(crate) fn extension_root()->Result<PathBuf,String>{Ok(path()?.parent().ok_or("Invalid config directory")?.join("extensions"))}
 pub fn load()->Preferences{
     let Ok(new)=path() else{return Preferences::default();};
     match std::fs::read(&new){

@@ -18,6 +18,8 @@ mod subtitle_validate;
 mod subtitle_sync;
 mod updates;
 mod extension_protocol;
+mod extension_registry;
+mod extensions_ui;
 mod subtitle_ops;
 mod subtitle_encoding;
 mod tools_ui;

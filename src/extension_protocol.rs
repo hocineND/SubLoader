@@ -1,5 +1,5 @@
 //! Versioned, data-only protocol foundation for future isolated extension workers.
-//! No process launch, package discovery or installation is implemented.
+//! Process launch and package installation are separate concerns.
 #![allow(dead_code)]
 use serde::{Deserialize,Serialize};
 pub(crate) const PROTOCOL_VERSION:u32=1;
@@ -13,7 +13,7 @@ impl Manifest{
     pub(crate) fn validate(&self)->Result<(),String>{
         if self.protocol_version!=PROTOCOL_VERSION{return Err("Unsupported extension protocol".into());}
         if self.id.is_empty()||self.id.len()>80||!self.id.bytes().all(|c|c.is_ascii_lowercase()||c.is_ascii_digit()||c==b'-'){return Err("Invalid extension ID".into());}
-        if self.name.trim().is_empty()||self.name.len()>128||self.capabilities.is_empty(){return Err("Incomplete extension manifest".into());}
+        if self.name.trim().is_empty()||self.name.len()>128||self.name.chars().any(char::is_control)||self.capabilities.len()!=1{return Err("Incomplete extension manifest".into());}
         Ok(())
     }
 }

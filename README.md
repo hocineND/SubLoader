@@ -8,7 +8,7 @@ A Windows subtitle downloader and toolbox written in Rust, with a Fluent-inspire
 
 ## Download
 
-The published prerelease [v0.7.0](https://github.com/hocineND/SubHunter-RS/releases/tag/v0.7.0) retains the previous name. SubLoader v0.8.0 is merged into main; v0.8.1 is under development. test builds are available through GitHub Actions for authorized repository users.
+The published prerelease [v0.7.0](https://github.com/hocineND/SubHunter-RS/releases/tag/v0.7.0) retains the previous name. SubLoader v0.8.0 is merged into main; v0.8.1 is merged into main; v0.9.0 is under development. test builds are available through GitHub Actions for authorized repository users.
 
 Run the standalone Windows x64 executable directly. No installer, Python, Electron or WebView2 is required. Preferences and credentials are stored per Windows user.
 
@@ -70,8 +70,8 @@ Obtain the metadata index `subtitles.db` (see [opensubs-db-search](https://githu
 | v0.7.0 | Native interface and download organization | Published under former name |
 | v0.7.1 | Modular architecture, search redesign, development CI | Merged into main |
 | v0.8.0 | Subtitle toolbox, UI consistency, SubLoader rebranding | Merged into main |
-| v0.8.1 | Format conversion, cleaning, validation, synchronization | In development |
-| v0.9.0 | Extensions and offline English/German → Arabic translation | Planned |
+| v0.8.1 | Format conversion, cleaning, validation, synchronization | Merged; manual tests pending |
+| v0.9.0 | Extensions and offline English/German → Arabic translation | In development |
 | v1.0.0 | Stability, accessibility, touch UX and performance validation | Planned |
 
 Media discovery is deferred. The Chrome extension is a separate future project.
@@ -114,3 +114,7 @@ Reference synchronization (SRT) estimates a global offset and optionally linear 
 ### v0.8.1 stabilization
 
 Regression coverage includes malformed WebVTT headers, literal brackets, ASS position overrides, centisecond rounding, partial synchronization coverage, missing SRT separators and capped diagnostic lists. Synchronization rejects estimates supported only by a small fragment of the source timeline and timestamps outside seven days. Format exports have a conservative 40 MiB allocation budget; SRT-only tools reject other extensions. These are algorithmic limits, not measured process RAM figures. Manual Windows tests and representative media fixtures remain necessary.
+
+## v0.9.0 extension discovery
+
+The Extensions workspace can explicitly scan `%APPDATA%/SubLoader/extensions/`. A staged extension directory must match its manifest ID and contain `manifest.json` and a regular `worker.exe` (Windows) or `worker` (other platforms). Manifest protocol version 1 supports the translate capability. Discovery is read-only and bounded to 256 entries and 32 KiB per manifest; symbolic links and Windows reparse points at inspected paths are rejected. A discovered entry is NOT trusted, authenticated, installed by SubLoader, or executable-tested. No worker is launched, no model is downloaded, and no credentials are transferred. Future execution must have explicit user authorization and revalidate the selected package; separate process execution alone is not a security sandbox. Manual regression testing for v0.8.1 remains pending despite its merge.

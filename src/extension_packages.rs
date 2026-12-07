@@ -10,6 +10,17 @@ fn hash(file:&mut std::fs::File)->Result<String,String>{
     loop{let n=file.read(&mut buf).map_err(|e|e.to_string())?;if n==0{break;}total+=n as u64;if total>LIMIT{return Err("Package exceeds 2 GiB".into());}sha.update(&buf[..n]);}
     Ok(format!("{:x}",sha.finalize()))
 }
+// Enforce portable names before passing paths to Windows filesystem APIs.
+fn safe_name(name:&str)->bool{
+    let name=name.strip_suffix('/').unwrap_or(name);
+    !name.is_empty()&&name.split('/').all(|part|{
+        if part.is_empty()||part=="."||part==".."||part.ends_with(['.',' '])||part.chars().any(|c|c.is_control()||matches!(c,'\\'|':'|'<'|'>'|'"'|'|'|'?'|'*')){return false;}
+        let stem=part.split('.').next().unwrap_or("").trim_end_matches(' ').to_ascii_uppercase();
+        if matches!(stem.as_str(),"CON"|"PRN"|"AUX"|"NUL"|"CONIN$"|"CONOUT$"){return false;}
+        for prefix in ["COM","LPT"]{if let Some(n)=stem.strip_prefix(prefix){if matches!(n,"1"|"2"|"3"|"4"|"5"|"6"|"7"|"8"|"9"|"¹"|"²"|"³"){return false;}}}
+        true
+    })
+}
 pub(crate) fn install(path:&Path,expected:&str)->Result<String,String>{
     let expected=expected.trim().to_ascii_lowercase();
     if expected.len()!=64||!expected.bytes().all(|b|b.is_ascii_hexdigit()){return Err("Provide an independently verified SHA-256 checksum".into());}
@@ -32,7 +43,7 @@ pub(crate) fn install(path:&Path,expected:&str)->Result<String,String>{
     for i in 0..zip.len(){
         let mut entry=zip.by_index(i).map_err(|e|e.to_string())?;
         let name=entry.name().to_owned();
-        if name.contains('\\')||name.contains(':')||name.split('/').any(|p|p==".."||p=="."){return Err("Unsafe ZIP path".into());}
+        if !safe_name(&name){return Err("Unsafe ZIP path".into());}
         let relative=entry.enclosed_name().ok_or("Unsafe ZIP path")?.to_owned();
         if relative.components().count()>8{return Err("Package path too deep".into());}
         if entry.unix_mode().is_some_and(|m|m&0o170000==0o120000){return Err("Symlinks are not allowed".into());}
@@ -88,4 +99,13 @@ pub(crate) fn download_install(url:&str,expected:&str,cancel:crate::extension_wo
     if format!("{:x}",digest.finalize())!=expected{return Err("Package checksum mismatch".into());}
     if cancel.load(Ordering::Acquire){return Err("Cancelled".into());}
     install(&file,&expected)
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]fn portable_names(){
+        for n in ["worker.exe","manifest.json","models/en-ar/model.bin","models/"]{assert!(safe_name(n),"{n}");}
+        for n in ["../worker.exe","/worker.exe","a//b","a\\b","a:b","CON","nul.txt","COM1.dat","LPT²","a/aux.bin","model.","model ","a?b","a/./b","CONIN$"]{assert!(!safe_name(n),"{n}");}
+    }
 }

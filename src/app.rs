@@ -2,6 +2,7 @@ use crate::{preferences, settings_ui, icons::icon_button, model::Subtitle, worke
 use eframe::egui;
 use std::{sync::mpsc::{self,Receiver},time::Duration};
 pub(crate) struct App {
+    pub(crate) tools:crate::tools_ui::Tools,
     pub(crate) search_expanded:bool, pub(crate) search_running:bool, pub(crate) search_provider:crate::search_ui::Provider, pub(crate) result_language:String, pub(crate) result_provider:crate::search_ui::Provider,
     pub(crate) settings: bool, pub(crate) sidebar_collapsed: bool, pub(crate) compact_results: bool, pub(crate) dark: bool, pub(crate) styled: bool, pub(crate) searched: bool, pub(crate) result_filter: String,
     pub(crate) prefs: preferences::Preferences, pub(crate) saved_prefs: preferences::Preferences, pub(crate) settings_page: usize, pub(crate) page: usize, pub(crate) saved_key: String, pub(crate) saved_os_key: String,
@@ -16,7 +17,7 @@ impl Default for App {
         let prefs=preferences::load();
         let key=preferences::load_key("SubDL");
         let os_key=preferences::load_key("OpenSubtitles");
-        Self {search_expanded:true,search_running:false,search_provider:crate::search_ui::Provider::All,result_language:String::new(),result_provider:crate::search_ui::Provider::All,settings:false,sidebar_collapsed:false,compact_results:false,dark:prefs.theme!="Light",styled:false,searched:false,result_filter:String::new(),
+        Self {tools:crate::tools_ui::Tools::default(),search_expanded:true,search_running:false,search_provider:crate::search_ui::Provider::All,result_language:String::new(),result_provider:crate::search_ui::Provider::All,settings:false,sidebar_collapsed:false,compact_results:false,dark:prefs.theme!="Light",styled:false,searched:false,result_filter:String::new(),
             settings_page:0,page:0,saved_key:key.clone(),saved_os_key:os_key.clone(),
             index:prefs.index.clone(),blob:prefs.blob.clone(),lang:prefs.language.clone(),prefs:prefs.clone(),saved_prefs:prefs,
             key,os_key,title:String::new(),season:String::new(),episode:String::new(),
@@ -118,9 +119,7 @@ impl eframe::App for App {
         egui::CentralPanel::default().frame(egui::Frame::default().fill(ctx.style_of(if self.dark {egui::Theme::Dark} else {egui::Theme::Light}).visuals.extreme_bg_color).inner_margin(egui::Margin::same(22))).show(root, |ui| {
             if self.settings {settings_ui::show(self,ui,busy);return;}
             if self.page==3 {
-                ui.heading("Subtitle tools");
-                ui.label("The workspace for subtitle editing and processing.");
-                crate::coming_soon::tools(ui);
+                self.tools.show(ui);
                 return;
             }
             if self.page==4 {crate::coming_soon::translation(ui);return;}

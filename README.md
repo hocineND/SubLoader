@@ -113,3 +113,7 @@ Development occurs on dedicated branches; the current refactoring branch is [ref
 ## License and credits
 
 GPL-3.0-only. Inspired by [SubHunter](https://github.com/Hyzokaaa/SubHunter) by Hyzokaaa; this is a native Rust reimplementation, not a complete port. Built with egui/eframe, fluent-egui, reqwest, rusqlite and other open-source Rust libraries.
+
+## v0.8.0 feature branch
+
+Initial Tools workspace supports UTF-8 SRT timing offsets and bilingual timestamp-overlap merging, with local preview and save-as to a new file. Unmatched cues are retained; source files are never overwritten. Encoding conversion and full editing remain planned. This branch is experimental and requires manual validation.

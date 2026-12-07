@@ -14,6 +14,8 @@ mod search_ui;
 mod subtitle_text;
 mod updates;
 mod extension_protocol;
+mod subtitle_ops;
+mod tools_ui;
 use app::App;
 use eframe::egui;
 fn main()->eframe::Result<()>{

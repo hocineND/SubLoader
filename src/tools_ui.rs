@@ -3,7 +3,7 @@ use std::{path::PathBuf,io::{Read,Write},sync::mpsc::{self,Receiver}};
 use crate::{subtitle_text::{Cue,parse_srt,write_srt},subtitle_ops,subtitle_encoding::{self,Encoding},theme::surface};
 #[derive(Default)]
 pub(crate) struct Tools{
-    editor:crate::editor_ui::Editor,clean_options:crate::subtitle_clean::Options,format:crate::subtitle_formats::Format,page:usize,encoding:Encoding,secondary_encoding:Encoding,primary:Option<PathBuf>,secondary:Option<PathBuf>,offset:i64,output:Vec<Cue>,status:String,
+    editor:crate::editor_ui::Editor,validation:Option<crate::subtitle_validate::Report>,clean_options:crate::subtitle_clean::Options,format:crate::subtitle_formats::Format,page:usize,encoding:Encoding,secondary_encoding:Encoding,primary:Option<PathBuf>,secondary:Option<PathBuf>,offset:i64,output:Vec<Cue>,status:String,
     converted:Option<String>,discard_confirm:bool,
     pending:Option<Receiver<Result<Preview,String>>>,
 }
@@ -14,7 +14,7 @@ fn save_new(path:&std::path::Path,bytes:&[u8])->std::io::Result<()>{
     if result.is_err(){let _=std::fs::remove_file(path);}
     result
 }
-enum Preview{Cues(Vec<Cue>),Cleaned(Vec<Cue>,crate::subtitle_clean::Stats),Converted{original:String,encoding:Encoding,cues:Vec<Cue>}}
+enum Preview{Validated(crate::subtitle_validate::Report),Cues(Vec<Cue>),Cleaned(Vec<Cue>,crate::subtitle_clean::Stats),Converted{original:String,encoding:Encoding,cues:Vec<Cue>}}
 fn read_text(path:&PathBuf,encoding:Encoding)->Result<(String,Encoding),String>{
     let mut bytes=Vec::new();
     std::fs::File::open(path).map_err(|e|e.to_string())?.take(4*1024*1024+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
@@ -45,7 +45,8 @@ impl Tools{
     pub(crate) fn show(&mut self,ui:&mut egui::Ui){
         if let Some(rx)=&self.pending{
             match rx.try_recv(){
-                Ok(result)=>{self.pending=None;match result{Ok(Preview::Cues(cues))=>{self.status=format!("{} cues ready.",cues.len());self.output=cues;}
+                Ok(result)=>{self.pending=None;match result{Ok(Preview::Validated(report))=>{self.status=format!("{} blocks · {} errors · {} warnings",report.cues,report.errors,report.warnings);self.validation=Some(report);}
+                    Ok(Preview::Cues(cues))=>{self.status=format!("{} cues ready.",cues.len());self.output=cues;}
                     Ok(Preview::Cleaned(cues,stats))=>{self.status=format!("{} cues · {} trimmed · {} duplicates removed{}",cues.len(),stats.trimmed,stats.duplicates,if stats.reordered{" · sorted by start time"}else{""});self.output=cues;}
                     Ok(Preview::Converted{original,encoding,cues})=>{self.status=format!("{} cues · {} → UTF-8",cues.len(),encoding.label());self.converted=Some(original);self.output=cues;}Err(e)=>{self.status=e;self.output.clear();}}}
                 Err(mpsc::TryRecvError::Disconnected)=>{self.pending=None;self.status="Worker stopped".into();}
@@ -64,9 +65,10 @@ impl Tools{
                 changed|=ui.selectable_value(&mut self.page,3,"Editor").changed();
                 changed|=ui.selectable_value(&mut self.page,4,"Format").changed();
                 changed|=ui.selectable_value(&mut self.page,5,"Cleaning").changed();
-                changed|=ui.selectable_value(&mut self.page,6,"Coming soon").changed();
+                changed|=ui.selectable_value(&mut self.page,6,"Validation").changed();
+                changed|=ui.selectable_value(&mut self.page,7,"Coming soon").changed();
             });
-            if self.page==6{ui.label("Validation · Synchronization");return;}
+            if self.page==7{ui.label("Synchronization");return;}
             surface(ui,|ui|{
                 changed|=picker(ui,if self.page==1{"Top subtitle track"}else{"Subtitle file"},&mut self.primary,self.page==4);
                 changed|=encoding_picker(ui,"primary_encoding",&mut self.encoding);
@@ -85,29 +87,45 @@ impl Tools{
                     changed|=ui.checkbox(&mut self.clean_options.duplicates,"Remove exact duplicate cues").changed();
                     changed|=ui.checkbox(&mut self.clean_options.sort,"Sort by start time (optional)").changed();
                     ui.label("Repeated dialogue with different timing is retained. Accessibility captions and formatting are preserved.");
-                }else{ui.label("Load an SRT and select a cue to edit its text and timestamps.");}
+                }else if self.page==6{ui.label("Read-only SRT checks. Errors indicate malformed blocks; warnings are advisory. Readability thresholds: 0.5–7 seconds and 20 characters/second (approximate, including markup).");}else{ui.label("Load an SRT and select a cue to edit its text and timestamps.");}
             });
         });
-        if changed{self.editor.reset();self.output.clear();self.converted=None;self.status.clear();}
-        if self.page==6{return;}
+        if changed{self.validation=None;self.editor.reset();self.output.clear();self.converted=None;self.status.clear();}
+        if self.page==7{return;}
         let ready=self.primary.is_some()&&(self.page!=1||self.secondary.is_some());
         if editing&&ui.button("Discard edits…").clicked(){self.discard_confirm=true;}
         if self.discard_confirm{ui.group(|ui|{ui.label("Discard all unsaved changes?");ui.horizontal(|ui|{
             if ui.button("Keep editing").clicked(){self.discard_confirm=false;}
             if ui.button("Discard changes").clicked(){self.discard_edits();}
         });});}
-        if ui.add_enabled(ready&&!busy&&!editing,egui::Button::new(if self.page==3{"Load subtitle"}else{"Generate preview"})).clicked(){
-            self.editor.reset();
+        if ui.add_enabled(ready&&!busy&&!editing,egui::Button::new(if self.page==3{"Load subtitle"}else if self.page==6{"Validate subtitle"}else{"Generate preview"})).clicked(){
+            self.validation=None;self.editor.reset();
             self.output.clear();self.converted=None;self.status="Processing…".into();
             let a=self.primary.clone().unwrap();let b=self.secondary.clone();let page=self.page;let offset=self.offset;let encoding=self.encoding;let secondary_encoding=self.secondary_encoding;let clean_options=self.clean_options;
             let (tx,rx)=mpsc::channel();self.pending=Some(rx);let ctx=ui.ctx().clone();
             std::thread::spawn(move||{
-                let result=if page==5{read(&a,encoding).map(|cues|{let (cues,stats)=crate::subtitle_clean::clean(cues,clean_options);Preview::Cleaned(cues,stats)})}else if page==4{read_text(&a,encoding).and_then(|(text,_)|crate::subtitle_formats::parse(&text,crate::subtitle_formats::Format::from_path(&a)?)).map(Preview::Cues)}else if page==3{read(&a,encoding).map(Preview::Cues)}else if page==2{read_text(&a,encoding).and_then(|(original,encoding)|{let cues=parse_srt(&original)?;Ok(Preview::Converted{original,encoding,cues})})}else{read(&a,encoding).and_then(|first|if page==0{subtitle_ops::shift(&first,offset)}else{let second=read(&b.ok_or("Select second track")?,secondary_encoding)?;subtitle_ops::merge(&first,&second)}).map(Preview::Cues)};
+                let result=if page==6{read_text(&a,encoding).map(|(text,_)|Preview::Validated(crate::subtitle_validate::validate(&text)))}else if page==5{read(&a,encoding).map(|cues|{let (cues,stats)=crate::subtitle_clean::clean(cues,clean_options);Preview::Cleaned(cues,stats)})}else if page==4{read_text(&a,encoding).and_then(|(text,_)|crate::subtitle_formats::parse(&text,crate::subtitle_formats::Format::from_path(&a)?)).map(Preview::Cues)}else if page==3{read(&a,encoding).map(Preview::Cues)}else if page==2{read_text(&a,encoding).and_then(|(original,encoding)|{let cues=parse_srt(&original)?;Ok(Preview::Converted{original,encoding,cues})})}else{read(&a,encoding).and_then(|first|if page==0{subtitle_ops::shift(&first,offset)}else{let second=read(&b.ok_or("Select second track")?,secondary_encoding)?;subtitle_ops::merge(&first,&second)}).map(Preview::Cues)};
                 let _=tx.send(result);ctx.request_repaint();
             });
         }
         if busy{ui.spinner();}
         ui.label(&self.status);
+        if self.page==6{
+            if let Some(report)=&self.validation{
+                if report.errors==0&&report.warnings==0{ui.label("No issues detected by the implemented checks.");}
+                if report.errors+report.warnings>report.issues.len(){ui.label("Showing first 2,000 findings; summary counts include all detected findings.");}
+                egui::ScrollArea::vertical().auto_shrink([false,false]).show(ui,|ui|{
+                    for issue in &report.issues{
+                        let error=issue.severity==crate::subtitle_validate::Severity::Error;
+                        ui.horizontal_wrapped(|ui|{
+                            ui.label(egui::RichText::new(if error{"Error"}else{"Warning"}).strong().color(if error{ui.visuals().error_fg_color}else{ui.visuals().warn_fg_color}));
+                            ui.label(format!("Block {} · line {} · {}",issue.cue,issue.line,issue.message));
+                        });ui.separator();
+                    }
+                });
+            }
+            return;
+        }
         if !self.output.is_empty()||self.converted.is_some(){
             if ui.add_enabled(!busy&&(self.page!=3||self.editor.can_export()),egui::Button::new(if self.page==4{"Save converted subtitle…"}else{"Save as SRT…"})).clicked(){
                 let ext=if self.page==4{self.format.ext()}else{"srt"};

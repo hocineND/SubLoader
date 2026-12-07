@@ -144,3 +144,6 @@ Translation now starts one protocol-v1 JSON-lines worker per subtitle job, sends
 ### Guided database discovery and remote extension import
 
 Library can inspect up to 256 entries in a selected folder for compatible read-only SQLite schemas and let the user choose detected files. It does not download the archive or generate the index. Extensions accepts explicit HTTPS ZIP URLs and independently supplied SHA-256 checksums, streams to staging with a 2 GiB cap, verifies before import and exposes byte progress/cancellation. Cancellation is cooperative and can be delayed by blocking network reads or final installation. The existing model package publication gap remains; arbitrary downloaded code is not trusted automatically or launched during installation.
+
+### Direct database download
+Library can stream a trusted direct SQLite HTTPS URL with independently supplied SHA-256 to a chosen local path, verify the expected schema and publish without overwriting existing files (requires hard-link support). Up to 256 GiB, cancellation between reads, no automatic torrent/TSV conversion or official prebuilt index URL. Failed downloads are removed on normal error exits; forced termination may leave a partial file. Select the verified database from detected results.

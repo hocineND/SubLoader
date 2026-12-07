@@ -5,6 +5,7 @@ use crate::theme::{surface,database_picker};
 #[derive(Default)]
 pub(crate) struct Library{
     job:Option<Receiver<Result<Found,String>>>,found:Option<Found>,status:String,
+    url:String,checksum:String,download_index:bool,download:Option<Receiver<Result<(PathBuf,bool),String>>>,cancel:Option<crate::extension_worker::Cancel>,progress:std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 #[derive(Default)]
 struct Found{index:Vec<PathBuf>,archive:Vec<PathBuf>}
@@ -27,11 +28,45 @@ impl Library{
             Err(mpsc::TryRecvError::Disconnected)=>{self.job=None;self.status="Detection stopped".into();}
             Err(mpsc::TryRecvError::Empty)=>ui.ctx().request_repaint_after(std::time::Duration::from_millis(100)),
         }}
+        if let Some(rx)=&self.download{match rx.try_recv(){
+            Ok(result)=>{self.download=None;self.cancel=None;match result{
+                Ok((path,is_index))=>{self.status=format!("Verified and saved: {}",path.display());self.found.get_or_insert_with(Found::default);if is_index{self.found.as_mut().unwrap().index.push(path);}else{self.found.as_mut().unwrap().archive.push(path);}}
+                Err(e)=>self.status=e,
+            }}
+            Err(mpsc::TryRecvError::Disconnected)=>{self.download=None;self.cancel=None;self.status="Download stopped".into();}
+            Err(mpsc::TryRecvError::Empty)=>ui.ctx().request_repaint_after(std::time::Duration::from_millis(100)),
+        }}
         ui.heading("Local library");
         surface(ui,|ui|{
             ui.strong("Get the offline library");
             ui.hyperlink_to("Database and index setup instructions","https://github.com/Lowitle/opensubs-db-search");
             ui.label("Download the archive and prepare a compatible FTS5 index using the upstream instructions. Then detect or select the files.");
+        });
+        surface(ui,|ui|{
+            ui.strong("Download a compatible SQLite database");
+            ui.label("Use a trusted direct SQLite file URL and SHA-256 from the publisher. A raw dump or torrent is not a compatible index. Downloads may be very large.");
+            ui.add_enabled_ui(self.download.is_none()&&!busy,|ui|{
+                ui.horizontal_wrapped(|ui|{
+                    ui.selectable_value(&mut self.download_index,true,"Search index");
+                    ui.selectable_value(&mut self.download_index,false,"Archive database");
+                });
+                ui.add(egui::TextEdit::singleline(&mut self.url).hint_text("HTTPS file URL"));
+                ui.add(egui::TextEdit::singleline(&mut self.checksum).hint_text("Expected SHA-256"));
+                if ui.add_enabled(self.url.starts_with("https://")&&self.checksum.len()==64,egui::Button::new("Download and verify…")).clicked(){
+                    let name=if self.download_index{"subtitles-index.sqlite"}else{"subtitles-archive.sqlite"};
+                    if let Some(target)=rfd::FileDialog::new().set_file_name(name).save_file(){
+                        let url=self.url.clone();let sum=self.checksum.clone();let is_index=self.download_index;
+                        let cancel=std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));self.cancel=Some(cancel.clone());
+                        let progress=self.progress.clone();progress.store(0,std::sync::atomic::Ordering::Release);
+                        let (tx,rx)=mpsc::channel();self.download=Some(rx);self.status="Downloading database…".into();let ctx=ui.ctx().clone();
+                        std::thread::spawn(move||{let _=tx.send(crate::database_download::fetch(&url,&sum,&target,is_index,cancel,progress).map(|p|(p,is_index)));ctx.request_repaint();});
+                    }
+                }
+            });
+            if let Some(cancel)=&self.cancel{
+                ui.label(format!("{:.2} GiB downloaded",self.progress.load(std::sync::atomic::Ordering::Acquire) as f64/1073741824.0));
+                if ui.button("Cancel").clicked(){cancel.store(true,std::sync::atomic::Ordering::Release);}
+            }
         });
         surface(ui,|ui|{
             ui.strong("Detect existing files");
@@ -56,3 +91,5 @@ impl Library{
         });
     }
 }
+
+impl Drop for Library{fn drop(&mut self){if let Some(c)=&self.cancel{c.store(true,std::sync::atomic::Ordering::Release);}}}

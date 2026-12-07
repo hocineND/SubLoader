@@ -1,14 +1,15 @@
-use crate::{app::App,theme::{surface,database_picker,setting_row,toggle},icons::icon_button};
+use crate::{app::App,theme::{surface,database_picker,setting_row,toggle},icons::navigation_button};
 use eframe::egui;
 pub(super) fn show(app:&mut App,ui:&mut egui::Ui,busy:bool){
     crate::theme::page_heading(ui,"Settings");
     let narrow=ui.available_width()<440.0;
     let width=if narrow{42.0}else{156.0};
     egui::Panel::left("settings_categories").resizable(false).default_size(width).size_range(width..=width)
-        .frame(egui::Frame::default().fill(if app.mica_active{egui::Color32::TRANSPARENT}else{ui.visuals().panel_fill}).inner_margin(egui::Margin::same(5)))
+        .show_separator_line(false)
+        .frame(crate::theme::secondary_navigation_frame())
         .show(ui,|ui|{
             for (i,label,icon) in [(0,"General","sliders"),(1,"Appearance","palette"),(2,"Providers","globe"),(3,"Downloads","download"),(4,"Offline library","database"),(5,"Advanced","cpu"),(6,"About","info")]{
-                if icon_button(ui,icon,if narrow{None}else{Some(label)},app.settings_page==i,ui.available_width(),label).clicked(){app.settings_page=i;}
+                if navigation_button(ui,icon,if narrow{None}else{Some(label)},app.settings_page==i,ui.available_width(),label).clicked(){app.settings_page=i;}
             }
         });
     egui::CentralPanel::default().frame(egui::Frame::default().inner_margin(egui::Margin::same(10))).show(ui,|ui|{

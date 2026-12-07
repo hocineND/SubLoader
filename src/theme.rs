@@ -19,6 +19,10 @@ pub(crate) fn apply_theme(ctx:&egui::Context,dark:bool,compact:bool){
     style.interaction.selectable_labels=false;
     ctx.set_style_of(theme,style);
 }
+// Secondary navigation belongs to the workspace, not a separate opaque surface.
+pub(crate) fn secondary_navigation_frame()->egui::Frame{
+    egui::Frame::default().fill(egui::Color32::TRANSPARENT).stroke(egui::Stroke::NONE).inner_margin(egui::Margin::symmetric(0,5))
+}
 pub(crate) fn surface(ui:&mut egui::Ui,add:impl FnOnce(&mut egui::Ui)){
     let fill=if ui.visuals().dark_mode{egui::Color32::from_rgb(39,39,39)}else{egui::Color32::from_rgb(245,245,245)};
     let stroke=ui.visuals().widgets.noninteractive.bg_stroke;

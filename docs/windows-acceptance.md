@@ -22,3 +22,5 @@ Record the executable commit, Windows version, display scaling and results. Do n
 - [ ] After acceptance, merge candidate into main and create tag v0.9.0 at merged commit to trigger release.
 
 A test worker is not evidence of neural translation quality. Do not publish a release claiming bundled AI models.
+- [ ] Verify secondary Settings navigation has no separate background or separator in all themes and Mica states; verify collapsed primary navigation has no idle button boxes, and keyboard focus is visible.
+- [ ] Check accessible names and keyboard navigation with Windows Narrator; test contrast and scaling against docs/ui-design-system.md.

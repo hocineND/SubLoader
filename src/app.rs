@@ -1,4 +1,4 @@
-use crate::{preferences, settings_ui, icons::icon_button, model::Subtitle, workers::Event, theme::apply_theme};
+use crate::{preferences, settings_ui, icons::navigation_button, model::Subtitle, workers::Event, theme::apply_theme};
 use eframe::egui;
 use std::{sync::mpsc::{self,Receiver},time::Duration};
 pub(crate) struct App {
@@ -106,12 +106,12 @@ impl eframe::App for App {
         let providers=usize::from(self.prefs.online&&!self.key.trim().is_empty())+usize::from(self.prefs.online&&!self.os_key.trim().is_empty())+usize::from(self.index.is_some());
         let sidebar_width=if self.sidebar_collapsed{56.0}else{166.0};
         egui::Panel::left("sidebar").resizable(false).default_size(sidebar_width).size_range(sidebar_width..=sidebar_width).frame(egui::Frame::default().fill(if self.mica_active{egui::Color32::TRANSPARENT}else{ctx.style_of(theme).visuals.panel_fill}).inner_margin(egui::Margin::same(10))).show(root,|ui|{
-            if icon_button(ui,"menu",None,false,38.0,"Toggle navigation").clicked(){self.sidebar_collapsed=!self.sidebar_collapsed;}
+            if navigation_button(ui,"menu",None,false,38.0,"Toggle navigation").clicked(){self.sidebar_collapsed=!self.sidebar_collapsed;}
             ui.add_space(8.0);
             for (i,label,icon) in [(0,"Search","search"),(1,"Library","library"),(3,"Tools","tools"),(4,"Translate","globe"),(5,"Extensions","cpu"),(2,"Settings","settings")]{
                 let selected=if self.settings {i==2}else{self.page==i};
                 let label_text=if self.sidebar_collapsed{None}else{Some(label)};
-                if icon_button(ui,icon,label_text,selected,ui.available_width(),label).clicked(){
+                if navigation_button(ui,icon,label_text,selected,ui.available_width(),label).clicked(){
                     if self.settings && i!=2 {self.persist_keys();}
                     self.settings=i==2;if i!=2{self.page=i;}
                 }

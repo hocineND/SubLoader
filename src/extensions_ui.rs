@@ -4,6 +4,7 @@ use crate::{extension_registry::{self,Inventory},theme::surface};
 #[derive(Default)]
 pub(crate) struct Extensions{
     inventory:Option<Inventory>,pending:Option<Receiver<Result<Inventory,String>>>,status:String,
+    approval:Option<String>,test:Option<Receiver<Result<(),String>>>,cancel:Option<crate::extension_worker::Cancel>,test_status:String,
 }
 impl Extensions{
     fn refresh(&mut self,ctx:&egui::Context){
@@ -13,7 +14,18 @@ impl Extensions{
             let _=tx.send(result);ctx.request_repaint();
         });
     }
+    fn start_test(&mut self,id:String,ctx:&egui::Context){
+        let (tx,rx)=mpsc::channel();
+        let cancel=std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.cancel=Some(cancel.clone());self.test=Some(rx);self.test_status="Testing worker protocol…".into();
+        let ctx=ctx.clone();std::thread::spawn(move||{let _=tx.send(crate::extension_worker::handshake(&id,cancel));ctx.request_repaint();});
+    }
     pub(crate) fn show(&mut self,ui:&mut egui::Ui){
+        if let Some(rx)=&self.test{match rx.try_recv(){
+            Ok(result)=>{self.test=None;self.cancel=None;self.test_status=match result{Ok(())=>"Protocol handshake passed; worker stopped.".into(),Err(e)=>e};}
+            Err(mpsc::TryRecvError::Disconnected)=>{self.test=None;self.cancel=None;self.test_status="Test stopped".into();}
+            Err(mpsc::TryRecvError::Empty)=>{ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));}
+        }}
         if let Some(rx)=&self.pending{match rx.try_recv(){
             Ok(result)=>{self.pending=None;match result{
                 Ok(inv)=>{self.status=format!("{} discovered · {} rejected",inv.entries.len(),inv.rejected.len());self.inventory=Some(inv);}
@@ -31,6 +43,7 @@ impl Extensions{
             if self.pending.is_some(){ui.spinner();}
             ui.label(&self.status);
         });
+        let mut requested=None;
         egui::ScrollArea::vertical().show(ui,|ui|{
             if let Some(inv)=&self.inventory{
                 if inv.entries.is_empty(){ui.label("No compatible extensions discovered.");}
@@ -38,10 +51,25 @@ impl Extensions{
                     ui.strong(&entry.manifest.name);ui.label(format!("{} · protocol {}",entry.manifest.id,entry.manifest.protocol_version));
                     ui.label(format!("Worker: {}",entry.executable.display()));
                     ui.label("Translation capability · Discovered, not verified or running");
+                    if ui.add_enabled(self.test.is_none(),egui::Button::new("Test worker…")).clicked(){requested=Some(entry.manifest.id.clone());}
                 });}
                 for rejected in &inv.rejected{ui.label(egui::RichText::new(rejected).color(ui.visuals().warn_fg_color));}
             }
-            surface(ui,|ui|{ui.strong("Offline translation");ui.label("Worker execution, trusted package installation and model downloads are not available yet.");});
+            surface(ui,|ui|{ui.strong("Offline translation");ui.label("Protocol testing is available. Translation, trusted package installation and model downloads are not available yet.");});
         });
+        if let Some(id)=requested{self.approval=Some(id);}
+        if let Some(id)=self.approval.clone(){
+            surface(ui,|ui|{
+                ui.strong(format!("Run worker for {id}?"));
+                ui.label("Only run code you trust. This executable has your user permissions. It is not sandboxed. The test sends only a protocol handshake.");
+                ui.horizontal(|ui|{
+                    if ui.button("Cancel").clicked(){self.approval=None;}
+                    if ui.add_enabled(self.test.is_none(),egui::Button::new("Run trusted worker test")).clicked(){self.approval=None;self.start_test(id,ui.ctx());}
+                });
+            });
+        }
+        if let Some(cancel)=&self.cancel{if ui.button("Cancel worker test").clicked(){cancel.store(true,std::sync::atomic::Ordering::Release);}}
+        ui.label(&self.test_status);
     }
 }
+impl Drop for Extensions{fn drop(&mut self){if let Some(c)=&self.cancel{c.store(true,std::sync::atomic::Ordering::Release);}}}

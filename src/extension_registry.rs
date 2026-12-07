@@ -32,6 +32,11 @@ fn inspect(dir:&Path)->Result<Entry,String>{
     ordinary(&executable,false)?;
     Ok(Entry{manifest,executable})
 }
+pub(crate) fn resolve(id:&str)->Result<Entry,String>{
+    if id.is_empty()||id.len()>80||!id.bytes().all(|c|c.is_ascii_lowercase()||c.is_ascii_digit()||c==b'-'){return Err("Invalid extension ID".into());}
+    let root=root()?;ordinary(&root,true)?;
+    inspect(&root.join(id))
+}
 pub(crate) fn discover(root:&Path)->Result<Inventory,String>{
     match std::fs::symlink_metadata(root){
         Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(Inventory::default()),

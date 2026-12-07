@@ -1,0 +1,106 @@
+pub(crate) fn download_folder(base:&std::path::Path,title:&str,season:&str,episode:&str)->std::path::PathBuf{
+    let clean:String=title.chars().map(|c|if c.is_control()||matches!(c,'/'|'\\'|':'|'*'|'?'|'"'|'<'|'>'|'|'){'_'}else{c}).take(100).collect();
+    let clean=clean.trim_matches(|c|c==' '||c=='.');
+    let clean=if clean.is_empty(){"Subtitles"}else{clean};
+    let mut name=clean.to_owned();
+    if let Ok(n)=season.parse::<u32>(){name.push_str(&format!(" S{n:02}"));}
+    if let Ok(n)=episode.parse::<u32>(){if season.parse::<u32>().is_ok(){name.push_str(&format!("E{n:02}"));}else{name.push_str(&format!(" E{n:02}"));}}
+    let stem=name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    if matches!(stem.as_str(),"CON"|"PRN"|"AUX"|"NUL"|"COM1"|"COM2"|"COM3"|"COM4"|"COM5"|"COM6"|"COM7"|"COM8"|"COM9"|"LPT1"|"LPT2"|"LPT3"|"LPT4"|"LPT5"|"LPT6"|"LPT7"|"LPT8"|"LPT9"){name.insert(0,'_');}
+    base.join(name)
+}
+#[cfg(test)]
+mod folder_tests{
+    use super::*;
+    #[test]fn groups_by_title_and_season(){
+        let base=std::path::Path::new("Downloads");
+        assert_eq!(download_folder(base,"Westworld","1",""),base.join("Westworld S01"));
+        assert_eq!(download_folder(base,"Westworld","1","2"),base.join("Westworld S01E02"));
+        assert_eq!(download_folder(base,"Interstellar","",""),base.join("Interstellar"));
+        assert_eq!(download_folder(base,"../..","",""),base.join("_"));
+        assert_eq!(download_folder(base,"CON","",""),base.join("_CON"));
+    }
+}
+pub(crate) fn handle_archive(bytes: &[u8], folder: &std::path::Path, name: &str, extract: bool) -> Result<String,String> {
+    use std::io::{Cursor,Write};
+    if extract {return extract_subtitles(bytes,folder);}
+    // Validate the archive structure without decompressing or altering the original bytes.
+    zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e|format!("Invalid ZIP archive: {e}"))?;
+    let stem=std::path::Path::new(name).file_stem().and_then(|s|s.to_str()).unwrap_or("subtitle");
+    let stem:String=stem.chars().map(|c|if c.is_alphanumeric()||matches!(c,' '|'-'|'_'|'.'){c}else{'_'}).take(100).collect();
+    let stem=stem.trim_matches(|c|c=='.'||c==' ');
+    let stem=if stem.is_empty(){"subtitle"}else{stem};
+    for n in 0..1000 {
+        let filename=if n==0{format!("sub-{stem}.zip")}else{format!("sub-{stem}-{n}.zip")};
+        let path=folder.join(&filename);
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path){
+            Ok(mut file)=>{
+                if let Err(e)=file.write_all(bytes){drop(file);let _=std::fs::remove_file(&path);return Err(e.to_string());}
+                return Ok(format!("Saved original archive: {}",path.display()));
+            }
+            Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>continue,
+            Err(e)=>return Err(e.to_string()),
+        }
+    }
+    Err("Could not allocate a unique archive filename".into())
+}
+#[cfg(test)]
+mod archive_tests {
+    use super::*;
+    use std::io::{Cursor,Write};
+    #[test]
+    fn original_archive_is_preserved_and_extraction_is_optional(){
+        let folder=std::env::temp_dir().join(format!("subhunter-archive-test-{}",std::process::id()));
+        let _=std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut writer=zip::ZipWriter::new(Cursor::new(Vec::new()));
+        writer.start_file("sample.srt",zip::write::SimpleFileOptions::default()).unwrap();
+        writer.write_all(b"1\n00:00:00,000 --> 00:00:01,000\nHello\n").unwrap();
+        let bytes=writer.finish().unwrap().into_inner();
+        handle_archive(&bytes,&folder,"sample.zip",false).unwrap();
+        assert_eq!(std::fs::read(folder.join("sub-sample.zip")).unwrap(),bytes);
+        handle_archive(&bytes,&folder,"sample.zip",false).unwrap();
+        assert!(folder.join("sub-sample-1.zip").exists());
+        assert!(!folder.join("sub-sample.srt").exists());
+        handle_archive(&bytes,&folder,"sample.zip",true).unwrap();
+        assert!(folder.join("sub-sample.srt").exists());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+}
+fn extract_subtitles(bytes: &[u8], folder: &std::path::Path) -> Result<String, String> {
+    use std::io::{Cursor, Read, Write};
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    if archive.len() > 2000 { return Err("Too many archive entries".into()); }
+    let mut count = 0;
+    let mut total = 0usize;
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
+        if entry.is_dir() { continue; }
+        let Some(safe) = entry.enclosed_name() else { continue; };
+        let Some(name) = safe.file_name().and_then(|n| n.to_str()) else { continue; };
+        let extension = std::path::Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        if !matches!(extension.as_str(), "srt" | "ass" | "ssa" | "vtt" | "sub") { continue; }
+        let mut data = Vec::new();
+        (&mut entry).take(4 * 1024 * 1024 + 1).read_to_end(&mut data).map_err(|e| e.to_string())?;
+        if data.len() > 4 * 1024 * 1024 { return Err("Subtitle exceeds 4 MiB".into()); }
+        total += data.len();
+        if total > 32 * 1024 * 1024 { return Err("Extracted subtitles exceed 32 MiB".into()); }
+        let stem = std::path::Path::new(name).file_stem().and_then(|s| s.to_str()).unwrap_or("subtitle");
+        let stem: String = stem.chars().map(|c| if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.') { c } else { '_' }).take(100).collect();
+        let stem = stem.trim_matches(|c| c == '.' || c == ' ');
+        // Prefix avoids Windows reserved device names; create_new never overwrites.
+        let mut saved = false;
+        for suffix in 0..1000 {
+            let filename = if suffix == 0 { format!("sub-{stem}.{extension}") } else { format!("sub-{stem}-{suffix}.{extension}") };
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(folder.join(filename)) {
+                Ok(mut file) => { file.write_all(&data).map_err(|e| e.to_string())?; count += 1; saved = true; break; }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        if !saved { return Err("Could not allocate a unique filename".into()); }
+    }
+    if count == 0 { return Err("No supported subtitle files in archive".into()); }
+    Ok(format!("Saved {count} subtitle(s) to {}", folder.display()))
+}
+

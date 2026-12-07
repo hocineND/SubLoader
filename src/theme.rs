@@ -12,14 +12,16 @@ pub(crate) fn apply_theme(ctx:&egui::Context,dark:bool,compact:bool){
     style.visuals.window_fill=style.visuals.panel_fill;
     style.visuals.override_text_color=Some(if dark {egui::Color32::from_rgb(240,240,240)} else {egui::Color32::from_rgb(27,27,27)});
     ctx.set_theme(theme);
-    style.spacing.interact_size.y=if compact{26.0}else{34.0};
+    style.spacing.interact_size.y=if compact{28.0}else{34.0};
+    style.spacing.button_padding=egui::vec2(10.0,5.0);
+    style.visuals.widgets.noninteractive.bg_stroke=egui::Stroke::new(1.0,if dark{egui::Color32::from_gray(57)}else{egui::Color32::from_gray(222)});
     style.spacing.item_spacing=egui::vec2(8.0,if compact{4.0}else{8.0});
     ctx.set_style_of(theme,style);
 }
 pub(crate) fn surface(ui:&mut egui::Ui,add:impl FnOnce(&mut egui::Ui)){
-    let fill=ui.visuals().panel_fill;
+    let fill=if ui.visuals().dark_mode{egui::Color32::from_rgb(39,39,39)}else{egui::Color32::from_rgb(245,245,245)};
     let stroke=ui.visuals().widgets.noninteractive.bg_stroke;
-    egui::Frame::default().fill(fill).stroke(stroke).corner_radius(10).inner_margin(egui::Margin::same(14)).show(ui,|ui|{
+    egui::Frame::default().fill(fill).stroke(stroke).corner_radius(8).inner_margin(egui::Margin::same(12)).show(ui,|ui|{
         ui.set_min_width(ui.available_width());add(ui);
     });
 }
@@ -34,3 +36,29 @@ pub(crate) fn database_picker(ui:&mut egui::Ui,label:&str,path:&mut Option<std::
     });
 }
 pub(crate) fn language_name(code:&str)->&str{match code{"DE"=>"German","EN"=>"English","AR"=>"Arabic","FR"=>"French","ES"=>"Spanish","IT"=>"Italian","PT"=>"Portuguese","PL"=>"Polish",_=>code}}
+
+pub(crate) fn toggle(ui:&mut egui::Ui,on:&mut bool)->egui::Response{
+    let (rect,mut response)=ui.allocate_exact_size(egui::vec2(44.0,24.0),egui::Sense::click());
+    if response.clicked(){*on=!*on;response.mark_changed();}
+    let v=ui.visuals();let fill=if *on{accent(v.dark_mode)}else{v.widgets.inactive.bg_fill};
+    ui.painter().rect_filled(rect,12,fill);
+    ui.painter().rect_stroke(rect,12,v.widgets.inactive.bg_stroke,egui::StrokeKind::Inside);
+    let x=if *on{rect.right()-12.0}else{rect.left()+12.0};
+    ui.painter().circle_filled(egui::pos2(x,rect.center().y),8.0,if *on{egui::Color32::WHITE}else{v.text_color()});
+    response.on_hover_text(if *on{"On"}else{"Off"})
+}
+pub(crate) fn setting_row(ui:&mut egui::Ui,title:&str,description:&str,control:impl FnOnce(&mut egui::Ui)){
+    surface(ui,|ui|{
+        if ui.available_width()<380.0{
+            ui.strong(title);if !description.is_empty(){ui.label(egui::RichText::new(description).weak());}control(ui);
+        }else{
+            ui.horizontal(|ui|{
+                let w=(ui.available_width()-184.0).max(100.0);
+                ui.allocate_ui_with_layout(egui::vec2(w,0.0),egui::Layout::top_down(egui::Align::Min),|ui|{
+                    ui.strong(title);if !description.is_empty(){ui.label(egui::RichText::new(description).weak());}
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),control);
+            });
+        }
+    });
+}

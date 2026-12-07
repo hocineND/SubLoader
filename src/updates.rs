@@ -24,7 +24,7 @@ fn select(releases:&[Release],installed:&str,include_pre:bool)->Result<Outcome,S
     })
 }
 fn check(token:&str,include_pre:bool)->Result<Outcome,String>{
-    let client=reqwest::blocking::Client::builder().user_agent(concat!("SubHunter-RS/",env!("CARGO_PKG_VERSION")))
+    let client=reqwest::blocking::Client::builder().user_agent(concat!("SubLoader/",env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(15)).redirect(reqwest::redirect::Policy::none()).build().map_err(|_|"Cannot create update client")?;
     let mut request=client.get("https://api.github.com/repos/hocineND/SubHunter-RS/releases?per_page=100")
         .header("Accept","application/vnd.github+json").header("X-GitHub-Api-Version","2022-11-28");
@@ -50,7 +50,7 @@ pub(crate) fn start(token:String,include_pre:bool,wake:impl FnOnce()+Send+'stati
 pub(crate) fn show(app:&mut crate::app::App,ui:&mut eframe::egui::Ui){
     ui.separator();ui.heading("Updates");
     ui.label("Checks GitHub only when requested. Nothing is downloaded or installed automatically.");
-    ui.checkbox(&mut app.prefs.include_prereleases,"Include prereleases");
+    crate::theme::setting_row(ui,"Include prereleases","Include development releases in manual update checks.",|ui|{crate::theme::toggle(ui,&mut app.prefs.include_prereleases);});
     ui.label("GitHub read token (optional; session only, never saved)");
     ui.add(eframe::egui::TextEdit::singleline(&mut app.update_token).password(true).hint_text("Fine-grained token: repository Contents read").desired_width(f32::INFINITY));
     ui.horizontal_wrapped(|ui|{

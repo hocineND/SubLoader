@@ -1,115 +1,102 @@
-# SubHunter-RS
+# SubLoader
 
-A lightweight, local-first Windows subtitle downloader and evolving subtitle toolbox, written in Rust with a Fluent-inspired native desktop interface.
+**Lightweight. Native. Local-first.**
+
+A Windows subtitle downloader and toolbox written in Rust, with a Fluent-inspired native interface. Formerly SubHunter-RS.
 
 [Releases](https://github.com/hocineND/SubHunter-RS/releases) · [Issues](https://github.com/hocineND/SubHunter-RS/issues)
 
 ## Download
 
-The current published prerelease is [v0.7.0](https://github.com/hocineND/SubHunter-RS/releases/tag/v0.7.0). Download the standalone Windows x64 EXE and run it directly. No installer, Python, Electron or WebView2 is required.
+The published prerelease [v0.7.0](https://github.com/hocineND/SubHunter-RS/releases/tag/v0.7.0) retains the previous name. SubLoader v0.8.0 is under development; test builds are available through GitHub Actions for authorized repository users.
 
-The executable is standalone, not fully portable: preferences and provider credentials are stored using Windows user-local facilities.
+Run the standalone Windows x64 executable directly. No installer, Python, Electron or WebView2 is required. Preferences and credentials are stored per Windows user.
 
 ## Features
 
-| Feature | Status |
+| Feature | Availability |
 | --- | --- |
-| SubDL and OpenSubtitles title search | Implemented |
-| Language, season and episode filters | Implemented |
-| Parallel provider searches and background download workers | Implemented |
-| Offline SQLite subtitle library | Implemented |
-| Automatic ZIP extraction or original archive preservation | Implemented |
-| Automatic title, season and episode download folders | Implemented |
-| Duplicate-safe output filenames | Implemented |
+| SubDL and OpenSubtitles search and download | Implemented |
+| Language, season, episode and provider filters | Implemented |
+| Offline SQLite library | Implemented |
+| Parallel searches and on-demand download workers | Implemented |
+| Automatic ZIP extraction or archive preservation | Implemented |
+| Automatic title/season/episode folders and duplicate-safe filenames | Implemented |
+| Native vector icons and collapsible navigation | Implemented |
 | System, light and dark themes | Implemented |
-| Native vector icons and collapsible sidebar | Implemented |
-| Compact and card-style results | Implemented |
-| Persistent preferences and Windows Credential Manager | Implemented |
-| Vertical icon-based settings panel | Development branch / upcoming |
-| Subtitle tools, translation and extension workspace | Coming soon |
-
-Live provider downloads, real-world database compatibility, credential persistence and visual behavior still need manual Windows regression testing. OpenSubtitles account login and video hash matching are not implemented.
-
-The development search view uses a compact icon-triggered search bar, provider selection, a responsive filter row and automatic collapse after successful results. The header restores the previous search controls; empty or failed searches stay expanded.
+| Compact search with automatic collapse and distinct list/card layouts | v0.8.0 development |
+| Consistent settings cards and toggle switches | v0.8.0 development |
+| SRT timing, bilingual merge, encoding conversion and cue editing | v0.8.0 development |
+| Optional native Mica Alt | Experimental; Windows runtime validation pending |
+| Optional offline translation and extensions | Planned |
 
 ## Getting started
 
 1. Open Settings → Providers.
-2. Enable online search if desired and enter a personal API key from [SubDL](https://subdl.com/panel/api) or [OpenSubtitles](https://www.opensubtitles.com/).
-3. Save credentials. Online searches are opt-in; a configured offline library can be used without API keys.
-4. Choose a default destination and archive handling in Settings → Downloads, or choose a destination each time.
-5. Search for a title, choose the language and optional season/episode, and download a result.
+2. Enable online search and add a personal API key from [SubDL](https://subdl.com/panel/api) or [OpenSubtitles](https://www.opensubtitles.com/), or configure an offline library.
+3. Save credentials. Online searches are opt-in.
+4. Choose archive handling and an optional default destination in Settings → Downloads.
+5. Search for a title, select language and optional season/episode, and download a result.
 
-Downloads are organized into folders such as `Downloads/Westworld S01` or `Downloads/Westworld S01E02`. ZIP archives can be retained unchanged or extracted to supported subtitle files (SRT, ASS, SSA, VTT and SUB). Uncompressed provider responses are saved directly.
+Downloads are organized by title and episode, e.g. `Downloads/Westworld S01E02`. ZIP archives can be retained or extracted to supported subtitle files (SRT, ASS, SSA, VTT and SUB). Uncompressed supported provider responses are saved directly.
+
+## Subtitle toolbox (v0.8.0)
+
+- Shift SRT timestamps forward or backward.
+- Merge two subtitle tracks by timestamp overlap, retaining unmatched cues.
+- Convert UTF-8, UTF-16 LE/BE, Windows-1252, Windows-1256 (Arabic) and Windows-1250 to UTF-8. Unicode BOMs are recognized automatically; legacy encodings require explicit selection.
+- Preview results and edit individual cue text and timestamps, with text filtering, pagination and draft apply/revert.
+- Export to a new file without overwriting existing files.
+
+Input files are limited to 4 MiB, 50,000 cues and 64 KiB per cue. Merge work and merged/edited text are bounded (16 MiB text). Unsaved-edit confirmation protects ordinary closing/discarding; forced termination and automatic recovery are not covered. Insertion, deletion and bulk editing remain planned.
 
 ## Offline library
 
-Obtain the metadata index `subtitles.db` (see [opensubs-db-search](https://github.com/Lowitle/opensubs-db-search)) and matching archive database `opensubs.db` separately. Select both under Library or Settings → Offline library. Both databases are opened read-only; results are limited to 300. Large datasets are not included. Index creation from raw TSV is not yet implemented.
+Obtain the metadata index `subtitles.db` (see [opensubs-db-search](https://github.com/Lowitle/opensubs-db-search)) and matching archive database `opensubs.db` separately. Select both under Library or Settings → Offline library. Databases are opened read-only; results are limited to 300. Large datasets are not bundled. Index creation from raw TSV is not implemented.
 
-## Privacy and design principles
+## Privacy and performance
 
-- Local-first; no telemetry, mandatory account or permanent background service.
-- Preferences are saved in `%APPDATA%/SubHunter-RS/settings.json`.
-- Provider API keys are stored in Windows Credential Manager, not in the settings JSON.
-- Online requests are performed when online functionality is enabled and used.
-- Keep the interface responsive through temporary worker threads.
-- Future heavyweight AI extensions should run as separate, on-demand processes.
-- Avoid unnecessary dependencies, elaborate download queues and bundled AI models.
+- No telemetry, mandatory account or permanent background service.
+- Online requests occur when online features are enabled and used.
+- Preferences are stored in `%APPDATA%/SubLoader/settings.json`. On first use, existing SubHunter-RS preferences are imported if the new file does not exist. The old file is retained.
+- API keys remain in Windows Credential Manager under the original service identifier for compatibility; no plaintext keys in settings JSON.
+- Temporary workers keep network and subtitle processing off the UI thread.
+- Future heavyweight AI models will be optional downloads and use separate on-demand processes.
 
 ## Roadmap
 
 | Version | Focus | Status |
 | --- | --- | --- |
-| v0.7.0 | Fluent UI, icons, layouts, download organization | Published prerelease |
-| v0.7.1 | Modular refactoring, vertical settings, development CI | In development |
-| v0.8.0 | Bilingual merging, timing correction, encoding conversion, preview/editor | Planned |
+| v0.7.0 | Native interface and download organization | Published under former name |
+| v0.7.1 | Modular architecture, search redesign, development CI | Merged into main |
+| v0.8.0 | Subtitle toolbox, UI consistency, SubLoader rebranding | Development branch |
 | v0.8.1 | Format conversion, cleaning, validation, synchronization | Planned |
-| v0.9.0 | Downloadable extensions and offline English/German → Arabic translation | Planned |
+| v0.9.0 | Extensions and offline English/German → Arabic translation | Planned |
 | v1.0.0 | Stability, accessibility, touch UX and performance validation | Planned |
 
-A future bilingual subtitle merger may adapt [Submerger](https://github.com/rasmus-kirk/submerger), subject to source review and preservation of its license notices. Offline translation models and their runtime will be optional downloads, not part of the core executable. Manual GitHub release checking is implemented on the development branch under Settings → About. Private repository access requires a user-supplied fine-grained read token (session only); no token is embedded or saved. The checker supports numeric x.y.z release tags, with GitHub prerelease filtering, and opens the release page for manual download. Automatic checks, download verification and self-replacement are not implemented.
+Media discovery is deferred. The Chrome extension is a separate future project.
 
-## Development architecture
-
-The v0.7.1 refactoring branch separates existing responsibilities:
-
-```text
-src/
-  main.rs          Entry point
-  app.rs           Application state, UI and event handling
-  model.rs         Shared subtitle result model
-  providers.rs     Online provider APIs and orchestration
-  offline.rs       Read-only SQLite library
-  storage.rs       Archive handling and folder organization
-  preferences.rs   Local settings and credentials
-  theme.rs         Fluent styling and reusable UI components
-  icons.rs         Native vector icons
-  settings_ui.rs   Settings navigation and content
-  coming_soon.rs   Planned feature placeholders
-  workers.rs       On-demand background jobs
-  search_ui.rs     Search and result views
-  subtitle_text.rs Shared SRT cue model and parser foundation
-  updates.rs       Manual GitHub release metadata checker
-  extension_protocol.rs  Versioned data-only worker protocol
-```
-
-Search views and background workers are separated. A strict UTF-8 SRT parser foundation is present with round-trip tests; editor, conversion, merging and other formats are not yet implemented. A versioned JSON extension protocol and manifest validation exist; actual process isolation, installation, discovery and translation execution are not implemented.
+Manual update checks are available under Settings → About. Private repository access requires an authorized read token (session only). No automatic installation or download verification is implemented.
 
 ## Build and contribute
 
-Install stable Rust and the Windows MSVC build tools. From the repository root:
+Install stable Rust and Windows MSVC build tools.
 
 ```sh
-cargo check
+cargo check --all-targets
 cargo test
 cargo run
 cargo build --release
 ```
 
-The optimized executable is at `target/release/subhunter-rs.exe`.
+The optimized executable is `target/release/subloader.exe`. Development builds run checks and tests; main, manual executable builds and commits containing the test-exe marker also produce Windows artifacts. Keep changes on development branches and merge reviewed changes through pull requests.
 
-Development occurs on dedicated branches; the current refactoring branch is [refactor/v0.7.1](https://github.com/hocineND/SubHunter-RS/tree/refactor/v0.7.1). Related file changes are committed atomically. Branch CI uses Rust dependency caching and cancels superseded builds. Development branches run cargo check and tests; optimized executables are built on main or through a manual workflow dispatch or an explicit [test-exe] marker in a development commit message. The first modular refactoring build passed on Windows; manual regression testing remains pending. Keep main for reviewed changes and use pull requests before merging.
+The application separates UI, preferences, provider requests, archive storage, offline SQLite, update checking, temporary workers, subtitle parsing, encoding, editing and operations into focused modules. The extension protocol is a data-only foundation; process discovery, installation and execution are not yet implemented.
+
+Live providers, credential persistence, configuration import and Windows visual behavior require manual regression testing. OpenSubtitles account login and video hash matching are not implemented.
 
 ## License and credits
 
-GPL-3.0-only. Inspired by [SubHunter](https://github.com/Hyzokaaa/SubHunter) by Hyzokaaa; this is a native Rust reimplementation, not a complete port. Built with egui/eframe, fluent-egui, reqwest, rusqlite and other open-source Rust libraries.
+GPL-3.0-only. Inspired by [SubHunter](https://github.com/Hyzokaaa/SubHunter) by Hyzokaaa; SubLoader is a native Rust reimplementation, not a complete port. Built with egui/eframe, fluent-egui, reqwest, rusqlite, encoding_rs and other open-source Rust libraries.
+
+Mica Alt uses the Windows DWM system backdrop API (Windows 11 build 22621+) with solid fallback if the API fails. Enable it under Settings → Appearance. Rendering and compositor behavior require manual Windows testing; the default is solid.

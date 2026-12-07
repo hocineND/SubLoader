@@ -1,7 +1,10 @@
-use crate::{preferences, settings_ui, icons::icon_button, model::Subtitle, workers::Event, theme::{accent,apply_theme,surface,database_picker}};
+use crate::{preferences, settings_ui, icons::icon_button, model::Subtitle, workers::Event, theme::{apply_theme,surface,database_picker}};
 use eframe::egui;
 use std::{sync::mpsc::{self,Receiver},time::Duration};
 pub(crate) struct App {
+    pub(crate) tools:crate::tools_ui::Tools,
+    close_confirm:bool,
+    pub(crate) mica_active:bool,backdrop_state:Option<(bool,bool)>,
     pub(crate) search_expanded:bool, pub(crate) search_running:bool, pub(crate) search_provider:crate::search_ui::Provider, pub(crate) result_language:String, pub(crate) result_provider:crate::search_ui::Provider,
     pub(crate) settings: bool, pub(crate) sidebar_collapsed: bool, pub(crate) compact_results: bool, pub(crate) dark: bool, pub(crate) styled: bool, pub(crate) searched: bool, pub(crate) result_filter: String,
     pub(crate) prefs: preferences::Preferences, pub(crate) saved_prefs: preferences::Preferences, pub(crate) settings_page: usize, pub(crate) page: usize, pub(crate) saved_key: String, pub(crate) saved_os_key: String,
@@ -16,7 +19,7 @@ impl Default for App {
         let prefs=preferences::load();
         let key=preferences::load_key("SubDL");
         let os_key=preferences::load_key("OpenSubtitles");
-        Self {search_expanded:true,search_running:false,search_provider:crate::search_ui::Provider::All,result_language:String::new(),result_provider:crate::search_ui::Provider::All,settings:false,sidebar_collapsed:false,compact_results:false,dark:prefs.theme!="Light",styled:false,searched:false,result_filter:String::new(),
+        Self {tools:crate::tools_ui::Tools::default(),close_confirm:false,mica_active:false,backdrop_state:None,search_expanded:true,search_running:false,search_provider:crate::search_ui::Provider::All,result_language:String::new(),result_provider:crate::search_ui::Provider::All,settings:false,sidebar_collapsed:false,compact_results:false,dark:prefs.theme!="Light",styled:false,searched:false,result_filter:String::new(),
             settings_page:0,page:0,saved_key:key.clone(),saved_os_key:os_key.clone(),
             index:prefs.index.clone(),blob:prefs.blob.clone(),lang:prefs.language.clone(),prefs:prefs.clone(),saved_prefs:prefs,
             key,os_key,title:String::new(),season:String::new(),episode:String::new(),
@@ -39,8 +42,19 @@ impl App {
     }
 }
 impl eframe::App for App {
-    fn ui(&mut self, root: &mut egui::Ui, _: &mut eframe::Frame) {
+    fn clear_color(&self,_:&egui::Visuals)->[f32;4]{if self.mica_active{[0.0,0.0,0.0,0.0]}else if self.dark{[0.10,0.10,0.10,1.0]}else{[0.98,0.98,0.98,1.0]}}
+    fn ui(&mut self, root: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx=&root.ctx().clone();
+        if ctx.input(|i|i.viewport().close_requested())&&self.tools.has_unsaved_edits(){ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);self.close_confirm=true;}
+        if self.close_confirm{
+            egui::Window::new("Unsaved subtitle edits").collapsible(false).resizable(false).show(ctx,|ui|{
+                ui.label("Your subtitle has unsaved changes.");
+                ui.horizontal(|ui|{
+                    if ui.button("Return to editor").clicked(){self.close_confirm=false;self.settings=false;self.page=3;}
+                    if ui.button("Discard and exit").clicked(){self.tools.discard_edits();self.close_confirm=false;ctx.send_viewport_cmd(egui::ViewportCommand::Close);}
+                });
+            });
+        }
         let system_dark=ctx.system_theme().map(|t|t==egui::Theme::Dark).unwrap_or(true);
         let desired_dark=match self.prefs.theme.as_str(){"Light"=>false,"Dark"=>true,_=>system_dark};
         if self.dark!=desired_dark{self.dark=desired_dark;self.styled=false;}
@@ -73,6 +87,11 @@ impl eframe::App for App {
                 Err(mpsc::TryRecvError::Empty)=>{ctx.request_repaint_after(Duration::from_millis(100));}
             }
         }
+        let requested=(self.prefs.mica_alt,self.dark);
+        if self.backdrop_state!=Some(requested){
+            self.mica_active=crate::backdrop::apply(frame,requested.0,requested.1);
+            self.backdrop_state=Some(requested);self.styled=false;
+        }
         if !self.styled {
             apply_theme(ctx,self.dark,self.prefs.compact);
             self.styled=true;
@@ -81,26 +100,8 @@ impl eframe::App for App {
         root.set_style(ctx.style_of(theme));
         let busy=self.pending.is_some();
         let providers=usize::from(self.prefs.online&&!self.key.trim().is_empty())+usize::from(self.prefs.online&&!self.os_key.trim().is_empty())+usize::from(self.index.is_some());
-        egui::Panel::top("navigation").frame(egui::Frame::default().fill(ctx.style_of(if self.dark {egui::Theme::Dark} else {egui::Theme::Light}).visuals.panel_fill).inner_margin(egui::Margin::symmetric(22,14))).show(root,|ui|{
-            ui.horizontal(|ui|{
-                ui.label(egui::RichText::new("SUB").strong().size(22.0).color(accent(self.dark)));
-                ui.label(egui::RichText::new("Hunter").strong().size(22.0));
-                ui.label(egui::RichText::new("RS").weak().size(12.0));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
-                    if ui.button(if self.settings {"Back to search"} else {"Settings"}).clicked(){if self.settings {self.persist_keys();} self.settings=!self.settings;}
-                    if ui.button(if self.dark {"Light"} else {"Dark"}).clicked(){self.prefs.theme=if self.dark {"Light".into()}else{"Dark".into()};self.styled=false;}
-                });
-            });
-        });
-        egui::Panel::bottom("status").frame(egui::Frame::default().fill(ctx.style_of(if self.dark {egui::Theme::Dark} else {egui::Theme::Light}).visuals.panel_fill).inner_margin(egui::Margin::symmetric(22,10))).show(root, |ui|{
-            ui.horizontal_wrapped(|ui|{
-                if busy {ui.spinner();}
-                ui.label(egui::RichText::new(&self.status).size(12.0));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{ui.label(egui::RichText::new(env!("CARGO_PKG_VERSION")).weak().size(12.0));});
-            });
-        });
         let sidebar_width=if self.sidebar_collapsed{56.0}else{166.0};
-        egui::Panel::left("sidebar").resizable(false).default_size(sidebar_width).size_range(sidebar_width..=sidebar_width).frame(egui::Frame::default().fill(ctx.style_of(theme).visuals.panel_fill).inner_margin(egui::Margin::same(10))).show(root,|ui|{
+        egui::Panel::left("sidebar").resizable(false).default_size(sidebar_width).size_range(sidebar_width..=sidebar_width).frame(egui::Frame::default().fill(if self.mica_active{egui::Color32::TRANSPARENT}else{ctx.style_of(theme).visuals.panel_fill}).inner_margin(egui::Margin::same(10))).show(root,|ui|{
             if icon_button(ui,"menu",None,false,38.0,"Toggle navigation").clicked(){self.sidebar_collapsed=!self.sidebar_collapsed;}
             ui.add_space(8.0);
             for (i,label,icon) in [(0,"Search","search"),(1,"Library","library"),(3,"Tools","tools"),(4,"Translate","globe"),(5,"Extensions","cpu"),(2,"Settings","settings")]{
@@ -112,15 +113,13 @@ impl eframe::App for App {
                 }
             }
             ui.add_space(14.0);ui.separator();
-            if !self.sidebar_collapsed{ui.label(if self.prefs.online {"Local + online"}else{"Local only"});}
+            if !self.sidebar_collapsed{ui.label(egui::RichText::new(if self.prefs.online {"Local + online"}else{"Local only"}).weak().size(12.0));}
 
         });
-        egui::CentralPanel::default().frame(egui::Frame::default().fill(ctx.style_of(if self.dark {egui::Theme::Dark} else {egui::Theme::Light}).visuals.extreme_bg_color).inner_margin(egui::Margin::same(22))).show(root, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::default().fill(if self.mica_active{egui::Color32::TRANSPARENT}else{ctx.style_of(theme).visuals.extreme_bg_color}).inner_margin(egui::Margin::same(22))).show(root, |ui| {
             if self.settings {settings_ui::show(self,ui,busy);return;}
             if self.page==3 {
-                ui.heading("Subtitle tools");
-                ui.label("The workspace for subtitle editing and processing.");
-                crate::coming_soon::tools(ui);
+                self.tools.show(ui);
                 return;
             }
             if self.page==4 {crate::coming_soon::translation(ui);return;}

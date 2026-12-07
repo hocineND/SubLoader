@@ -29,5 +29,5 @@ jobs:
       - if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.executable) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[test-exe]'))
         uses: actions/upload-artifact@v4
         with:
-          name: SubHunter-RS-Windows-x64
-          path: target/release/subhunter-rs.exe
+          name: SubLoader-Windows-x64
+          path: target/release/subloader.exe

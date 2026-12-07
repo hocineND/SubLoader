@@ -54,7 +54,7 @@ struct OsDownload { link: String }
 #[derive(serde::Serialize)]
 struct OsDownloadRequest { file_id: u64 }
 fn os_client() -> Result<Client, String> {
-    Client::builder().user_agent("SubHunter-RS v0.3.0")
+    Client::builder().user_agent(concat!("SubLoader v",env!("CARGO_PKG_VERSION")))
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(30)).build().map_err(|_| "OpenSubtitles client failed".into())
 }

@@ -1,32 +1,108 @@
 # SubHunter-RS
 
-Early native Rust reimplementation inspired by [SubHunter](https://github.com/Hyzokaaa/SubHunter), by Hyzokaaa. GPL-3.0. Not a complete port.
+A lightweight, local-first Windows subtitle downloader and evolving subtitle toolbox, written in Rust with a Fluent-inspired native desktop interface.
 
-## Current MVP
-- Native egui desktop UI, no Python or WebView.
-- SubDL and OpenSubtitles parallel title search, language, season and episode filters.
-- Search a local FTS5 index and extract archives from an OpenSubtitles dump without an API key.
-- Download and extract SRT, ASS, SSA, VTT and SUB files to a chosen folder. Existing files are not overwritten.
-- Background network workers; API key held in memory only.
-- Requires at least one personal provider API key. OpenSubtitles uses anonymous download allowance; account login is not implemented.
+[Releases](https://github.com/hocineND/SubHunter-RS/releases) · [Issues](https://github.com/hocineND/SubHunter-RS/issues)
 
-## Build
-Install stable Rust and run `cargo run --release`.
-Windows CI produces an executable artifact when successful.
+## Download
 
-## Not yet implemented
-Additional providers, local video hash matching, automatic synchronization, saved settings and batch downloads.
+The current published prerelease is [v0.7.0](https://github.com/hocineND/SubHunter-RS/releases/tag/v0.7.0). Download the standalone Windows x64 EXE and run it directly. No installer, Python, Electron or WebView2 is required.
 
-The first version is untested against the live provider and needs CI and manual testing.
+The executable is standalone, not fully portable: preferences and provider credentials are stored using Windows user-local facilities.
 
-## Offline mode (v0.4.0)
+## Features
 
-Obtain the metadata index `subtitles.db` (schema documented by [opensubs-db-search](https://github.com/Lowitle/opensubs-db-search)) and the matching archive database `opensubs.db` separately. The application does not bundle these large datasets. Open Offline databases, select both files, leave provider keys blank and search by title, language, season or episode. Both databases are opened read-only. Results are limited to 300. Index creation from raw TSV is not yet built into this app. A fixture test checks search filtering; real dump extraction still needs testing.
+| Feature | Status |
+| --- | --- |
+| SubDL and OpenSubtitles title search | Implemented |
+| Language, season and episode filters | Implemented |
+| Parallel provider searches and background download workers | Implemented |
+| Offline SQLite subtitle library | Implemented |
+| Automatic ZIP extraction or original archive preservation | Implemented |
+| Automatic title, season and episode download folders | Implemented |
+| Duplicate-safe output filenames | Implemented |
+| System, light and dark themes | Implemented |
+| Native vector icons and collapsible sidebar | Implemented |
+| Compact and card-style results | Implemented |
+| Persistent preferences and Windows Credential Manager | Implemented |
+| Vertical icon-based settings panel | Development branch / upcoming |
+| Subtitle tools, translation and extension workspace | Coming soon |
 
-## Interface refresh (v0.5.0)
+Live provider downloads, real-world database compatibility, credential persistence and visual behavior still need manual Windows regression testing. OpenSubtitles account login and video hash matching are not implemented.
 
-Search-first layout, separate provider settings, dark/light themes, larger controls, result filtering and scrollable result cards. Settings are still session-only. Visual and touch testing on Windows is pending.
+## Getting started
 
-## Fluent and local-first (v0.6.0)
+1. Open Settings → Providers.
+2. Enable online search if desired and enter a personal API key from [SubDL](https://subdl.com/panel/api) or [OpenSubtitles](https://www.opensubtitles.com/).
+3. Save credentials. Online searches are opt-in; a configured offline library can be used without API keys.
+4. Choose a default destination and archive handling in Settings → Downloads, or choose a destination each time.
+5. Search for a title, choose the language and optional season/episode, and download a result.
 
-Fluent-egui 0.1.1 with eframe 0.35. Online searches are opt-in. Preferences are stored locally under APPDATA/SubHunter-RS/settings.json and Windows provider credentials use Windows Credential Manager. Save credentials in Settings > Providers. The local library remains read-only. System/light/dark themes, compact controls, remembered window size and default download folder are supported. This iteration requires compilation and Windows runtime validation. History, batch downloads, preview, icons and custom title bar are not yet implemented.
+Downloads are organized into folders such as `Downloads/Westworld S01` or `Downloads/Westworld S01E02`. ZIP archives can be retained unchanged or extracted to supported subtitle files (SRT, ASS, SSA, VTT and SUB). Uncompressed provider responses are saved directly.
+
+## Offline library
+
+Obtain the metadata index `subtitles.db` (see [opensubs-db-search](https://github.com/Lowitle/opensubs-db-search)) and matching archive database `opensubs.db` separately. Select both under Library or Settings → Offline library. Both databases are opened read-only; results are limited to 300. Large datasets are not included. Index creation from raw TSV is not yet implemented.
+
+## Privacy and design principles
+
+- Local-first; no telemetry, mandatory account or permanent background service.
+- Preferences are saved in `%APPDATA%/SubHunter-RS/settings.json`.
+- Provider API keys are stored in Windows Credential Manager, not in the settings JSON.
+- Online requests are performed when online functionality is enabled and used.
+- Keep the interface responsive through temporary worker threads.
+- Future heavyweight AI extensions should run as separate, on-demand processes.
+- Avoid unnecessary dependencies, elaborate download queues and bundled AI models.
+
+## Roadmap
+
+| Version | Focus | Status |
+| --- | --- | --- |
+| v0.7.0 | Fluent UI, icons, layouts, download organization | Published prerelease |
+| v0.7.1 | Modular refactoring, vertical settings, development CI | In development |
+| v0.8.0 | Bilingual merging, timing correction, encoding conversion, preview/editor | Planned |
+| v0.8.1 | Format conversion, cleaning, validation, synchronization | Planned |
+| v0.9.0 | Downloadable extensions and offline English/German → Arabic translation | Planned |
+| v1.0.0 | Stability, accessibility, touch UX and performance validation | Planned |
+
+A future bilingual subtitle merger may adapt [Submerger](https://github.com/rasmus-kirk/submerger), subject to source review and preservation of its license notices. Offline translation models and their runtime will be optional downloads, not part of the core executable. Update checking through GitHub Releases is planned; private repository authentication must be handled securely. These are plans, not currently available functionality.
+
+## Development architecture
+
+The v0.7.1 refactoring branch separates existing responsibilities:
+
+```text
+src/
+  main.rs          Entry point
+  app.rs           Application state, UI and event handling
+  model.rs         Shared subtitle result model
+  providers.rs     Online provider APIs and orchestration
+  offline.rs       Read-only SQLite library
+  storage.rs       Archive handling and folder organization
+  preferences.rs   Local settings and credentials
+  theme.rs         Fluent styling and reusable UI components
+  icons.rs         Native vector icons
+  settings_ui.rs   Settings navigation and content
+  coming_soon.rs   Planned feature placeholders
+```
+
+Further separation of UI views, workers and subtitle processing is planned. The shared subtitle parser and extension protocol are not implemented yet.
+
+## Build and contribute
+
+Install stable Rust and the Windows MSVC build tools. From the repository root:
+
+```sh
+cargo check
+cargo test
+cargo run
+cargo build --release
+```
+
+The optimized executable is at `target/release/subhunter-rs.exe`.
+
+Development occurs on dedicated branches; the current refactoring branch is [refactor/v0.7.1](https://github.com/hocineND/SubHunter-RS/tree/refactor/v0.7.1). Related file changes are committed atomically. Branch CI uses Rust dependency caching and cancels superseded builds. The first modular refactoring build passed on Windows; manual regression testing remains pending. Keep main for reviewed changes and use pull requests before merging.
+
+## License and credits
+
+GPL-3.0-only. Inspired by [SubHunter](https://github.com/Hyzokaaa/SubHunter) by Hyzokaaa; this is a native Rust reimplementation, not a complete port. Built with egui/eframe, fluent-egui, reqwest, rusqlite and other open-source Rust libraries.

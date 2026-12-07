@@ -3,7 +3,7 @@ use std::{path::PathBuf,io::{Read,Write},sync::mpsc::{self,Receiver}};
 use crate::{subtitle_text::{Cue,parse_srt,write_srt},subtitle_ops,subtitle_encoding::{self,Encoding},theme::surface};
 #[derive(Default)]
 pub(crate) struct Tools{
-    editor:crate::editor_ui::Editor,format:crate::subtitle_formats::Format,page:usize,encoding:Encoding,secondary_encoding:Encoding,primary:Option<PathBuf>,secondary:Option<PathBuf>,offset:i64,output:Vec<Cue>,status:String,
+    editor:crate::editor_ui::Editor,clean_options:crate::subtitle_clean::Options,format:crate::subtitle_formats::Format,page:usize,encoding:Encoding,secondary_encoding:Encoding,primary:Option<PathBuf>,secondary:Option<PathBuf>,offset:i64,output:Vec<Cue>,status:String,
     converted:Option<String>,discard_confirm:bool,
     pending:Option<Receiver<Result<Preview,String>>>,
 }
@@ -14,7 +14,7 @@ fn save_new(path:&std::path::Path,bytes:&[u8])->std::io::Result<()>{
     if result.is_err(){let _=std::fs::remove_file(path);}
     result
 }
-enum Preview{Cues(Vec<Cue>),Converted{original:String,encoding:Encoding,cues:Vec<Cue>}}
+enum Preview{Cues(Vec<Cue>),Cleaned(Vec<Cue>,crate::subtitle_clean::Stats),Converted{original:String,encoding:Encoding,cues:Vec<Cue>}}
 fn read_text(path:&PathBuf,encoding:Encoding)->Result<(String,Encoding),String>{
     let mut bytes=Vec::new();
     std::fs::File::open(path).map_err(|e|e.to_string())?.take(4*1024*1024+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
@@ -46,6 +46,7 @@ impl Tools{
         if let Some(rx)=&self.pending{
             match rx.try_recv(){
                 Ok(result)=>{self.pending=None;match result{Ok(Preview::Cues(cues))=>{self.status=format!("{} cues ready.",cues.len());self.output=cues;}
+                    Ok(Preview::Cleaned(cues,stats))=>{self.status=format!("{} cues · {} trimmed · {} duplicates removed{}",cues.len(),stats.trimmed,stats.duplicates,if stats.reordered{" · sorted by start time"}else{""});self.output=cues;}
                     Ok(Preview::Converted{original,encoding,cues})=>{self.status=format!("{} cues · {} → UTF-8",cues.len(),encoding.label());self.converted=Some(original);self.output=cues;}Err(e)=>{self.status=e;self.output.clear();}}}
                 Err(mpsc::TryRecvError::Disconnected)=>{self.pending=None;self.status="Worker stopped".into();}
                 Err(mpsc::TryRecvError::Empty)=>{ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));}
@@ -62,9 +63,10 @@ impl Tools{
                 changed|=ui.selectable_value(&mut self.page,2,"Encoding").changed();
                 changed|=ui.selectable_value(&mut self.page,3,"Editor").changed();
                 changed|=ui.selectable_value(&mut self.page,4,"Format").changed();
-                changed|=ui.selectable_value(&mut self.page,5,"Coming soon").changed();
+                changed|=ui.selectable_value(&mut self.page,5,"Cleaning").changed();
+                changed|=ui.selectable_value(&mut self.page,6,"Coming soon").changed();
             });
-            if self.page==5{ui.label("Cleaning · Validation · Synchronization");return;}
+            if self.page==6{ui.label("Validation · Synchronization");return;}
             surface(ui,|ui|{
                 changed|=picker(ui,if self.page==1{"Top subtitle track"}else{"Subtitle file"},&mut self.primary,self.page==4);
                 changed|=encoding_picker(ui,"primary_encoding",&mut self.encoding);
@@ -77,11 +79,17 @@ impl Tools{
                     egui::ComboBox::from_id_salt("target_format").selected_text(self.format.label()).show_ui(ui,|ui|{
                         for f in crate::subtitle_formats::Format::ALL{changed|=ui.selectable_value(&mut self.format,f,f.label()).changed();}
                     });
+                }else if self.page==5{
+                    ui.label("Clean an SRT without guessing which dialogue should be removed. Cue numbers are regenerated on export.");
+                    changed|=ui.checkbox(&mut self.clean_options.trim,"Trim trailing spaces and tabs").changed();
+                    changed|=ui.checkbox(&mut self.clean_options.duplicates,"Remove exact duplicate cues").changed();
+                    changed|=ui.checkbox(&mut self.clean_options.sort,"Sort by start time (optional)").changed();
+                    ui.label("Repeated dialogue with different timing is retained. Accessibility captions and formatting are preserved.");
                 }else{ui.label("Load an SRT and select a cue to edit its text and timestamps.");}
             });
         });
         if changed{self.editor.reset();self.output.clear();self.converted=None;self.status.clear();}
-        if self.page==5{return;}
+        if self.page==6{return;}
         let ready=self.primary.is_some()&&(self.page!=1||self.secondary.is_some());
         if editing&&ui.button("Discard edits…").clicked(){self.discard_confirm=true;}
         if self.discard_confirm{ui.group(|ui|{ui.label("Discard all unsaved changes?");ui.horizontal(|ui|{
@@ -91,10 +99,10 @@ impl Tools{
         if ui.add_enabled(ready&&!busy&&!editing,egui::Button::new(if self.page==3{"Load subtitle"}else{"Generate preview"})).clicked(){
             self.editor.reset();
             self.output.clear();self.converted=None;self.status="Processing…".into();
-            let a=self.primary.clone().unwrap();let b=self.secondary.clone();let page=self.page;let offset=self.offset;let encoding=self.encoding;let secondary_encoding=self.secondary_encoding;
+            let a=self.primary.clone().unwrap();let b=self.secondary.clone();let page=self.page;let offset=self.offset;let encoding=self.encoding;let secondary_encoding=self.secondary_encoding;let clean_options=self.clean_options;
             let (tx,rx)=mpsc::channel();self.pending=Some(rx);let ctx=ui.ctx().clone();
             std::thread::spawn(move||{
-                let result=if page==4{read_text(&a,encoding).and_then(|(text,_)|crate::subtitle_formats::parse(&text,crate::subtitle_formats::Format::from_path(&a)?)).map(Preview::Cues)}else if page==3{read(&a,encoding).map(Preview::Cues)}else if page==2{read_text(&a,encoding).and_then(|(original,encoding)|{let cues=parse_srt(&original)?;Ok(Preview::Converted{original,encoding,cues})})}else{read(&a,encoding).and_then(|first|if page==0{subtitle_ops::shift(&first,offset)}else{let second=read(&b.ok_or("Select second track")?,secondary_encoding)?;subtitle_ops::merge(&first,&second)}).map(Preview::Cues)};
+                let result=if page==5{read(&a,encoding).map(|cues|{let (cues,stats)=crate::subtitle_clean::clean(cues,clean_options);Preview::Cleaned(cues,stats)})}else if page==4{read_text(&a,encoding).and_then(|(text,_)|crate::subtitle_formats::parse(&text,crate::subtitle_formats::Format::from_path(&a)?)).map(Preview::Cues)}else if page==3{read(&a,encoding).map(Preview::Cues)}else if page==2{read_text(&a,encoding).and_then(|(original,encoding)|{let cues=parse_srt(&original)?;Ok(Preview::Converted{original,encoding,cues})})}else{read(&a,encoding).and_then(|first|if page==0{subtitle_ops::shift(&first,offset)}else{let second=read(&b.ok_or("Select second track")?,secondary_encoding)?;subtitle_ops::merge(&first,&second)}).map(Preview::Cues)};
                 let _=tx.send(result);ctx.request_repaint();
             });
         }
@@ -103,7 +111,7 @@ impl Tools{
         if !self.output.is_empty()||self.converted.is_some(){
             if ui.add_enabled(!busy&&(self.page!=3||self.editor.can_export()),egui::Button::new(if self.page==4{"Save converted subtitle…"}else{"Save as SRT…"})).clicked(){
                 let ext=if self.page==4{self.format.ext()}else{"srt"};
-                let filename=if self.page==4{format!("converted.{ext}")}else{match self.page{0=>"shifted.srt",1=>"bilingual.srt",3=>"edited.srt",_=>"converted-utf8.srt"}.to_owned()};
+                let filename=if self.page==4{format!("converted.{ext}")}else{match self.page{0=>"shifted.srt",1=>"bilingual.srt",3=>"edited.srt",5=>"cleaned.srt",_=>"converted-utf8.srt"}.to_owned()};
                 if let Some(path)=rfd::FileDialog::new().add_filter("Subtitle",&[ext]).set_file_name(filename).save_file(){
                     if path.extension().and_then(|e|e.to_str()).is_none_or(|e|!e.eq_ignore_ascii_case(ext)){self.status=format!("Choose a .{ext} filename.");return;}
                     let text=if self.page==4{match crate::subtitle_formats::write(&self.output,self.format){Ok(t)=>t,Err(e)=>{self.status=e;return;}}}else{self.converted.clone().unwrap_or_else(||write_srt(&self.output))};

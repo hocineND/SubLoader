@@ -13,6 +13,7 @@ mod workers;
 mod search_ui;
 mod subtitle_text;
 mod subtitle_formats;
+mod subtitle_clean;
 mod updates;
 mod extension_protocol;
 mod subtitle_ops;

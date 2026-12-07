@@ -104,3 +104,5 @@ Mica Alt uses the Windows DWM system backdrop API (Windows 11 build 22621+) with
 ## Advanced tools (v0.8.1 development)
 
 Format conversion supports plain dialogue and timestamps between SRT, WebVTT, ASS and SSA. Styling, positioning, effects, cue identifiers and other metadata are not retained. ASS/SSA export uses a default style and rounds intervals outward to centiseconds. ASS drawing overrides are rejected rather than converted to text. Native Windows tests and real-world format fixtures remain necessary.
+
+SRT cleaning offers optional trailing ASCII whitespace trimming, exact duplicate removal (identical dialogue and timestamps), and stable chronological sorting. It preserves repeated dialogue at different times, tags, accessibility captions and leading indentation. Preview reports the number of modified or removed cues; export renumbers cues and writes a new UTF-8 SRT. Advertisement/credit detection and automatic synchronization are not implemented.

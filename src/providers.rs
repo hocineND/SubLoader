@@ -46,7 +46,9 @@ struct OsResponse { data: Vec<OsItem> }
 #[derive(Deserialize)]
 struct OsItem { attributes: OsAttributes }
 #[derive(Deserialize)]
-struct OsAttributes { #[serde(default)] release: String, files: Vec<OsFile> }
+struct OsAttributes { #[serde(default)] release: String, files: Vec<OsFile>, #[serde(default)] feature_details:Option<OsFeature> }
+#[derive(Deserialize)]
+struct OsFeature{#[serde(default)] season_number:Option<u32>,#[serde(default)] episode_number:Option<u32>}
 #[derive(Deserialize)]
 struct OsFile { file_id: u64, #[serde(default)] file_name: String }
 #[derive(Deserialize)]
@@ -70,9 +72,11 @@ fn search_os(key: &str, title: &str, lang: &str, season: &str, episode: &str) ->
     let response = response.json::<OsResponse>().map_err(|_| "Invalid OpenSubtitles response".to_owned())?;
     Ok(response.data.into_iter().flat_map(|item| {
         let release = item.attributes.release;
+        let season=item.attributes.feature_details.as_ref().and_then(|f|f.season_number);
+        let episode=item.attributes.feature_details.as_ref().and_then(|f|f.episode_number);
         let language=lang.to_ascii_uppercase();
         item.attributes.files.into_iter().map(move |file| Subtitle {
-            release_name: release.clone(), language:language.clone(), name: file.file_name, url: String::new(), os_id: Some(file.file_id), offline_id: None
+            release_name: release.clone(), season, episode, language:language.clone(), name: file.file_name, url: String::new(), os_id: Some(file.file_id), offline_id: None
         })
     }).collect())
 }

@@ -11,6 +11,7 @@ mod theme;
 mod coming_soon;
 mod workers;
 mod search_ui;
+mod result_tree;
 mod subtitle_text;
 mod subtitle_formats;
 mod subtitle_clean;

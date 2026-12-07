@@ -9,7 +9,7 @@ pub struct Preferences {
     pub online:bool, pub window_size:[f32;2],
 }
 impl Default for Preferences {
-    fn default()->Self {Self{theme:"System".into(),mica_alt:false,compact:false,language:"DE".into(),result_view:crate::search_ui::ResultView::Cards,index:None,blob:None,destination:None,extract_archives:true,include_prereleases:true,online:false,window_size:[900.0,690.0]}}
+    fn default()->Self {Self{theme:"System".into(),mica_alt:false,compact:false,language:"DE".into(),result_view:crate::search_ui::ResultView::Tree,index:None,blob:None,destination:None,extract_archives:true,include_prereleases:true,online:false,window_size:[900.0,690.0]}}
 }
 fn config_path(name:&str)->Result<PathBuf,String>{
     let base=std::env::var_os("APPDATA").or_else(||std::env::var_os("XDG_CONFIG_HOME")).map(PathBuf::from).or_else(||std::env::var_os("HOME").map(|p|PathBuf::from(p).join(".config"))).ok_or("No local configuration directory")?;

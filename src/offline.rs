@@ -27,7 +27,7 @@ pub fn search(index: &Path, title: &str, lang: &str, season: &str, episode: &str
         let s:i64=r.get(3)?;
         let e:i64=r.get(4)?;
         let label=if s>0{format!("{name} S{s:02}E{e:02} {release}")}else{format!("{name} {release}")};
-        Ok(Subtitle{release_name:label,language:lang.to_ascii_uppercase(),name,url:String::new(),os_id:None,offline_id:Some(id)})
+        Ok(Subtitle{release_name:label,season:if s>0{u32::try_from(s).ok()}else{None},episode:if e>0{u32::try_from(e).ok()}else{None},language:lang.to_ascii_uppercase(),name,url:String::new(),os_id:None,offline_id:Some(id)})
     }).map_err(|e|e.to_string())?;
     rows.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())
 }

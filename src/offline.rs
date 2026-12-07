@@ -19,7 +19,7 @@ pub fn search(index: &Path, title: &str, lang: &str, season: &str, episode: &str
         WHERE subs_fts MATCH ?1 AND lower(s.ISO639)=?2
         AND (?3 IS NULL OR s.SeriesSeason=?3)
         AND (?4 IS NULL OR s.SeriesEpisode=?4)
-        ORDER BY s.SubAddDate DESC LIMIT 300").map_err(|e|e.to_string())?;
+        ORDER BY s.SubAddDate DESC, s.IDSubtitle DESC LIMIT 2000").map_err(|e|e.to_string())?;
     let rows=stmt.query_map(params![tokens,lang.to_ascii_lowercase(),season,episode],|r|{
         let id:i64=r.get(0)?;
         let name:String=r.get(1)?;

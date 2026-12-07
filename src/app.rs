@@ -126,10 +126,10 @@ impl eframe::App for App {
                 self.tools.show(ui);
                 return;
             }
-            if self.page==4 {self.translation.show(ui);return;}
-            if self.page==5 {self.extensions.show(ui);return;}
+            if self.page==4 {crate::theme::page_scroll(ui,"translate_page",|ui|self.translation.show(ui));return;}
+            if self.page==5 {crate::theme::page_scroll(ui,"extensions_page",|ui|self.extensions.show(ui));return;}
             if self.page==1 {
-                self.library.show(ui,&mut self.index,&mut self.blob,busy);
+                crate::theme::page_scroll(ui,"library_page",|ui|self.library.show(ui,&mut self.index,&mut self.blob,busy));
                 return;
             }
             crate::search_ui::show(self,ui,busy,providers);

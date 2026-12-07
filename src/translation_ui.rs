@@ -44,7 +44,7 @@ impl Translation{
             Err(mpsc::TryRecvError::Disconnected)=>{self.pending=None;self.cancel=None;self.status="Translation worker stopped".into();}
             Err(mpsc::TryRecvError::Empty)=>ui.ctx().request_repaint_after(std::time::Duration::from_millis(100)),
         }}
-        ui.heading("Offline translation");
+        crate::theme::page_heading(ui,"Offline translation");
         surface(ui,|ui|{
             ui.label("Requires a trusted protocol-v1 translation worker with local models. No engine is bundled.");
             ui.hyperlink_to("CTranslate2 runtime documentation","https://github.com/OpenNMT/CTranslate2");
@@ -64,7 +64,7 @@ impl Translation{
                 egui::ComboBox::from_id_salt("translation_encoding").selected_text(self.encoding.label()).show_ui(ui,|ui|{
                     for mode in Encoding::ALL{changed|=ui.selectable_value(&mut self.encoding,mode,mode.label()).changed();}
                 });
-                ui.label("Installed extension ID");changed|=ui.text_edit_singleline(&mut self.id).changed();
+                ui.label("Installed extension ID");changed|=crate::theme::text_field(ui,&mut self.id,"Extension ID").changed();
                 if changed{self.output.clear();self.approved=false;self.status.clear();}
                 ui.label("Only run trusted workers. Workers run with your user permissions and receive subtitle text.");
                 ui.checkbox(&mut self.approved,"I authorize this worker to process the selected subtitle.");
@@ -78,8 +78,8 @@ impl Translation{
                 }
             });
         });
-        if busy{ui.label(format!("{} cues processed",self.progress.load(Ordering::Acquire)));if ui.button("Cancel translation").clicked(){self.cancel();}}
-        ui.label(&self.status);
+        if let Some(cancel)=&self.cancel{crate::theme::task_progress(ui,&format!("{} cues processed",self.progress.load(Ordering::Acquire)),cancel);}
+        crate::theme::task_status(ui,&self.status);
         if !self.output.is_empty(){
             if ui.button("Save translated SRT…").clicked(){if let Some(path)=rfd::FileDialog::new().add_filter("SubRip",&["srt"]).set_file_name("translated.srt").save_file(){
                 let result=(||->Result<(),String>{
@@ -90,7 +90,7 @@ impl Translation{
                 })();
                 self.status=result.map(|_|"Saved new SRT".to_owned()).unwrap_or_else(|e|e);
             }}
-            egui::ScrollArea::vertical().show(ui,|ui|{for c in self.output.iter().take(100){ui.label(&c.text);ui.separator();}});
+            ui.scope(|ui|{for c in self.output.iter().take(100){ui.label(&c.text);ui.separator();}});
         }
     }
 }

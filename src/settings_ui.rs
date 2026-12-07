@@ -1,7 +1,7 @@
 use crate::{app::App,theme::{surface,database_picker,setting_row,toggle},icons::icon_button};
 use eframe::egui;
 pub(super) fn show(app:&mut App,ui:&mut egui::Ui,busy:bool){
-    ui.heading("Settings");
+    crate::theme::page_heading(ui,"Settings");
     let narrow=ui.available_width()<440.0;
     let width=if narrow{42.0}else{156.0};
     egui::Panel::left("settings_categories").resizable(false).default_size(width).size_range(width..=width)

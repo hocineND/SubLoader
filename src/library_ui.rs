@@ -36,7 +36,7 @@ impl Library{
             Err(mpsc::TryRecvError::Disconnected)=>{self.download=None;self.cancel=None;self.status="Download stopped".into();}
             Err(mpsc::TryRecvError::Empty)=>ui.ctx().request_repaint_after(std::time::Duration::from_millis(100)),
         }}
-        ui.heading("Local library");
+        crate::theme::page_heading(ui,"Local library");
         surface(ui,|ui|{
             ui.strong("Get the offline library");
             ui.hyperlink_to("Database and index setup instructions","https://github.com/Lowitle/opensubs-db-search");
@@ -45,13 +45,13 @@ impl Library{
         surface(ui,|ui|{
             ui.strong("Download a compatible SQLite database");
             ui.label("Use a trusted direct SQLite file URL and SHA-256 from the publisher. A raw dump or torrent is not a compatible index. Downloads may be very large.");
-            ui.add_enabled_ui(self.download.is_none()&&!busy,|ui|{
+            ui.add_enabled_ui(self.download.is_none()&&self.job.is_none()&&!busy,|ui|{
                 ui.horizontal_wrapped(|ui|{
                     ui.selectable_value(&mut self.download_index,true,"Search index");
                     ui.selectable_value(&mut self.download_index,false,"Archive database");
                 });
-                ui.add(egui::TextEdit::singleline(&mut self.url).hint_text("HTTPS file URL"));
-                ui.add(egui::TextEdit::singleline(&mut self.checksum).hint_text("Expected SHA-256"));
+                crate::theme::text_field(ui,&mut self.url,"HTTPS file URL");
+                crate::theme::text_field(ui,&mut self.checksum,"Expected SHA-256");
                 if ui.add_enabled(self.url.starts_with("https://")&&self.checksum.len()==64,egui::Button::new("Download and verify…")).clicked(){
                     let name=if self.download_index{"subtitles-index.sqlite"}else{"subtitles-archive.sqlite"};
                     if let Some(target)=rfd::FileDialog::new().set_file_name(name).save_file(){
@@ -64,20 +64,19 @@ impl Library{
                 }
             });
             if let Some(cancel)=&self.cancel{
-                ui.label(format!("{:.2} GiB downloaded",self.progress.load(std::sync::atomic::Ordering::Acquire) as f64/1073741824.0));
-                if ui.button("Cancel").clicked(){cancel.store(true,std::sync::atomic::Ordering::Release);}
+                crate::theme::task_progress(ui,&format!("{:.2} GiB downloaded",self.progress.load(std::sync::atomic::Ordering::Acquire) as f64/1073741824.0),cancel);
             }
         });
         surface(ui,|ui|{
             ui.strong("Detect existing files");
-            if ui.add_enabled(self.job.is_none()&&!busy,egui::Button::new("Scan database folder…")).clicked(){
+            if ui.add_enabled(self.job.is_none()&&self.download.is_none()&&!busy,egui::Button::new("Scan database folder…")).clicked(){
                 if let Some(folder)=rfd::FileDialog::new().pick_folder(){
                     self.found=None;self.status="Inspecting database schemas…".into();
                     let (tx,rx)=mpsc::channel();self.job=Some(rx);let ctx=ui.ctx().clone();
                     std::thread::spawn(move||{let _=tx.send(scan(&folder));ctx.request_repaint();});
                 }
             }
-            ui.label(&self.status);
+            crate::theme::task_status(ui,&self.status);
             if let Some(found)=&self.found{
                 ui.add_enabled_ui(!busy,|ui|{
                     for path in &found.index{if ui.button(format!("Use index: {}",path.display())).clicked(){*index=Some(path.clone());}}

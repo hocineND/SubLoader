@@ -61,7 +61,7 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,busy:bool,providers:usize){
     let offline=app.index.is_some();
     let mut focus_search=false;
     ui.horizontal(|ui|{
-        ui.heading(egui::RichText::new("Search").size(24.0).strong());
+        crate::theme::page_heading(ui,"Search");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
             if icon_button(ui,if app.search_expanded{"chevron-up"}else{"search"},None,false,34.0,if app.search_expanded{"Collapse search"}else{"Expand search"}).clicked(){
                 app.search_expanded=!app.search_expanded;focus_search=app.search_expanded;

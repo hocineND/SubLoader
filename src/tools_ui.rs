@@ -55,7 +55,7 @@ impl Tools{
                 Err(mpsc::TryRecvError::Empty)=>{ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));}
             }
         }
-        ui.heading("Subtitle tools");
+        crate::theme::page_heading(ui,"Subtitle tools");
         let busy=self.pending.is_some();
         let mut changed=false;
         let editing=self.page==3&&self.editor.has_edits();

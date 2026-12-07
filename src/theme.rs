@@ -66,3 +66,27 @@ pub(crate) fn setting_row(ui:&mut egui::Ui,title:&str,description:&str,control:i
         }
     });
 }
+
+pub(crate) fn page_heading(ui:&mut egui::Ui,title:&str){
+    ui.heading(egui::RichText::new(title).size(24.0).strong());
+}
+pub(crate) fn task_progress(ui:&mut egui::Ui,label:&str,cancel:&crate::extension_worker::Cancel){
+    use std::sync::atomic::Ordering;
+    surface(ui,|ui|{
+        ui.horizontal_wrapped(|ui|{
+            ui.spinner();
+            let stopping=cancel.load(Ordering::Acquire);
+            ui.label(if stopping{"Cancelling…"}else{label});
+            if ui.add_enabled(!stopping,egui::Button::new("Cancel")).clicked(){cancel.store(true,Ordering::Release);}
+        });
+    });
+}
+pub(crate) fn text_field(ui:&mut egui::Ui,value:&mut String,hint:&str)->egui::Response{
+    ui.add(egui::TextEdit::singleline(value).hint_text(hint).desired_width(ui.available_width().max(0.0)))
+}
+pub(crate) fn page_scroll(ui:&mut egui::Ui,id:&str,add:impl FnOnce(&mut egui::Ui)){
+    egui::ScrollArea::vertical().id_salt(id).auto_shrink([false,false]).show(ui,add);
+}
+pub(crate) fn task_status(ui:&mut egui::Ui,message:&str){
+    if !message.is_empty(){ui.add(egui::Label::new(egui::RichText::new(message).weak()).wrap());}
+}

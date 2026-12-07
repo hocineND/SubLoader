@@ -41,14 +41,14 @@ impl Extensions{
             Err(mpsc::TryRecvError::Disconnected)=>{self.pending=None;self.status="Scan stopped".into();}
             Err(mpsc::TryRecvError::Empty)=>{ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));}
         }}
-        ui.heading("Extensions");
+        crate::theme::page_heading(ui,"Extensions");
         ui.label("Optional local processing components. Discovery never starts a worker.");
         surface(ui,|ui|{
             ui.strong("Extension directory");
             match extension_registry::root(){Ok(p)=>{ui.label(p.display().to_string());}Err(e)=>{ui.label(e);}}
             if ui.add_enabled(self.pending.is_none(),egui::Button::new("Scan local extensions")).clicked(){self.refresh(ui.ctx());}
             if self.pending.is_some(){ui.spinner();}
-            ui.label(&self.status);
+            crate::theme::task_status(ui,&self.status);
         });
         surface(ui,|ui|{
             ui.strong("Install local extension package");
@@ -56,20 +56,20 @@ impl Extensions{
             ui.add_enabled_ui(self.package_job.is_none()&&self.test.is_none(),|ui|{
                 if ui.button("Select ZIP…").clicked(){self.package=rfd::FileDialog::new().add_filter("Extension ZIP",&["zip"]).pick_file();}
                 if let Some(path)=&self.package{ui.label(path.display().to_string());}
-                ui.add(egui::TextEdit::singleline(&mut self.checksum).hint_text("Expected SHA-256 (64 hexadecimal digits)"));
+                crate::theme::text_field(ui,&mut self.checksum,"Expected SHA-256 (64 hexadecimal digits)");
                 if ui.add_enabled(self.package.is_some()&&self.checksum.len()==64,egui::Button::new("Verify and install")).clicked(){
                     let path=self.package.clone().unwrap();let sum=self.checksum.clone();let (tx,rx)=mpsc::channel();self.package_job=Some(rx);
                     self.package_status="Verifying and importing…".into();let ctx=ui.ctx().clone();
                     std::thread::spawn(move||{let _=tx.send(crate::extension_packages::install(&path,&sum).map(|id|format!("Installed {id}")));ctx.request_repaint();});
                 }
-            });ui.label(&self.package_status);
+            });crate::theme::task_status(ui,&self.package_status);
         });
         surface(ui,|ui|{
             ui.strong("Download extension package");
             ui.label("Enter a trusted publisher's HTTPS ZIP link and independently verified SHA-256. No official engine package is published yet.");
             ui.add_enabled_ui(self.package_job.is_none()&&self.test.is_none(),|ui|{
-                ui.add(egui::TextEdit::singleline(&mut self.url).hint_text("https://…/extension.zip"));
-                ui.add(egui::TextEdit::singleline(&mut self.checksum).hint_text("Expected SHA-256"));
+                crate::theme::text_field(ui,&mut self.url,"https://…/extension.zip");
+                crate::theme::text_field(ui,&mut self.checksum,"Expected SHA-256");
                 if ui.add_enabled(self.url.starts_with("https://")&&self.checksum.len()==64,egui::Button::new("Download and verify")).clicked(){
                     let url=self.url.clone();let sum=self.checksum.clone();let cancel=std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                     self.download_cancel=Some(cancel.clone());let progress=self.download_progress.clone();progress.store(0,std::sync::atomic::Ordering::Release);
@@ -78,13 +78,12 @@ impl Extensions{
                 }
             });
             if let Some(cancel)=&self.download_cancel{
-                ui.label(format!("{:.1} MiB downloaded",self.download_progress.load(std::sync::atomic::Ordering::Acquire) as f64/1048576.0));
-                if ui.button("Cancel download").clicked(){cancel.store(true,std::sync::atomic::Ordering::Release);}
+                crate::theme::task_progress(ui,&format!("{:.1} MiB downloaded",self.download_progress.load(std::sync::atomic::Ordering::Acquire) as f64/1048576.0),cancel);
             }
         });
         let mut remove=None;
         let mut requested=None;
-        egui::ScrollArea::vertical().show(ui,|ui|{
+        ui.scope(|ui|{
             if let Some(inv)=&self.inventory{
                 if inv.entries.is_empty(){ui.label("No compatible extensions discovered.");}
                 for entry in &inv.entries{surface(ui,|ui|{
@@ -117,8 +116,8 @@ impl Extensions{
                 });
             });
         }
-        if let Some(cancel)=&self.cancel{if ui.button("Cancel worker test").clicked(){cancel.store(true,std::sync::atomic::Ordering::Release);}}
-        ui.label(&self.test_status);
+        if let Some(cancel)=&self.cancel{crate::theme::task_progress(ui,"Testing worker protocol…",cancel);}
+        crate::theme::task_status(ui,&self.test_status);
     }
 }
 impl Drop for Extensions{fn drop(&mut self){if let Some(c)=&self.download_cancel{c.store(true,std::sync::atomic::Ordering::Release);}if let Some(c)=&self.cancel{c.store(true,std::sync::atomic::Ordering::Release);}}}

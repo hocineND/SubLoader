@@ -61,13 +61,13 @@ Obtain the metadata index `subtitles.db` (see [opensubs-db-search](https://githu
 | Version | Focus | Status |
 | --- | --- | --- |
 | v0.7.0 | Fluent UI, icons, layouts, download organization | Published prerelease |
-| v0.7.1 | Modular refactoring, vertical settings, development CI | In development |
-| v0.8.0 | Bilingual merging, timing correction, encoding conversion, preview/editor | Planned |
+| v0.7.1 | Modular refactoring, vertical settings, development CI | Merged into main |
+| v0.8.0 | Bilingual merging, timing correction, encoding conversion, preview/editor | In development |
 | v0.8.1 | Format conversion, cleaning, validation, synchronization | Planned |
 | v0.9.0 | Downloadable extensions and offline English/German → Arabic translation | Planned |
 | v1.0.0 | Stability, accessibility, touch UX and performance validation | Planned |
 
-A future bilingual subtitle merger may adapt [Submerger](https://github.com/rasmus-kirk/submerger), subject to source review and preservation of its license notices. Offline translation models and their runtime will be optional downloads, not part of the core executable. Manual GitHub release checking is implemented on the development branch under Settings → About. Private repository access requires a user-supplied fine-grained read token (session only); no token is embedded or saved. The checker supports numeric x.y.z release tags, with GitHub prerelease filtering, and opens the release page for manual download. Automatic checks, download verification and self-replacement are not implemented.
+The initial bilingual merger uses an original timestamp-boundary sweep implementation. Offline translation models and their runtime will be optional downloads, not part of the core executable. Manual GitHub release checking is implemented on the development branch under Settings → About. Private repository access requires a user-supplied fine-grained read token (session only); no token is embedded or saved. The checker supports numeric x.y.z release tags, with GitHub prerelease filtering, and opens the release page for manual download. Automatic checks, download verification and self-replacement are not implemented.
 
 ## Development architecture
 
@@ -93,7 +93,7 @@ src/
   extension_protocol.rs  Versioned data-only worker protocol
 ```
 
-Search views and background workers are separated. A strict UTF-8 SRT parser foundation is present with round-trip tests; editor, conversion, merging and other formats are not yet implemented. A versioned JSON extension protocol and manifest validation exist; actual process isolation, installation, discovery and translation execution are not implemented.
+Search views and background workers are separated. A strict UTF-8 SRT parser foundation is present with round-trip tests; the feature branch adds timing, merging and encoding conversion; full editor and other formats are not yet implemented. A versioned JSON extension protocol and manifest validation exist; actual process isolation, installation, discovery and translation execution are not implemented.
 
 ## Build and contribute
 
@@ -116,4 +116,4 @@ GPL-3.0-only. Inspired by [SubHunter](https://github.com/Hyzokaaa/SubHunter) by 
 
 ## v0.8.0 feature branch
 
-Initial Tools workspace supports UTF-8 SRT timing offsets and bilingual timestamp-overlap merging, with local preview and save-as to a new file. Unmatched cues are retained; source files are never overwritten. Encoding conversion and full editing remain planned. This branch is experimental and requires manual validation.
+Initial Tools workspace supports UTF-8 SRT timing offsets and bilingual timestamp-overlap merging, with local preview and save-as to a new file. Unmatched cues are retained; source files are never overwritten. Encoding conversion supports UTF-8, UTF-16 LE/BE, Windows-1252, Windows-1256 (Arabic) and Windows-1250 (Central Europe). Unicode BOMs are detected automatically; ambiguous legacy encodings require explicit selection. Conversion exports UTF-8 without rewriting subtitle text structure. Timing and merging also accept these input encodings independently. Full editing remains planned. This branch is experimental and requires manual validation.

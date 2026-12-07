@@ -1,17 +1,26 @@
 use eframe::egui;
 use std::{path::PathBuf,io::{Read,Write},sync::mpsc::{self,Receiver}};
-use crate::{subtitle_text::{Cue,parse_srt,write_srt},subtitle_ops,theme::surface};
+use crate::{subtitle_text::{Cue,parse_srt,write_srt},subtitle_ops,subtitle_encoding::{self,Encoding},theme::surface};
 #[derive(Default)]
 pub(crate) struct Tools{
-    page:usize,primary:Option<PathBuf>,secondary:Option<PathBuf>,offset:i64,output:Vec<Cue>,status:String,
-    pending:Option<Receiver<Result<Vec<Cue>,String>>>,
+    page:usize,encoding:Encoding,secondary_encoding:Encoding,primary:Option<PathBuf>,secondary:Option<PathBuf>,offset:i64,output:Vec<Cue>,status:String,
+    converted:Option<String>,converted_encoding:Option<Encoding>,
+    pending:Option<Receiver<Result<Preview,String>>>,
 }
-fn read(path:&PathBuf)->Result<Vec<Cue>,String>{
+enum Preview{Cues(Vec<Cue>),Converted{original:String,encoding:Encoding,cues:Vec<Cue>}}
+fn read_text(path:&PathBuf,encoding:Encoding)->Result<(String,Encoding),String>{
     let mut bytes=Vec::new();
     std::fs::File::open(path).map_err(|e|e.to_string())?.take(4*1024*1024+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
     if bytes.len()>4*1024*1024{return Err("SRT exceeds 4 MiB".into());}
-    let s=String::from_utf8(bytes).map_err(|_|"This tool currently requires UTF-8 SRT. Encoding conversion is coming soon.")?;
-    parse_srt(&s)
+    subtitle_encoding::decode(&bytes,encoding)
+}
+fn read(path:&PathBuf,encoding:Encoding)->Result<Vec<Cue>,String>{
+    let (text,_)=read_text(path,encoding)?;parse_srt(&text)
+}
+fn encoding_picker(ui:&mut egui::Ui,id:&str,value:&mut Encoding)->bool{
+    let old=*value;
+    ui.horizontal_wrapped(|ui|{ui.label("Source encoding");egui::ComboBox::from_id_salt(id).selected_text(value.label()).show_ui(ui,|ui|{for mode in Encoding::ALL{ui.selectable_value(value,mode,mode.label());}});});
+    old!=*value
 }
 fn picker(ui:&mut egui::Ui,label:&str,path:&mut Option<PathBuf>)->bool{
     let mut changed=false;
@@ -27,7 +36,8 @@ impl Tools{
     pub(crate) fn show(&mut self,ui:&mut egui::Ui){
         if let Some(rx)=&self.pending{
             match rx.try_recv(){
-                Ok(result)=>{self.pending=None;match result{Ok(cues)=>{self.status=format!("{} cues ready.",cues.len());self.output=cues;}Err(e)=>{self.status=e;self.output.clear();}}}
+                Ok(result)=>{self.pending=None;match result{Ok(Preview::Cues(cues))=>{self.status=format!("{} cues ready.",cues.len());self.output=cues;}
+                    Ok(Preview::Converted{original,encoding,cues})=>{self.status=format!("{} cues · {} → UTF-8",cues.len(),encoding.label());self.converted=Some(original);self.converted_encoding=Some(encoding);self.output=cues;}Err(e)=>{self.status=e;self.output.clear();}}}
                 Err(mpsc::TryRecvError::Disconnected)=>{self.pending=None;self.status="Worker stopped".into();}
                 Err(mpsc::TryRecvError::Empty)=>{ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));}
             }
@@ -39,43 +49,46 @@ impl Tools{
             ui.horizontal_wrapped(|ui|{
                 changed|=ui.selectable_value(&mut self.page,0,"Timing").changed();
                 changed|=ui.selectable_value(&mut self.page,1,"Bilingual merge").changed();
-                changed|=ui.selectable_value(&mut self.page,2,"Coming soon").changed();
+                changed|=ui.selectable_value(&mut self.page,2,"Encoding").changed();
+                changed|=ui.selectable_value(&mut self.page,3,"Coming soon").changed();
             });
-            if self.page==2{ui.label("Encoding conversion · Preview/editor · Format conversion · Cleaning · Synchronization");return;}
+            if self.page==3{ui.label("Preview/editor · Format conversion · Cleaning · Synchronization");return;}
             surface(ui,|ui|{
-                changed|=picker(ui,if self.page==0{"Subtitle file"}else{"Top subtitle track"},&mut self.primary);
-                if self.page==1{changed|=picker(ui,"Bottom subtitle track",&mut self.secondary);ui.label("Merge by timestamp overlap. Both tracks are retained, including unmatched cues.");}
-                else{
+                changed|=picker(ui,if self.page==1{"Top subtitle track"}else{"Subtitle file"},&mut self.primary);
+                changed|=encoding_picker(ui,"primary_encoding",&mut self.encoding);
+                if self.page==1{changed|=picker(ui,"Bottom subtitle track",&mut self.secondary);changed|=encoding_picker(ui,"secondary_encoding",&mut self.secondary_encoding);ui.label("Merge by timestamp overlap. Both tracks are retained, including unmatched cues.");}
+                else if self.page==0{
                     ui.horizontal_wrapped(|ui|{ui.label("Offset (ms)");changed|=ui.add(egui::DragValue::new(&mut self.offset).speed(10.0)).changed();if ui.button("−500").clicked(){self.offset=self.offset.saturating_sub(500);changed=true;}if ui.button("+500").clicked(){self.offset=self.offset.saturating_add(500);changed=true;}});
                     ui.label("Positive delays subtitles; negative advances them. Cues before zero are clipped or removed.");
-                }
+                }else{ui.label("Convert to UTF-8 without changing timestamps, cue numbering or line endings. Choose the source encoding manually if Auto fails.");}
             });
         });
-        if changed{self.output.clear();self.status.clear();}
-        if self.page==2{return;}
-        let ready=self.primary.is_some()&&(self.page==0||self.secondary.is_some());
+        if changed{self.output.clear();self.converted=None;self.converted_encoding=None;self.status.clear();}
+        if self.page==3{return;}
+        let ready=self.primary.is_some()&&(self.page!=1||self.secondary.is_some());
         if ui.add_enabled(ready&&!busy,egui::Button::new("Generate preview")).clicked(){
-            self.output.clear();self.status="Processing…".into();
-            let a=self.primary.clone().unwrap();let b=self.secondary.clone();let page=self.page;let offset=self.offset;
+            self.output.clear();self.converted=None;self.converted_encoding=None;self.status="Processing…".into();
+            let a=self.primary.clone().unwrap();let b=self.secondary.clone();let page=self.page;let offset=self.offset;let encoding=self.encoding;let secondary_encoding=self.secondary_encoding;
             let (tx,rx)=mpsc::channel();self.pending=Some(rx);let ctx=ui.ctx().clone();
             std::thread::spawn(move||{
-                let result=read(&a).and_then(|first|if page==0{subtitle_ops::shift(&first,offset)}else{let second=read(&b.ok_or("Select second track")?)?;subtitle_ops::merge(&first,&second)});
+                let result=if page==2{read_text(&a,encoding).and_then(|(original,encoding)|{let cues=parse_srt(&original)?;Ok(Preview::Converted{original,encoding,cues})})}else{read(&a,encoding).and_then(|first|if page==0{subtitle_ops::shift(&first,offset)}else{let second=read(&b.ok_or("Select second track")?,secondary_encoding)?;subtitle_ops::merge(&first,&second)}).map(Preview::Cues)};
                 let _=tx.send(result);ctx.request_repaint();
             });
         }
         if busy{ui.spinner();}
         ui.label(&self.status);
-        if !self.output.is_empty(){
+        if !self.output.is_empty()||self.converted.is_some(){
             if ui.button("Save as SRT…").clicked(){
-                if let Some(path)=rfd::FileDialog::new().add_filter("SubRip",&["srt"]).set_file_name(if self.page==0{"shifted.srt"}else{"bilingual.srt"}).save_file(){
-                    let result=std::fs::OpenOptions::new().write(true).create_new(true).open(path).and_then(|mut f|f.write_all(write_srt(&self.output).as_bytes()));
+                if let Some(path)=rfd::FileDialog::new().add_filter("SubRip",&["srt"]).set_file_name(match self.page{0=>"shifted.srt",1=>"bilingual.srt",_=>"converted-utf8.srt"}).save_file(){
+                    let text=self.converted.clone().unwrap_or_else(||write_srt(&self.output));
+                    let result=std::fs::OpenOptions::new().write(true).create_new(true).open(path).and_then(|mut f|f.write_all(text.as_bytes()));
                     self.status=match result{Ok(())=>"Saved new SRT file.".into(),Err(e)=>format!("Save failed (existing files are never overwritten): {e}")};
                 }
             }
             ui.heading("Preview");
-            egui::ScrollArea::vertical().auto_shrink([false,false]).show_rows(ui,76.0,self.output.len(),|ui,range|{
-                for i in range{
-                    let c=&self.output[i];ui.label(egui::RichText::new(format!("{:.3} – {:.3} s",c.start_ms as f64/1000.0,c.end_ms as f64/1000.0)).weak());
+            if self.output.len()>200{ui.label("Showing first 200 cues. Export includes all cues.");}
+            egui::ScrollArea::vertical().auto_shrink([false,false]).show(ui,|ui|{
+                for c in self.output.iter().take(200){ui.label(egui::RichText::new(format!("{:.3} – {:.3} s",c.start_ms as f64/1000.0,c.end_ms as f64/1000.0)).weak());
                     ui.label(&c.text);ui.separator();
                 }
             });

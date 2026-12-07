@@ -15,6 +15,7 @@ mod subtitle_text;
 mod updates;
 mod extension_protocol;
 mod subtitle_ops;
+mod subtitle_encoding;
 mod tools_ui;
 use app::App;
 use eframe::egui;

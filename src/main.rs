@@ -12,6 +12,7 @@ mod coming_soon;
 mod workers;
 mod search_ui;
 mod subtitle_text;
+mod subtitle_formats;
 mod updates;
 mod extension_protocol;
 mod subtitle_ops;

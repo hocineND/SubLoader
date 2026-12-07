@@ -41,7 +41,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $hash = (Get-FileHash target/release/subloader.exe -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  subloader.exe" | Set-Content -Encoding ascii target/release/SHA256SUMS.txt
-          $setup = "SubLoader-v0.9.0-Setup-x64.exe"
+          $setup = "SubLoader-v1.0.0-Setup-x64.exe"
           Copy-Item "dist/$setup" "target/release/$setup"
           $setupHash = (Get-FileHash "target/release/$setup" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$setupHash  $setup" | Add-Content -Encoding ascii target/release/SHA256SUMS.txt
@@ -55,7 +55,7 @@ jobs:
           name: SubLoader-Windows-x64
           path: |
             target/release/subloader.exe
-            target/release/SubLoader-v0.9.0-Setup-x64.exe
+            target/release/SubLoader-v1.0.0-Setup-x64.exe
             target/release/SHA256SUMS.txt
             target/release/Cargo.lock
             target/release/BUILD.txt

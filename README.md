@@ -8,7 +8,7 @@ A portable Windows subtitle downloader and toolbox written in Rust, with a Fluen
 
 ## Download
 
-SubLoader v0.9.0 is a release candidate. The published v0.7.0 prerelease retains the former name. Authorized repository users can download current Windows test builds from Actions.
+SubLoader v1.0.0 is the first stable-core release candidate. Feature development is frozen pending acceptance and security review. The published v0.7.0 prerelease retains the former name. Authorized repository users can download current Windows test builds from Actions.
 
 Two Windows x64 distribution formats are prepared: a standalone portable executable and an optional per-user Inno Setup installer. The installer provides Start menu and optional desktop shortcuts plus standard Windows uninstall support. Uninstall preserves user configuration, credentials, databases, extensions and downloads. No Python, Electron or WebView2 is required by the core application. Publication remains on hold pending resolution of the reported Defender detection and manual acceptance tests. Builds are unsigned; do not bypass operating-system security warnings.
 
@@ -99,7 +99,16 @@ cargo build --release
 
 The optimized executable is `target/release/subloader.exe`. GitHub Actions runs Windows compilation and tests. Release publication is tag-driven, with a portable executable, optional Windows installer, SHA-256 checksums, resolved Cargo.lock and build metadata. To build the installer locally, install [Inno Setup 6](https://jrsoftware.org/isinfo.php), run `cargo build --release`, then run `./installer/build.ps1` in PowerShell. Installer output is placed in `dist/`.
 
-See the [Windows acceptance checklist](docs/windows-acceptance.md) and [v0.9.0 release notes](docs/release-v0.9.0.md).
+See the [Windows acceptance checklist](docs/windows-acceptance.md) and [v1.0.0 release notes](docs/release-v1.0.0.md).
+
+## Roadmap
+
+- 1.0.0: stable subtitle search, offline library, toolbox and optional extension infrastructure.
+- 1.1.0: planned offline AI engine and downloadable models.
+- 1.2.0: planned browser integration.
+- 1.3.0: planned media discovery and richer metadata.
+
+Future versions are targets, not released features.
 
 ## License and credits
 

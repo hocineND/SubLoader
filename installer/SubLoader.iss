@@ -1,5 +1,5 @@
 #define AppName "SubLoader"
-#define AppVersion "0.9.0"
+#define AppVersion "1.0.0"
 #define AppPublisher "SubLoader contributors"
 #define AppURL "https://github.com/hocineND/SubHunter-RS"
 [Setup]
@@ -25,10 +25,10 @@ UninstallDisplayIcon={app}\subloader.exe
 CloseApplications=yes
 RestartApplications=no
 LicenseFile=..\LICENSE
-VersionInfoVersion=0.9.0.0
+VersionInfoVersion=1.0.0.0
 VersionInfoDescription=SubLoader Windows Setup
 VersionInfoProductName=SubLoader
-VersionInfoProductVersion=0.9.0.0
+VersionInfoProductVersion=1.0.0.0
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]

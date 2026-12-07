@@ -1,4 +1,4 @@
-# Security review — v0.9.0 candidate
+# Security review — v1.0.0 candidate
 
 The Windows Defender detection reported on December 7, 2026 is unresolved. Do not treat successful CI or source inspection as clearance of the binary. Keep publication on hold until the exact artifact is identified and independently assessed.
 
@@ -11,3 +11,5 @@ CI now generates a lockfile once per run and uses locked compilation, tests and 
 The first audit failed with seven advisories: six in zip 2.6.1 and one in libsqlite3-sys. Cargo.toml now requests zip >=9.0.5 within major 9 and rusqlite 0.43 (libsqlite3-sys 0.40). Audit is moved before compilation and artifact upload. No advisory ignores were added. Three unmaintained-dependency warnings remain to be reviewed. Confirmation requires successful CI on the updated dependency graph.
 
 The updated zip/rusqlite dependency graph passed the Windows audit/build checks at commit 9a9c43d47971e9227b4f0650a35eef8d3f72288c. This does not resolve the Defender report. The optional installer is built from the same executable without packing or obfuscating it beyond standard Inno Setup packaging; it is unsigned. Both artifacts need independent assessment, and installer lifecycle tests are pending. The release workflow requires a reviewed clearance record before publication.
+
+Feature freeze: the v1.0.0 candidate inherits the unresolved Defender detection and the acceptance gate. No security clearance has been recorded. Stable release publication must remain blocked until the exact distribution artifacts have been assessed. Do not waive this gate merely because the version changes.

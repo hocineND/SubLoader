@@ -1,0 +1,59 @@
+name: Publish v1.0.0
+on:
+  push:
+    tags: ['v1.0.0']
+permissions:
+  contents: write
+concurrency:
+  group: release-v1.0.0
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify release tag belongs to main
+        shell: pwsh
+        run: |
+          git fetch origin main
+          git merge-base --is-ancestor HEAD origin/main
+          if ($LASTEXITCODE -ne 0) { throw 'Release commit must be merged into main' }
+          if (-not (Select-String -Path Cargo.toml -Pattern '^version = "1\.0\.0"$')) { throw 'Version mismatch' }
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Confirm reviewed security clearance exists
+        shell: pwsh
+        run: |
+          if (-not (Test-Path docs/release-clearance-v1.0.0.md)) { throw 'Security and acceptance clearance is required before publication' }
+      - run: cargo generate-lockfile
+      - run: cargo install cargo-audit --locked
+      - run: cargo audit --file Cargo.lock
+      - run: cargo check --locked --all-targets
+      - run: cargo test --locked
+      - run: cargo build --locked --release
+      - name: Build installer
+        shell: pwsh
+        run: ./installer/build.ps1
+      - name: Publish stable release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = 'v1.0.0'
+          $asset = 'SubLoader-v1.0.0-windows-x64.exe'
+          Copy-Item target/release/subloader.exe $asset
+          $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $asset" | Set-Content -Encoding ascii SHA256SUMS.txt
+          $setup = "SubLoader-v1.0.0-Setup-x64.exe"
+          Copy-Item "dist/$setup" $setup
+          $setupHash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$setupHash  $setup" | Add-Content -Encoding ascii SHA256SUMS.txt
+          "Commit: $env:GITHUB_SHA" | Set-Content -Encoding ascii BUILD.txt
+          rustc --version --verbose | Add-Content BUILD.txt
+          cargo --version | Add-Content BUILD.txt
+          gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null
+          if ($LASTEXITCODE -eq 0) { Write-Host 'Release already exists; leaving unchanged.'; exit 0 }
+          gh release create $tag $asset $setup SHA256SUMS.txt Cargo.lock BUILD.txt --repo $env:GITHUB_REPOSITORY --verify-tag --title 'SubLoader v1.0.0' --notes-file docs/release-v1.0.0.md --latest
+          if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }

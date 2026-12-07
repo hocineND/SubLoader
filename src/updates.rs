@@ -50,7 +50,7 @@ pub(crate) fn start(token:String,include_pre:bool,wake:impl FnOnce()+Send+'stati
 pub(crate) fn show(app:&mut crate::app::App,ui:&mut eframe::egui::Ui){
     ui.separator();ui.heading("Updates");
     ui.label("Checks GitHub only when requested. Nothing is downloaded or installed automatically.");
-    ui.checkbox(&mut app.prefs.include_prereleases,"Include prereleases");
+    crate::theme::setting_row(ui,"Include prereleases","Include development releases in manual update checks.",|ui|{crate::theme::toggle(ui,&mut app.prefs.include_prereleases);});
     ui.label("GitHub read token (optional; session only, never saved)");
     ui.add(eframe::egui::TextEdit::singleline(&mut app.update_token).password(true).hint_text("Fine-grained token: repository Contents read").desired_width(f32::INFINITY));
     ui.horizontal_wrapped(|ui|{

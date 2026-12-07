@@ -16,6 +16,9 @@ serde = { version = "1", features = ["derive"] }
 rfd = "0.15"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+
 [profile.release]
 opt-level = "s"
 lto = true

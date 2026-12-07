@@ -18,11 +18,12 @@ mod subtitle_ops;
 mod subtitle_encoding;
 mod tools_ui;
 mod editor_ui;
+mod backdrop;
 use app::App;
 use eframe::egui;
 fn main()->eframe::Result<()>{
     let prefs=preferences::load();
     let size=[prefs.window_size[0].clamp(420.0,3000.0),prefs.window_size[1].clamp(460.0,2000.0)];
-    let options=eframe::NativeOptions{viewport:egui::ViewportBuilder::default().with_inner_size(size).with_min_inner_size([420.0,460.0]),..Default::default()};
+    let options=eframe::NativeOptions{viewport:egui::ViewportBuilder::default().with_transparent(cfg!(windows)).with_inner_size(size).with_min_inner_size([420.0,460.0]),..Default::default()};
     eframe::run_native("SubLoader",options,Box::new(|_|Ok(Box::new(App::default()))))
 }

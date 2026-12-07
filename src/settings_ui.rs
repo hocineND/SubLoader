@@ -5,7 +5,7 @@ pub(super) fn show(app:&mut App,ui:&mut egui::Ui,busy:bool){
     let narrow=ui.available_width()<440.0;
     let width=if narrow{42.0}else{156.0};
     egui::Panel::left("settings_categories").resizable(false).default_size(width).size_range(width..=width)
-        .frame(egui::Frame::default().fill(ui.visuals().panel_fill).inner_margin(egui::Margin::same(5)))
+        .frame(egui::Frame::default().fill(if app.mica_active{egui::Color32::TRANSPARENT}else{ui.visuals().panel_fill}).inner_margin(egui::Margin::same(5)))
         .show(ui,|ui|{
             for (i,label,icon) in [(0,"General","sliders"),(1,"Appearance","palette"),(2,"Providers","globe"),(3,"Downloads","download"),(4,"Offline library","database"),(5,"Advanced","cpu"),(6,"About","info")]{
                 if icon_button(ui,icon,if narrow{None}else{Some(label)},app.settings_page==i,ui.available_width(),label).clicked(){app.settings_page=i;}
@@ -24,6 +24,8 @@ pub(super) fn show(app:&mut App,ui:&mut egui::Ui,busy:bool){
                                 for t in ["System","Light","Dark"]{if ui.selectable_value(&mut app.prefs.theme,t.into(),t).changed(){app.styled=false;}}
                             });
                         });
+                        setting_row(ui,"Mica Alt","Use the native Windows 11 backdrop (22H2 or newer).",|ui|{toggle(ui,&mut app.prefs.mica_alt);});
+                        if app.prefs.mica_alt&&!app.mica_active{ui.label("Backdrop unavailable or not active; solid background retained.");}
                         setting_row(ui,"Compact controls","Reduce spacing throughout the application.",|ui|{if toggle(ui,&mut app.prefs.compact).changed(){app.styled=false;}});
                     }
                     2=>{

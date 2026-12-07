@@ -27,7 +27,7 @@ Run the standalone Windows x64 executable directly. No installer, Python, Electr
 | Compact search with automatic collapse and distinct list/card layouts | v0.8.0 development |
 | Consistent settings cards and toggle switches | v0.8.0 development |
 | SRT timing, bilingual merge, encoding conversion and cue editing | v0.8.0 development |
-| Native Mica Alt | Planned |
+| Optional native Mica Alt | Experimental; Windows runtime validation pending |
 | Optional offline translation and extensions | Planned |
 
 ## Getting started
@@ -98,3 +98,5 @@ Live providers, credential persistence, configuration import and Windows visual 
 ## License and credits
 
 GPL-3.0-only. Inspired by [SubHunter](https://github.com/Hyzokaaa/SubHunter) by Hyzokaaa; SubLoader is a native Rust reimplementation, not a complete port. Built with egui/eframe, fluent-egui, reqwest, rusqlite, encoding_rs and other open-source Rust libraries.
+
+Mica Alt uses the Windows DWM system backdrop API (Windows 11 build 22621+) with solid fallback if the API fails. Enable it under Settings → Appearance. Rendering and compositor behavior require manual Windows testing; the default is solid.

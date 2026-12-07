@@ -12,7 +12,9 @@ impl Provider{
 fn number_filter(ui:&mut egui::Ui,id:&str,value:&mut String,max:u32){
     egui::ComboBox::from_id_salt(id).selected_text(if value.is_empty(){"All"}else{value.as_str()}).width(120.0).show_ui(ui,|ui|{
         ui.selectable_value(value,String::new(),"All");
-        for n in 0..=max{let s=n.to_string();ui.selectable_value(value,s.clone(),s);}
+        egui::ScrollArea::vertical().max_height(240.0).show_rows(ui,34.0,(max+1) as usize,|ui,range|{
+            for n in range{let s=n.to_string();ui.selectable_value(value,s.clone(),s);}
+        });
     });
 }
 fn start_search(app:&mut App,ui:&egui::Ui){

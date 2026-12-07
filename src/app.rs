@@ -2,6 +2,7 @@ use crate::{preferences, settings_ui, icons::icon_button, model::Subtitle, worke
 use eframe::egui;
 use std::{sync::mpsc::{self,Receiver},time::Duration};
 pub(crate) struct App {
+    pub(crate) search_expanded:bool, pub(crate) search_running:bool, pub(crate) search_provider:crate::search_ui::Provider, pub(crate) result_language:String, pub(crate) result_provider:crate::search_ui::Provider,
     pub(crate) settings: bool, pub(crate) sidebar_collapsed: bool, pub(crate) compact_results: bool, pub(crate) dark: bool, pub(crate) styled: bool, pub(crate) searched: bool, pub(crate) result_filter: String,
     pub(crate) prefs: preferences::Preferences, pub(crate) saved_prefs: preferences::Preferences, pub(crate) settings_page: usize, pub(crate) page: usize, pub(crate) saved_key: String, pub(crate) saved_os_key: String,
     pub(crate) index: Option<std::path::PathBuf>, pub(crate) blob: Option<std::path::PathBuf>,
@@ -15,7 +16,7 @@ impl Default for App {
         let prefs=preferences::load();
         let key=preferences::load_key("SubDL");
         let os_key=preferences::load_key("OpenSubtitles");
-        Self {settings:false,sidebar_collapsed:false,compact_results:false,dark:prefs.theme!="Light",styled:false,searched:false,result_filter:String::new(),
+        Self {search_expanded:true,search_running:false,search_provider:crate::search_ui::Provider::All,result_language:String::new(),result_provider:crate::search_ui::Provider::All,settings:false,sidebar_collapsed:false,compact_results:false,dark:prefs.theme!="Light",styled:false,searched:false,result_filter:String::new(),
             settings_page:0,page:0,saved_key:key.clone(),saved_os_key:os_key.clone(),
             index:prefs.index.clone(),blob:prefs.blob.clone(),lang:prefs.language.clone(),prefs:prefs.clone(),saved_prefs:prefs,
             key,os_key,title:String::new(),season:String::new(),episode:String::new(),
@@ -50,12 +51,13 @@ impl eframe::App for App {
                 Ok(event) => {
                     self.pending = None;
                     match event {
-                        Event::Search(Ok((v,w))) => { self.status = format!("{} results. {}", v.len(), w); self.results = v; }
+                        Event::Search(Ok((v,w))) => { self.search_running=false; self.search_expanded=v.is_empty(); self.status = format!("{} results. {}", v.len(), w); self.results = v; }
                         Event::Download(Ok(s)) => self.status = s,
-                        Event::Search(Err(e)) | Event::Download(Err(e)) => self.status = e,
+                        Event::Search(Err(e)) => {self.search_running=false;self.search_expanded=true;self.status=e;}
+                        Event::Download(Err(e)) => self.status = e,
                     }
                 }
-                Err(mpsc::TryRecvError::Disconnected) => { self.pending = None; self.status = "Worker stopped".into(); }
+                Err(mpsc::TryRecvError::Disconnected) => { self.pending = None; if self.search_running {self.search_running=false;self.search_expanded=true;} self.status = "Worker stopped".into(); }
                 Err(mpsc::TryRecvError::Empty) => { ctx.request_repaint_after(Duration::from_millis(100)); }
             }
         }

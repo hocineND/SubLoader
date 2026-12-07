@@ -30,6 +30,8 @@ The executable is standalone, not fully portable: preferences and provider crede
 
 Live provider downloads, real-world database compatibility, credential persistence and visual behavior still need manual Windows regression testing. OpenSubtitles account login and video hash matching are not implemented.
 
+The development search view uses a compact icon-triggered search bar, provider selection, a responsive filter row and automatic collapse after successful results. The header restores the previous search controls; empty or failed searches stay expanded.
+
 ## Getting started
 
 1. Open Settings → Providers.

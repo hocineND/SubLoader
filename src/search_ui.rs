@@ -1,67 +1,96 @@
 use crate::{app::App,workers::{self,SearchJob,DownloadJob},storage::download_folder,icons::icon_button,theme::{accent,surface,language_name}};
 use eframe::egui;
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) enum Provider{All,SubDL,OpenSubtitles,Offline}
+impl Provider{
+    const ALL:[Self;4]=[Self::All,Self::SubDL,Self::OpenSubtitles,Self::Offline];
+    fn label(self)->&'static str{match self{Self::All=>"All providers",Self::SubDL=>"SubDL",Self::OpenSubtitles=>"OpenSubtitles",Self::Offline=>"Offline"}}
+    fn includes(self,p:Self)->bool{self==Self::All||self==p}
+    fn available(self,subdl:bool,os:bool,offline:bool)->bool{(self.includes(Self::SubDL)&&subdl)||(self.includes(Self::OpenSubtitles)&&os)||(self.includes(Self::Offline)&&offline)}
+}
+fn start_search(app:&mut App,ui:&egui::Ui){
+    let provider=app.search_provider;
+    let job=SearchJob{
+        subdl:if app.prefs.online&&provider.includes(Provider::SubDL){app.key.clone()}else{String::new()},
+        os:if app.prefs.online&&provider.includes(Provider::OpenSubtitles){app.os_key.clone()}else{String::new()},
+        index:if provider.includes(Provider::Offline){app.index.clone()}else{None},
+        title:app.title.clone(),language:app.lang.clone(),season:app.season.clone(),episode:app.episode.clone(),
+    };
+    app.result_title=job.title.trim().to_owned();app.result_language=job.language.clone();
+    app.result_season=job.season.clone();app.result_episode=job.episode.clone();app.result_provider=provider;
+    app.results.clear();app.result_filter.clear();app.searched=true;app.search_running=true;app.status="Searching…".into();
+    let wake=ui.ctx().clone();app.pending=Some(workers::search(job,move||wake.request_repaint()));
+}
 pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,busy:bool,providers:usize){
-            ui.heading(egui::RichText::new("Find subtitles").size(30.0).strong());
-            ui.label(egui::RichText::new("Movies and TV shows, all in one place.").weak());
-            ui.add_space(18.0);
-            surface(ui,|ui|{
-                ui.label(egui::RichText::new("Movie or series").strong());
-                let response=ui.add_sized([ui.available_width(),40.0],egui::TextEdit::singleline(&mut app.title).hint_text("Search by title…"));
-                let enter=response.lost_focus() && ui.input(|i|i.key_pressed(egui::Key::Enter));
-                ui.add_space(8.0);
-                ui.horizontal_wrapped(|ui|{
-                    egui::ComboBox::from_id_salt("language").selected_text(language_name(&app.lang)).width(130.0).show_ui(ui,|ui|{
-                        for (code,name) in [("DE","German"),("EN","English"),("AR","Arabic"),("FR","French"),("ES","Spanish"),("IT","Italian"),("PT","Portuguese"),("PL","Polish")]{
-                            ui.selectable_value(&mut app.lang,code.into(),name);
-                        }
-                    });
-                    ui.label("Season");
-                    ui.add(egui::TextEdit::singleline(&mut app.season).desired_width(42.0).hint_text("All"));
-                    ui.label("Episode");
-                    ui.add(egui::TextEdit::singleline(&mut app.episode).desired_width(42.0).hint_text("All"));
-                });
-                ui.add_space(10.0);
-                let valid=providers>0 && !app.title.trim().is_empty() && [&app.season,&app.episode].iter().all(|v|v.is_empty()||v.parse::<u32>().is_ok());
-                let search_button=egui::Button::new(egui::RichText::new("Search subtitles").strong().color(egui::Color32::WHITE)).fill(egui::Color32::from_rgb(35,104,220)).min_size(egui::vec2(ui.available_width(),38.0));
-                if ui.add_enabled(valid&&!busy,search_button).clicked() || (enter&&valid&&!busy){
-                    let (k,o,t,l,s,e)=(if app.prefs.online {app.key.clone()}else{String::new()},if app.prefs.online{app.os_key.clone()}else{String::new()},app.title.clone(),app.lang.clone(),app.season.clone(),app.episode.clone());
-                    let index=app.index.clone();
-                    app.result_title=t.trim().to_owned();app.result_season=s.clone();app.result_episode=e.clone();
-                    app.results.clear();app.result_filter.clear();app.searched=true;app.status="Searching…".into();
-                    let wake=ui.ctx().clone();
-                    app.pending=Some(workers::search(SearchJob{subdl:k,os:o,index,title:t,language:l,season:s,episode:e},move||wake.request_repaint()));
-                }
-                ui.add_space(7.0);
-                ui.horizontal_wrapped(|ui|{
-                    ui.label(egui::RichText::new(format!("{providers} configured provider(s)")).weak().size(12.0));
-                    if ui.link("Configure providers").clicked(){app.settings_page=2;app.settings=true;}
-                    if providers>0 {
-                        if app.prefs.online&&!app.key.trim().is_empty(){ui.label(egui::RichText::new("SubDL").color(accent(app.dark)));}
-                        if app.prefs.online&&!app.os_key.trim().is_empty(){ui.label(egui::RichText::new("OpenSubtitles").color(accent(app.dark)));}
-                        if app.index.is_some(){ui.label(egui::RichText::new("Offline").color(accent(app.dark)));}
-                    }
-                });
-            });
-            ui.add_space(18.0);
-            ui.horizontal_wrapped(|ui|{
-                ui.heading("Results");
-                ui.label(egui::RichText::new(format!("{}",app.results.len())).weak());
-                if icon_button(ui,"list",None,app.compact_results,32.0,"Compact results").clicked(){app.compact_results=true;}
-                if icon_button(ui,"cards",None,!app.compact_results,32.0,"Card results").clicked(){app.compact_results=false;}
-                if !app.results.is_empty(){ui.add(egui::TextEdit::singleline(&mut app.result_filter).hint_text("Filter results…").desired_width(180.0));}
-            });
-            ui.add_space(6.0);
-            if app.results.is_empty(){
-                surface(ui,|ui|{
-                    ui.vertical_centered(|ui|{
-                        ui.add_space(22.0);
-                        ui.heading(if busy {"Searching providers…"} else if app.searched {"No results to display"} else {"Your subtitles will appear here"});
-                        ui.label(egui::RichText::new(if app.searched {"Check the status below or try another search."} else {"Enter a title and select a language to begin."}).weak());
-                        ui.add_space(22.0);
-                    });
-                });
-                return;
+    let subdl=app.prefs.online&&!app.key.trim().is_empty();
+    let os=app.prefs.online&&!app.os_key.trim().is_empty();
+    let offline=app.index.is_some();
+    let mut focus_search=false;
+    ui.horizontal(|ui|{
+        ui.heading(egui::RichText::new("Search").size(24.0).strong());
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
+            if icon_button(ui,if app.search_expanded{"chevron-up"}else{"search"},None,false,34.0,if app.search_expanded{"Collapse search"}else{"Expand search"}).clicked(){
+                app.search_expanded=!app.search_expanded;focus_search=app.search_expanded;
             }
+        });
+    });
+    if app.search_expanded{
+        egui::Frame::default().fill(ui.visuals().panel_fill).stroke(ui.visuals().widgets.noninteractive.bg_stroke).corner_radius(8).inner_margin(egui::Margin::same(8)).show(ui,|ui|{
+            let mut requested=false;
+            ui.add_enabled_ui(!busy,|ui|{
+                ui.horizontal(|ui|{
+                    let width=(ui.available_width()-42.0).max(40.0);
+                    let response=ui.add_sized([width,34.0],egui::TextEdit::singleline(&mut app.title).hint_text("Search movies or series…"));
+                    if focus_search{response.request_focus();}
+                    requested=response.lost_focus()&&ui.input(|i|i.key_pressed(egui::Key::Enter));
+                    if app.search_provider.available(subdl,os,offline)&&!app.title.trim().is_empty()&&[&app.season,&app.episode].iter().all(|v|v.is_empty()||v.parse::<u32>().is_ok()){
+                        if icon_button(ui,"search",None,true,34.0,"Search subtitles (Enter)").clicked(){requested=true;}
+                    }else{ui.add_enabled_ui(false,|ui|{icon_button(ui,"search",None,false,34.0,"Enter a title and select an available provider");});}
+                });
+                ui.horizontal_wrapped(|ui|{
+                    ui.label("Language");
+                    egui::ComboBox::from_id_salt("language").selected_text(language_name(&app.lang)).width(82.0).show_ui(ui,|ui|{
+                        for (code,name) in [("DE","German"),("EN","English"),("AR","Arabic"),("FR","French"),("ES","Spanish"),("IT","Italian"),("PT","Portuguese"),("PL","Polish")]{ui.selectable_value(&mut app.lang,code.into(),name);}
+                    });
+                    ui.label("Season");ui.add(egui::TextEdit::singleline(&mut app.season).desired_width(32.0).hint_text("All"));
+                    ui.label("Episode");ui.add(egui::TextEdit::singleline(&mut app.episode).desired_width(32.0).hint_text("All"));
+                    ui.label("Provider");
+                    egui::ComboBox::from_id_salt("search_provider").selected_text(app.search_provider.label()).width(98.0).show_ui(ui,|ui|{
+                        for p in Provider::ALL{ui.add_enabled_ui(p.available(subdl,os,offline),|ui|{ui.selectable_value(&mut app.search_provider,p,p.label());});}
+                    });
+                });
+            });
+            if app.search_running{ui.horizontal(|ui|{ui.spinner();ui.label("Searching providers…");});}
+            if providers==0||!app.search_provider.available(subdl,os,offline){
+                ui.horizontal_wrapped(|ui|{ui.label("No selected provider is available.");if ui.link("Configure providers").clicked(){app.settings_page=2;app.settings=true;}});
+            }
+            if requested&&!busy&&app.search_provider.available(subdl,os,offline)&&!app.title.trim().is_empty()&&[&app.season,&app.episode].iter().all(|v|v.is_empty()||v.parse::<u32>().is_ok()){start_search(app,ui);}
+        });
+    }
+    if app.searched{
+        ui.horizontal_wrapped(|ui|{
+            ui.strong(&app.result_title);
+            let mut summary=format!("{} · {}",language_name(&app.result_language),app.result_provider.label());
+            if !app.result_season.is_empty(){summary.push_str(&format!(" · S{}",app.result_season));}
+            if !app.result_episode.is_empty(){summary.push_str(&format!(" · E{}",app.result_episode));}
+            summary.push_str(&format!(" · {} results",app.results.len()));
+            ui.label(egui::RichText::new(summary).weak().size(12.0));
+            if icon_button(ui,"list",None,app.compact_results,32.0,"Compact results").clicked(){app.compact_results=true;}
+            if icon_button(ui,"cards",None,!app.compact_results,32.0,"Card results").clicked(){app.compact_results=false;}
+            if !app.results.is_empty(){ui.add(egui::TextEdit::singleline(&mut app.result_filter).hint_text("Filter results…").desired_width(125.0));}
+        });
+    }
+    if app.results.is_empty(){
+        surface(ui,|ui|{ui.vertical_centered(|ui|{
+            ui.add_space(12.0);
+            if app.search_running{ui.spinner();}
+            ui.heading(if app.search_running{"Searching…"}else if app.searched{"No results to display"}else{"Find your subtitles"});
+            ui.label(egui::RichText::new(if app.searched{"Check the status below or edit your search."}else{"Enter a title and select a language."}).weak());
+            ui.add_space(12.0);
+        });});
+        return;
+    }
             let filter=app.result_filter.to_lowercase();
             let mut selected=None;
             egui::ScrollArea::vertical().auto_shrink([false,false]).show(ui,|ui|{

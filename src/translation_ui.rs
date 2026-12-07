@@ -16,13 +16,13 @@ fn run(path:PathBuf,id:String,german:bool,bilingual:bool,encoding:Encoding,cance
     let (text,_)=subtitle_encoding::decode(&bytes,encoding)?;
     let cues=parse_srt(&text)?;
     if cues.is_empty()||cues.len()>5000||cues.iter().any(|c|c.text.len()>4096){return Err("Translation supports 1–5000 cues, each up to 4096 bytes".into());}
-    extension_worker::handshake(&id,cancel.clone())?;
+    let mut session=extension_worker::Session::start(&id,cancel.clone())?;
     let mut translated=Vec::new();let mut size=0usize;
     for chunk in cues.chunks(32){
         if cancel.load(Ordering::Acquire){return Err("Cancelled".into());}
         let input=chunk.iter().map(|c|c.text.clone()).collect();
-        let english=if german{extension_worker::translate(&id,"de","en",input,cancel.clone())?}else{input};
-        let arabic=extension_worker::translate(&id,"en","ar",english,cancel.clone())?;
+        let english=if german{session.translate("de","en",input)?}else{input};
+        let arabic=session.translate("en","ar",english)?;
         size+=arabic.iter().map(String::len).sum::<usize>();
         if size>16*1024*1024{return Err("Translated dialogue exceeds 16 MiB".into());}
         translated.extend(arabic);progress.store(translated.len(),Ordering::Release);

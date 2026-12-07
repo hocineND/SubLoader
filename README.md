@@ -136,3 +136,7 @@ Translate supports EN→AR and DE→EN→AR through a compatible protocol-v1 wor
 ### Default series tree
 
 New configurations default to Tree view. Results are grouped by season and episode using available provider metadata or conservative filename patterns; season packs and multi-episode releases have separate groups, and unclassified results remain visible. Movies without recognized episode metadata display regular left-aligned cards. Existing saved layout choices are respected. Other views remain available. Group counts represent only returned results, not a complete episode catalogue; provider search limits remain unchanged. Downloads use recognized season and episode folders. Release labels are explicitly left-aligned in all views.
+
+### Persistent translation worker
+
+Translation now starts one protocol-v1 JSON-lines worker per subtitle job, sends handshake followed by sequential requests with unique IDs, and shuts down the direct child at job completion, failure or cancellation. Worker packages must keep stdin open and respond to multiple requests; the previous one-shot worker convention is no longer sufficient. This is not a sandbox or process-tree cleanup guarantee. Actual neural model performance remains to be verified.

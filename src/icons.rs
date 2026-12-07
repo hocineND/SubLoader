@@ -12,6 +12,7 @@ pub(super) fn icon_button(ui:&mut egui::Ui,icon:&str,label:Option<&str>,selected
     let line=|x:f32,y:f32,a:f32,b:f32|{painter.line_segment([p(x,y),p(a,b)],stroke);};
     match icon{
         "menu"=>{for y in [-5.0,0.0,5.0]{line(-7.0,y,7.0,y);}},
+        "chevron-up"=>{line(-6.0,3.0,0.0,-3.0);line(0.0,-3.0,6.0,3.0);},
         "search"=>{painter.circle_stroke(p(-2.0,-2.0),5.0,stroke);line(2.0,2.0,7.0,7.0);},
         "library"=>{for x in [-6.0,-1.0,4.0]{line(x,-7.0,x,7.0);}line(-8.0,7.0,8.0,7.0);},
         "tools"=>{line(-6.0,6.0,4.0,-4.0);line(-3.0,7.0,6.0,-2.0);line(4.0,-4.0,1.0,-7.0);line(6.0,-2.0,8.0,-5.0);},

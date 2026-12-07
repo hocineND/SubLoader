@@ -5,11 +5,11 @@ use std::path::PathBuf;
 pub struct Preferences {
     pub theme:String, pub compact:bool, pub language:String,
     pub index:Option<PathBuf>, pub blob:Option<PathBuf>, pub destination:Option<PathBuf>,
-    pub extract_archives:bool,
+    pub extract_archives:bool, pub include_prereleases:bool,
     pub online:bool, pub window_size:[f32;2],
 }
 impl Default for Preferences {
-    fn default()->Self {Self{theme:"System".into(),compact:false,language:"DE".into(),index:None,blob:None,destination:None,extract_archives:true,online:false,window_size:[900.0,690.0]}}
+    fn default()->Self {Self{theme:"System".into(),compact:false,language:"DE".into(),index:None,blob:None,destination:None,extract_archives:true,include_prereleases:true,online:false,window_size:[900.0,690.0]}}
 }
 fn path()->Result<PathBuf,String>{
     let base=std::env::var_os("APPDATA").or_else(||std::env::var_os("XDG_CONFIG_HOME")).map(PathBuf::from).or_else(||std::env::var_os("HOME").map(|p|PathBuf::from(p).join(".config"))).ok_or("No local configuration directory")?;

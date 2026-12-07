@@ -1,8 +1,18 @@
 name: Windows build
 on:
   push:
+    branches: [main, 'refactor/**', 'feature/**']
+  pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      executable:
+        description: Build an optimized Windows executable
+        type: boolean
+        default: true
+concurrency:
+  group: windows-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -11,9 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check --all-targets
       - run: cargo test
-      - run: cargo build --release
-      - uses: actions/upload-artifact@v4
+      - if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.executable) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[test-exe]'))
+        run: cargo build --release
+      - if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.executable) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[test-exe]'))
+        uses: actions/upload-artifact@v4
         with:
           name: SubHunter-RS-Windows-x64
           path: target/release/subhunter-rs.exe

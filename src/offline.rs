@@ -1,7 +1,7 @@
 //! Read-only access to the OpenSubtitles dump and its separate FTS5 index.
 use rusqlite::{Connection, OpenFlags, params};
 use std::path::Path;
-use crate::Subtitle;
+use crate::model::Subtitle;
 
 fn open(path: &Path) -> Result<Connection,String> {
     let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(|e|e.to_string())?;
@@ -34,7 +34,7 @@ pub fn search(index: &Path, title: &str, lang: &str, season: &str, episode: &str
 pub fn extract(blob: &Path,id:i64,folder:&Path,extract_archives:bool)->Result<String,String>{
     let c=open(blob)?;
     let data:Vec<u8>=c.query_row("SELECT file FROM subz WHERE num=?1 AND length(file)<=26214400",params![id],|r|r.get(0)).map_err(|e|format!("Subtitle archive unavailable: {e}"))?;
-    crate::handle_archive(&data,folder,&format!("offline-{id}"),extract_archives)
+    crate::storage::handle_archive(&data,folder,&format!("offline-{id}"),extract_archives)
 }
 #[cfg(test)]
 mod tests {

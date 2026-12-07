@@ -23,6 +23,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo generate-lockfile
+      - name: Audit resolved dependencies
+        run: cargo install cargo-audit --locked
+      - run: cargo audit --file Cargo.lock
       - run: cargo check --locked --all-targets
       - run: cargo test --locked
       - if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.executable) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[test-exe]'))
@@ -49,6 +52,3 @@ jobs:
             target/release/BUILD.txt
           if-no-files-found: error
 
-      - name: Audit resolved dependencies
-        run: cargo install cargo-audit --locked
-      - run: cargo audit --file Cargo.lock

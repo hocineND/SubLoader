@@ -84,9 +84,12 @@ src/
   icons.rs         Native vector icons
   settings_ui.rs   Settings navigation and content
   coming_soon.rs   Planned feature placeholders
+  workers.rs       On-demand background jobs
+  search_ui.rs     Search and result views
+  subtitle_text.rs Shared SRT cue model and parser foundation
 ```
 
-Further separation of UI views, workers and subtitle processing is planned. The shared subtitle parser and extension protocol are not implemented yet.
+Search views and background workers are separated. A strict UTF-8 SRT parser foundation is present with round-trip tests; editor, conversion, merging, other formats and the extension protocol are not yet implemented.
 
 ## Build and contribute
 
@@ -101,7 +104,7 @@ cargo build --release
 
 The optimized executable is at `target/release/subhunter-rs.exe`.
 
-Development occurs on dedicated branches; the current refactoring branch is [refactor/v0.7.1](https://github.com/hocineND/SubHunter-RS/tree/refactor/v0.7.1). Related file changes are committed atomically. Branch CI uses Rust dependency caching and cancels superseded builds. The first modular refactoring build passed on Windows; manual regression testing remains pending. Keep main for reviewed changes and use pull requests before merging.
+Development occurs on dedicated branches; the current refactoring branch is [refactor/v0.7.1](https://github.com/hocineND/SubHunter-RS/tree/refactor/v0.7.1). Related file changes are committed atomically. Branch CI uses Rust dependency caching and cancels superseded builds. Development branches run cargo check and tests; optimized executables are built on main or through a manual workflow dispatch. The first modular refactoring build passed on Windows; manual regression testing remains pending. Keep main for reviewed changes and use pull requests before merging.
 
 ## License and credits
 

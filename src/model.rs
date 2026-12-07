@@ -3,6 +3,8 @@ use serde::Deserialize;
 pub(crate) struct Subtitle {
     pub(crate) release_name: String,
     #[serde(default)]
+    pub(crate) language: String,
+    #[serde(default)]
     pub(crate) name: String,
     #[serde(default)]
     pub(crate) url: String,

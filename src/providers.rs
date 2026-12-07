@@ -22,7 +22,7 @@ fn search(key: &str, title: &str, lang: &str, season: &str, episode: &str) -> Re
         .error_for_status().map_err(|e| format!("Search HTTP error: {:?}", e.status()))?
         .json::<SearchResponse>().map_err(|_| "Invalid provider response".to_owned())?;
     if !response.status { return Err("Provider rejected search; check API key and query".into()); }
-    Ok(response.subtitles)
+    Ok(response.subtitles.into_iter().map(|mut sub|{sub.language=lang.to_ascii_uppercase();sub}).collect())
 }
 pub(crate) fn download(sub: Subtitle, path: std::path::PathBuf, os_key: &str, blob: Option<std::path::PathBuf>, extract_archives: bool) -> Result<String, String> {
     use std::io::Read;
@@ -70,25 +70,30 @@ fn search_os(key: &str, title: &str, lang: &str, season: &str, episode: &str) ->
     let response = response.json::<OsResponse>().map_err(|_| "Invalid OpenSubtitles response".to_owned())?;
     Ok(response.data.into_iter().flat_map(|item| {
         let release = item.attributes.release;
+        let language=lang.to_ascii_uppercase();
         item.attributes.files.into_iter().map(move |file| Subtitle {
-            release_name: release.clone(), name: file.file_name, url: String::new(), os_id: Some(file.file_id), offline_id: None
+            release_name: release.clone(), language:language.clone(), name: file.file_name, url: String::new(), os_id: Some(file.file_id), offline_id: None
         })
     }).collect())
 }
 pub(crate) fn search_all(subdl: &str, os: &str, index: Option<std::path::PathBuf>, title: &str, lang: &str, season: &str, episode: &str) -> Result<(Vec<Subtitle>, String), String> {
+    let languages=crate::search_ui::language_codes(lang);
+    if languages.is_empty(){return Err("Select at least one language".into());}
     let mut results = Vec::new();
     let mut errors = Vec::new();
     let mut successes = 0;
+    // At most three simultaneous provider workers. Each uses the existing single-language query.
     std::thread::scope(|scope| {
-        let a = scope.spawn(|| if subdl.is_empty() { None } else { Some(search(subdl,title,lang,season,episode)) });
-        let b = scope.spawn(|| if os.is_empty() { None } else { Some(search_os(os,title,lang,season,episode)) });
-        let c = scope.spawn(|| index.as_ref().map(|p| offline::search(p,title,lang,season,episode)));
+        let a = scope.spawn(|| languages.iter().filter(|_|!subdl.is_empty()).map(|l|(*l,search(subdl,title,l,season,episode))).collect::<Vec<_>>());
+        let b = scope.spawn(|| languages.iter().filter(|_|!os.is_empty()).map(|l|(*l,search_os(os,title,l,season,episode))).collect::<Vec<_>>());
+        let c = scope.spawn(|| languages.iter().filter_map(|l|index.as_ref().map(|p|(*l,offline::search(p,title,l,season,episode)))).collect::<Vec<_>>());
         for (name, outcome) in [("SubDL",a.join()),("OpenSubtitles",b.join()),("Offline",c.join())] {
             match outcome {
-                Ok(Some(Ok(mut rows))) => { successes += 1; results.append(&mut rows); }
-                Ok(Some(Err(e))) => errors.push(format!("{name}: {e}")),
+                Ok(rows)=>for (lang,outcome) in rows{match outcome{
+                    Ok(mut rows)=>{successes+=1;results.append(&mut rows);}
+                    Err(e)=>errors.push(format!("{name}/{lang}: {e}")),
+                }},
                 Err(_) => errors.push(format!("{name}: worker failed")),
-                Ok(None) => {}
             }
         }
     });

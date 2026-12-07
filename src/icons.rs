@@ -20,6 +20,7 @@ pub(super) fn icon_button(ui:&mut egui::Ui,icon:&str,label:Option<&str>,selected
         "settings"=>{painter.circle_stroke(center,5.5,stroke);painter.circle_stroke(center,2.0,stroke);for i in 0..8{let a=i as f32*std::f32::consts::FRAC_PI_4;line(a.cos()*5.5,a.sin()*5.5,a.cos()*8.0,a.sin()*8.0);}},
         "download"=>{line(0.0,-7.0,0.0,3.0);line(-4.0,-1.0,0.0,3.0);line(4.0,-1.0,0.0,3.0);line(-7.0,4.0,-7.0,7.0);line(-7.0,7.0,7.0,7.0);line(7.0,7.0,7.0,4.0);},
         "list"=>{for y in [-5.0,0.0,5.0]{painter.circle_filled(p(-6.0,y),1.0,color);line(-2.0,y,7.0,y);}},
+        "card"=>{for y in [-7.0,1.0]{painter.rect_stroke(egui::Rect::from_min_size(p(-7.0,y),egui::vec2(14.0,6.0)),1,stroke,egui::StrokeKind::Inside);}},
         "cards"=>{for y in [-6.0,1.0]{for x in [-6.0,1.0]{let r=egui::Rect::from_min_size(p(x,y),egui::vec2(5.0,5.0));painter.rect_stroke(r,1,stroke,egui::StrokeKind::Inside);}}},
         "sliders"=>{for (y,x) in [(-5.0,-3.0),(0.0,3.0),(5.0,-1.0)]{line(-7.0,y,7.0,y);painter.circle_filled(p(x,y),2.2,color);}},
         "palette"=>{painter.circle_stroke(center,7.0,stroke);for (x,y) in [(-3.0,-3.0),(2.0,-4.0),(4.0,0.0),(-4.0,2.0)]{painter.circle_filled(p(x,y),1.2,color);}},

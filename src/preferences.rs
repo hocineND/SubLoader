@@ -3,13 +3,13 @@ use std::path::PathBuf;
 #[derive(Clone,Debug,PartialEq,Serialize,Deserialize)]
 #[serde(default)]
 pub struct Preferences {
-    pub theme:String, pub mica_alt:bool, pub compact:bool, pub language:String,
+    pub theme:String, pub mica_alt:bool, pub compact:bool, pub language:String, pub result_view:crate::search_ui::ResultView,
     pub index:Option<PathBuf>, pub blob:Option<PathBuf>, pub destination:Option<PathBuf>,
     pub extract_archives:bool, pub include_prereleases:bool,
     pub online:bool, pub window_size:[f32;2],
 }
 impl Default for Preferences {
-    fn default()->Self {Self{theme:"System".into(),mica_alt:false,compact:false,language:"DE".into(),index:None,blob:None,destination:None,extract_archives:true,include_prereleases:true,online:false,window_size:[900.0,690.0]}}
+    fn default()->Self {Self{theme:"System".into(),mica_alt:false,compact:false,language:"DE".into(),result_view:crate::search_ui::ResultView::Cards,index:None,blob:None,destination:None,extract_archives:true,include_prereleases:true,online:false,window_size:[900.0,690.0]}}
 }
 fn config_path(name:&str)->Result<PathBuf,String>{
     let base=std::env::var_os("APPDATA").or_else(||std::env::var_os("XDG_CONFIG_HOME")).map(PathBuf::from).or_else(||std::env::var_os("HOME").map(|p|PathBuf::from(p).join(".config"))).ok_or("No local configuration directory")?;

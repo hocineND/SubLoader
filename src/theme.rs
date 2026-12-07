@@ -15,14 +15,15 @@ pub(crate) fn apply_theme(ctx:&egui::Context,dark:bool,compact:bool){
     style.spacing.interact_size.y=if compact{28.0}else{34.0};
     style.spacing.button_padding=egui::vec2(10.0,5.0);
     style.visuals.widgets.noninteractive.bg_stroke=egui::Stroke::new(1.0,if dark{egui::Color32::from_gray(57)}else{egui::Color32::from_gray(222)});
-    style.spacing.item_spacing=egui::vec2(8.0,if compact{4.0}else{8.0});
+    style.spacing.item_spacing=egui::vec2(8.0,if compact{4.0}else{6.0});
+    style.interaction.selectable_labels=false;
     ctx.set_style_of(theme,style);
 }
 pub(crate) fn surface(ui:&mut egui::Ui,add:impl FnOnce(&mut egui::Ui)){
     let fill=if ui.visuals().dark_mode{egui::Color32::from_rgb(39,39,39)}else{egui::Color32::from_rgb(245,245,245)};
     let stroke=ui.visuals().widgets.noninteractive.bg_stroke;
-    egui::Frame::default().fill(fill).stroke(stroke).corner_radius(8).inner_margin(egui::Margin::same(12)).show(ui,|ui|{
-        ui.set_min_width(ui.available_width());add(ui);
+    egui::Frame::default().fill(fill).stroke(stroke).corner_radius(8).inner_margin(egui::Margin::symmetric(10,8)).show(ui,|ui|{
+        let width=ui.available_width();ui.set_width(width);add(ui);
     });
 }
 pub(crate) fn database_picker(ui:&mut egui::Ui,label:&str,path:&mut Option<std::path::PathBuf>){
@@ -49,15 +50,18 @@ pub(crate) fn toggle(ui:&mut egui::Ui,on:&mut bool)->egui::Response{
 }
 pub(crate) fn setting_row(ui:&mut egui::Ui,title:&str,description:&str,control:impl FnOnce(&mut egui::Ui)){
     surface(ui,|ui|{
-        if ui.available_width()<380.0{
+        let width=ui.available_width();
+        if width<380.0{
             ui.strong(title);if !description.is_empty(){ui.label(egui::RichText::new(description).weak());}control(ui);
         }else{
-            ui.horizontal(|ui|{
-                let w=(ui.available_width()-184.0).max(100.0);
-                ui.allocate_ui_with_layout(egui::vec2(w,0.0),egui::Layout::top_down(egui::Align::Min),|ui|{
-                    ui.strong(title);if !description.is_empty(){ui.label(egui::RichText::new(description).weak());}
+            let gap=ui.spacing().item_spacing.x;
+            let controls=166.0;
+            ui.horizontal_top(|ui|{
+                ui.allocate_ui_with_layout(egui::vec2((width-controls-gap).max(0.0),0.0),egui::Layout::top_down(egui::Align::Min),|ui|{
+                    ui.set_width((width-controls-gap).max(0.0));
+                    ui.strong(title);if !description.is_empty(){ui.add(egui::Label::new(egui::RichText::new(description).weak()).wrap());}
                 });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),control);
+                ui.allocate_ui_with_layout(egui::vec2(controls,34.0),egui::Layout::right_to_left(egui::Align::Center),control);
             });
         }
     });

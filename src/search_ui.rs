@@ -9,8 +9,33 @@ impl Provider{
     fn includes(self,p:Self)->bool{self==Self::All||self==p}
     fn available(self,subdl:bool,os:bool,offline:bool)->bool{(self.includes(Self::SubDL)&&subdl)||(self.includes(Self::OpenSubtitles)&&os)||(self.includes(Self::Offline)&&offline)}
 }
-fn number_filter(ui:&mut egui::Ui,id:&str,value:&mut String,max:u32){
-    egui::ComboBox::from_id_salt(id).selected_text(if value.is_empty(){"All"}else{value.as_str()}).width(120.0).show_ui(ui,|ui|{
+pub(crate) const LANGUAGES:[(&str,&str);8]=[("DE","German"),("EN","English"),("AR","Arabic"),("FR","French"),("ES","Spanish"),("IT","Italian"),("PT","Portuguese"),("PL","Polish")];
+pub(crate) fn language_codes(value:&str)->Vec<&'static str>{
+    LANGUAGES.iter().filter(|(code,_)|value.split(',').any(|v|v.trim().eq_ignore_ascii_case(code))).map(|(code,_)|*code).collect()
+}
+pub(crate) fn normalized_languages(value:&str)->String{
+    let codes=language_codes(value);if codes.is_empty(){"DE".into()}else{codes.join(",")}
+}
+fn language_summary(value:&str)->String{let codes=language_codes(value);if codes.len()==1{language_name(codes[0]).into()}else{codes.join(", ")}}
+#[derive(Clone,Copy,Debug,Default,PartialEq,Eq,serde::Serialize,serde::Deserialize)]
+pub enum ResultView{Compact,#[default] Cards,Grid}
+fn columns(width:f32)->usize{if width>=1800.0{4}else if width>=1200.0{3}else if width>=650.0{2}else{1}}
+fn filter_columns(width:f32)->usize{if width>=640.0{4}else if width>=310.0{2}else{1}}
+fn language_picker(ui:&mut egui::Ui,value:&mut String,width:f32){
+    egui::ComboBox::from_id_salt("language").selected_text(language_summary(value)).width(width).show_ui(ui,|ui|{
+        let mut codes=language_codes(value);
+        for (code,name) in LANGUAGES{
+            let mut selected=codes.contains(&code);
+            if ui.add_enabled(selected==false||codes.len()>1,egui::Checkbox::new(&mut selected,name)).changed(){
+                if selected{codes.push(code);}else{codes.retain(|c|*c!=code);}
+                *value=normalized_languages(&codes.join(","));
+            }
+        }
+        ui.label("Select one or more languages.");
+    });
+}
+fn number_filter(ui:&mut egui::Ui,id:&str,value:&mut String,max:u32,width:f32){
+    egui::ComboBox::from_id_salt(id).selected_text(if value.is_empty(){"All"}else{value.as_str()}).width(width).show_ui(ui,|ui|{
         ui.selectable_value(value,String::new(),"All");
         egui::ScrollArea::vertical().max_height(240.0).show_rows(ui,34.0,(max+1) as usize,|ui,range|{
             for n in range{let s=n.to_string();ui.selectable_value(value,s.clone(),s);}
@@ -27,7 +52,7 @@ fn start_search(app:&mut App,ui:&egui::Ui){
     };
     app.result_title=job.title.trim().to_owned();app.result_language=job.language.clone();
     app.result_season=job.season.clone();app.result_episode=job.episode.clone();app.result_provider=provider;
-    app.results.clear();app.result_filter.clear();app.searched=true;app.search_running=true;app.status="Searching…".into();
+    app.results.clear();app.result_filter.clear();app.result_language_filter.clear();app.searched=true;app.search_running=true;app.status="Searching…".into();
     let wake=ui.ctx().clone();app.pending=Some(workers::search(job,move||wake.request_repaint()));
 }
 pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,busy:bool,providers:usize){
@@ -56,18 +81,29 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,busy:bool,providers:usize){
                         if icon_button(ui,"search",None,true,34.0,"Search subtitles (Enter)").clicked(){requested=true;}
                     }else{ui.add_enabled_ui(false,|ui|{icon_button(ui,"search",None,false,34.0,"Enter a title and select an available provider");});}
                 });
-                ui.horizontal_wrapped(|ui|{
-                    ui.label("Language");
-                    egui::ComboBox::from_id_salt("language").selected_text(language_name(&app.lang)).width(120.0).show_ui(ui,|ui|{
-                        for (code,name) in [("DE","German"),("EN","English"),("AR","Arabic"),("FR","French"),("ES","Spanish"),("IT","Italian"),("PT","Portuguese"),("PL","Polish")]{ui.selectable_value(&mut app.lang,code.into(),name);}
+                let count=filter_columns(ui.available_width());
+                let gap=ui.spacing().item_spacing.x;
+                let width=((ui.available_width()-gap*(count-1) as f32)/count as f32).max(40.0);
+                for start in (0..4).step_by(count){
+                    ui.horizontal_top(|ui|{
+                        for i in start..(start+count).min(4){
+                            ui.allocate_ui_with_layout(egui::vec2(width,0.0),egui::Layout::top_down(egui::Align::Min),|ui|{
+                                ui.set_width(width);
+                                ui.label(["Languages","Season","Episode","Provider"][i]);
+                                // Allow room for the combo arrow and frame padding.
+                                let w=(width-22.0).max(20.0);
+                                match i{
+                                    0=>language_picker(ui,&mut app.lang,w),
+                                    1=>number_filter(ui,"season",&mut app.season,100,w),
+                                    2=>number_filter(ui,"episode",&mut app.episode,1000,w),
+                                    _=>{egui::ComboBox::from_id_salt("search_provider").selected_text(app.search_provider.label()).width(w).show_ui(ui,|ui|{
+                                        for p in Provider::ALL{ui.add_enabled_ui(p.available(subdl,os,offline),|ui|{ui.selectable_value(&mut app.search_provider,p,p.label());});}
+                                    });}
+                                }
+                            });
+                        }
                     });
-                    ui.label("Season");number_filter(ui,"season",&mut app.season,100);
-                    ui.label("Episode");number_filter(ui,"episode",&mut app.episode,1000);
-                    ui.label("Provider");
-                    egui::ComboBox::from_id_salt("search_provider").selected_text(app.search_provider.label()).width(120.0).show_ui(ui,|ui|{
-                        for p in Provider::ALL{ui.add_enabled_ui(p.available(subdl,os,offline),|ui|{ui.selectable_value(&mut app.search_provider,p,p.label());});}
-                    });
-                });
+                }
             });
             if app.search_running{ui.horizontal(|ui|{ui.spinner();ui.label("Searching providers…");});}
             if providers==0||!app.search_provider.available(subdl,os,offline){
@@ -79,13 +115,20 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,busy:bool,providers:usize){
     if app.searched{
         ui.horizontal_wrapped(|ui|{
             ui.strong(&app.result_title);
-            let mut summary=format!("{} · {}",language_name(&app.result_language),app.result_provider.label());
+            let mut summary=format!("{} · {}",language_summary(&app.result_language),app.result_provider.label());
             if !app.result_season.is_empty(){summary.push_str(&format!(" · S{}",app.result_season));}
             if !app.result_episode.is_empty(){summary.push_str(&format!(" · E{}",app.result_episode));}
             summary.push_str(&format!(" · {} results",app.results.len()));
             ui.label(egui::RichText::new(summary).weak().size(12.0));
-            if icon_button(ui,"list",None,app.compact_results,32.0,"Compact results").clicked(){app.compact_results=true;}
-            if icon_button(ui,"cards",None,!app.compact_results,32.0,"Card results").clicked(){app.compact_results=false;}
+            for (mode,icon,tip) in [(ResultView::Compact,"list","Compact results"),(ResultView::Cards,"card","Full-width cards"),(ResultView::Grid,"cards","Responsive grid")]{
+                if icon_button(ui,icon,None,app.prefs.result_view==mode,34.0,tip).clicked(){app.prefs.result_view=mode;}
+            }
+            if !app.results.is_empty(){
+                egui::ComboBox::from_id_salt("result_language").selected_text(if app.result_language_filter.is_empty(){"All languages"}else{language_name(&app.result_language_filter)}).show_ui(ui,|ui|{
+                    ui.selectable_value(&mut app.result_language_filter,String::new(),"All languages");
+                    for code in language_codes(&app.result_language){ui.selectable_value(&mut app.result_language_filter,code.into(),language_name(code));}
+                });
+            }
             if !app.results.is_empty(){ui.add(egui::TextEdit::singleline(&mut app.result_filter).hint_text("Filter results…").desired_width(125.0));}
         });
     }
@@ -101,40 +144,54 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,busy:bool,providers:usize){
         });});
         return;
     }
-            let filter=app.result_filter.to_lowercase();
-            let mut selected=None;
-            egui::ScrollArea::vertical().auto_shrink([false,false]).show(ui,|ui|{
-                for sub in &app.results {
-                    let provider=if sub.offline_id.is_some(){"Offline"}else if sub.os_id.is_some(){"OpenSubtitles"}else{"SubDL"};
-                    let label=if sub.release_name.is_empty(){&sub.name}else{&sub.release_name};
-                    if !filter.is_empty() && !format!("{label} {} {provider}",sub.name).to_lowercase().contains(&filter){continue;}
+    let filter=app.result_filter.to_lowercase();
+    let mut selected=None;
+    let visible:Vec<_>=app.results.iter().filter(|sub|{
+        let provider=provider_label(sub);
+        let label=if sub.release_name.is_empty(){&sub.name}else{&sub.release_name};
+        (app.result_language_filter.is_empty()||sub.language==app.result_language_filter)
+            &&(filter.is_empty()||format!("{label} {} {provider} {}",sub.name,language_name(&sub.language)).to_lowercase().contains(&filter))
+    }).collect();
+    if visible.is_empty(){ui.label("No results match the current filters.");}
+    egui::ScrollArea::vertical().auto_shrink([false,false]).show(ui,|ui|{
+        let mode=app.prefs.result_view;
+        let count=if mode==ResultView::Grid{columns(ui.available_width())}else{1};
+        let gap=ui.spacing().item_spacing.x;
+        let width=((ui.available_width()-gap*(count-1) as f32)/count as f32).max(0.0);
+        for chunk in visible.chunks(count){
+            ui.horizontal_top(|ui|{
+                for &sub in chunk{
                     let ready=!busy&&if sub.offline_id.is_some(){app.blob.is_some()}else{app.prefs.online};
-                    let mut draw=|ui:&mut egui::Ui,card:bool|{
-                        ui.horizontal(|ui|{
-                            let width=(ui.available_width()-44.0).max(40.0);
-                            ui.allocate_ui_with_layout(egui::vec2(width,0.0),egui::Layout::top_down(egui::Align::Min),|ui|{
-                                if card{
-                                    ui.label(egui::RichText::new(label).size(15.0).strong());
-                                    ui.horizontal_wrapped(|ui|{
-                                        ui.label(egui::RichText::new(provider).weak().size(11.0));
-                                        if !sub.name.is_empty()&&sub.name!=*label{ui.label(egui::RichText::new(&sub.name).weak().size(12.0));}
-                                    });
-                                }else{
-                                    ui.horizontal_wrapped(|ui|{
-                                        ui.label(egui::RichText::new(provider).weak().size(11.0));
-                                        ui.label(egui::RichText::new(label).size(13.0));
-                                    });
-                                }
+                    ui.allocate_ui_with_layout(egui::vec2(width,0.0),egui::Layout::top_down(egui::Align::Min),|ui|{
+                        ui.set_width(width);
+                        let mut draw=|ui:&mut egui::Ui|{
+                            let inner=ui.available_width();
+                            let gap=ui.spacing().item_spacing.x;
+                            let label=if sub.release_name.is_empty(){&sub.name}else{&sub.release_name};
+                            let meta=format!("{} · {}",if sub.language.is_empty(){"Unknown language"}else{language_name(&sub.language)},provider_label(sub));
+                            let hint=format!("{label}\n{meta}\n{}",sub.name);
+                            let text_width=(inner-34.0-gap).max(0.0);
+                            // A bounded text column plus a fixed-width button uses the full row.
+                            ui.horizontal_top(|ui|{
+                                ui.allocate_ui_with_layout(egui::vec2(text_width,34.0),egui::Layout::top_down(egui::Align::Min),|ui|{
+                                    ui.set_width(text_width);
+                                    ui.spacing_mut().item_spacing.y=0.0;
+                                    if mode==ResultView::Compact{
+                                        ui.add_sized([text_width,34.0],egui::Label::new(format!("{label}   ·   {meta}")).truncate().selectable(true)).on_hover_text(&hint);
+                                    }else{
+                                        ui.add_sized([text_width,18.0],egui::Label::new(egui::RichText::new(label).size(14.0)).truncate().selectable(true)).on_hover_text(&hint);
+                                        ui.add_sized([text_width,16.0],egui::Label::new(egui::RichText::new(meta).weak().size(11.0)).truncate()).on_hover_text(&hint);
+                                    }
+                                });
+                                ui.add_enabled_ui(ready,|ui|{if icon_button(ui,"download",None,false,34.0,"Download subtitle").clicked(){selected=Some(sub.clone());}});
                             });
-                            ui.add_enabled_ui(ready,|ui|{if icon_button(ui,"download",None,false,34.0,"Download subtitle").clicked(){selected=Some(sub.clone());}});
-                        });
-                    };
-                    if app.compact_results{
-                        draw(ui,false);ui.separator();
-                    }else{surface(ui,|ui|draw(ui,true));ui.add_space(4.0);}
-
+                        };
+                        if mode==ResultView::Compact{draw(ui);ui.separator();}else{surface(ui,draw);}
+                    });
                 }
             });
+        }
+    });
             if let Some(sub)=selected{
                 if let Some(path)=app.prefs.destination.clone().or_else(||rfd::FileDialog::new().pick_folder()){
                     app.status="Downloading…".into();
@@ -144,4 +201,11 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,busy:bool,providers:usize){
                     app.pending=Some(workers::save(DownloadJob{subtitle:sub,folder,os_key:key,blob,extract_archives},move||wake.request_repaint()));
                 }
             }
+}
+
+fn provider_label(sub:&crate::model::Subtitle)->&'static str{if sub.offline_id.is_some(){"Offline"}else if sub.os_id.is_some(){"OpenSubtitles"}else{"SubDL"}}
+#[cfg(test)]mod tests{
+    use super::*;
+    #[test]fn normalize(){assert_eq!(normalized_languages("ar,DE,ar,xx"),"DE,AR");assert_eq!(normalized_languages(""),"DE");}
+    #[test]fn responsive_breakpoints(){assert_eq!(columns(649.0),1);assert_eq!(columns(650.0),2);assert_eq!(columns(1200.0),3);assert_eq!(columns(1800.0),4);assert_eq!(filter_columns(640.0),4);assert_eq!(filter_columns(400.0),2);assert_eq!(filter_columns(200.0),1);}
 }

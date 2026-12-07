@@ -27,7 +27,7 @@ pub fn search(index: &Path, title: &str, lang: &str, season: &str, episode: &str
         let s:i64=r.get(3)?;
         let e:i64=r.get(4)?;
         let label=if s>0{format!("{name} S{s:02}E{e:02} {release}")}else{format!("{name} {release}")};
-        Ok(Subtitle{release_name:label,name,url:String::new(),os_id:None,offline_id:Some(id)})
+        Ok(Subtitle{release_name:label,language:lang.to_ascii_uppercase(),name,url:String::new(),os_id:None,offline_id:Some(id)})
     }).map_err(|e|e.to_string())?;
     rows.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())
 }
@@ -49,7 +49,7 @@ mod tests {
         INSERT INTO subtitles VALUES(1,'Westworld','1080p',1,2,'de','2022-01-01');
         INSERT INTO subs_fts(rowid,MovieName,MovieReleaseName) VALUES(1,'Westworld','1080p');").unwrap();
         drop(c);
-        assert_eq!(search(&path,"Westworld","DE","1","2").unwrap().len(),1);
+        let rows=search(&path,"Westworld","DE","1","2").unwrap();assert_eq!(rows.len(),1);assert_eq!(rows[0].language,"DE");
         assert!(search(&path,"Westworld","EN","1","2").unwrap().is_empty());
         assert!(search(&path,"Westworld","DE","1","3").unwrap().is_empty());
         std::fs::remove_file(path).unwrap();

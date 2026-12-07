@@ -1,4 +1,4 @@
-//! Minimal shared SRT cue representation. Tools are not exposed in the UI yet.
+//! Shared SRT cue representation and strict parser.
 #![allow(dead_code)]
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub(crate) struct Cue {pub start_ms:u64,pub end_ms:u64,pub text:String}
@@ -25,11 +25,14 @@ pub(crate) fn parse_srt(input:&str)->Result<Vec<Cue>,String>{
         let (start,end)=timing.split_once("-->").ok_or("Invalid timing")?;
         let start_ms=timestamp(start.trim())?;
         let end_ms=timestamp(end.trim())?;
-        if end_ms<start_ms{return Err("Reversed cue interval".into());}
+        if end_ms<=start_ms{return Err("Cue end must be after start".into());}
         let mut text=Vec::new();
         while lines.peek().is_some_and(|s|!s.trim().is_empty()){text.push(lines.next().unwrap());}
         if text.is_empty(){return Err("Empty cue".into());}
-        cues.push(Cue{start_ms,end_ms,text:text.join("\n")});
+        if cues.len()>=50_000{return Err("SRT exceeds 50,000 cues.".into());}
+        let text=text.join("\n");
+        if text.len()>64*1024{return Err("A cue exceeds 64 KiB.".into());}
+        cues.push(Cue{start_ms,end_ms,text});
     }
     Ok(cues)
 }
@@ -39,5 +42,6 @@ pub(crate) fn write_srt(cues:&[Cue])->String{
 #[cfg(test)]mod tests{
     use super::*;
     #[test]fn unicode_multiline_roundtrip(){let s="\u{feff}1\r\n00:00:01,000 --> 00:00:02,005\r\nHallo\r\nمرحبا\r\n\r\n";let cues=parse_srt(s).unwrap();assert_eq!(cues[0].text,"Hallo\nمرحبا");assert_eq!(parse_srt(&write_srt(&cues)).unwrap(),cues);}
+    #[test]fn rejects_oversized_cue(){let s=format!("1\n00:00:01,000 --> 00:00:02,000\n{}", "x".repeat(65537));assert!(parse_srt(&s).is_err());}
     #[test]fn rejects_bad_timing(){assert!(parse_srt("1\n00:01:00,000 --> 00:00:00,000\nX").is_err());assert!(timestamp("00:99:00,000").is_err());}
 }

@@ -3,6 +3,7 @@ use eframe::egui;
 use std::{sync::mpsc::{self,Receiver},time::Duration};
 pub(crate) struct App {
     pub(crate) tools:crate::tools_ui::Tools,
+    close_confirm:bool,
     pub(crate) search_expanded:bool, pub(crate) search_running:bool, pub(crate) search_provider:crate::search_ui::Provider, pub(crate) result_language:String, pub(crate) result_provider:crate::search_ui::Provider,
     pub(crate) settings: bool, pub(crate) sidebar_collapsed: bool, pub(crate) compact_results: bool, pub(crate) dark: bool, pub(crate) styled: bool, pub(crate) searched: bool, pub(crate) result_filter: String,
     pub(crate) prefs: preferences::Preferences, pub(crate) saved_prefs: preferences::Preferences, pub(crate) settings_page: usize, pub(crate) page: usize, pub(crate) saved_key: String, pub(crate) saved_os_key: String,
@@ -17,7 +18,7 @@ impl Default for App {
         let prefs=preferences::load();
         let key=preferences::load_key("SubDL");
         let os_key=preferences::load_key("OpenSubtitles");
-        Self {tools:crate::tools_ui::Tools::default(),search_expanded:true,search_running:false,search_provider:crate::search_ui::Provider::All,result_language:String::new(),result_provider:crate::search_ui::Provider::All,settings:false,sidebar_collapsed:false,compact_results:false,dark:prefs.theme!="Light",styled:false,searched:false,result_filter:String::new(),
+        Self {tools:crate::tools_ui::Tools::default(),close_confirm:false,search_expanded:true,search_running:false,search_provider:crate::search_ui::Provider::All,result_language:String::new(),result_provider:crate::search_ui::Provider::All,settings:false,sidebar_collapsed:false,compact_results:false,dark:prefs.theme!="Light",styled:false,searched:false,result_filter:String::new(),
             settings_page:0,page:0,saved_key:key.clone(),saved_os_key:os_key.clone(),
             index:prefs.index.clone(),blob:prefs.blob.clone(),lang:prefs.language.clone(),prefs:prefs.clone(),saved_prefs:prefs,
             key,os_key,title:String::new(),season:String::new(),episode:String::new(),
@@ -42,6 +43,16 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, root: &mut egui::Ui, _: &mut eframe::Frame) {
         let ctx=&root.ctx().clone();
+        if ctx.input(|i|i.viewport().close_requested())&&self.tools.has_unsaved_edits(){ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);self.close_confirm=true;}
+        if self.close_confirm{
+            egui::Window::new("Unsaved subtitle edits").collapsible(false).resizable(false).show(ctx,|ui|{
+                ui.label("Your subtitle has unsaved changes.");
+                ui.horizontal(|ui|{
+                    if ui.button("Return to editor").clicked(){self.close_confirm=false;self.settings=false;self.page=3;}
+                    if ui.button("Discard and exit").clicked(){self.tools.discard_edits();self.close_confirm=false;ctx.send_viewport_cmd(egui::ViewportCommand::Close);}
+                });
+            });
+        }
         let system_dark=ctx.system_theme().map(|t|t==egui::Theme::Dark).unwrap_or(true);
         let desired_dark=match self.prefs.theme.as_str(){"Light"=>false,"Dark"=>true,_=>system_dark};
         if self.dark!=desired_dark{self.dark=desired_dark;self.styled=false;}

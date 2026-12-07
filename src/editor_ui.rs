@@ -10,6 +10,7 @@ fn validated(start:&str,end:&str,text:&str)->Result<Cue,String>{
     let start_ms=timestamp(start.trim())?;let end_ms=timestamp(end.trim())?;
     if end_ms<=start_ms{return Err("End must be after start.".into());}
     let text=text.replace("\r\n","\n").replace('\r',"\n");
+    if text.len()>64*1024{return Err("A cue exceeds 64 KiB.".into());}
     if text.trim().is_empty()||text.lines().any(|l|l.trim().is_empty())||text.ends_with('\n')||text.contains('\0'){return Err("Use nonempty subtitle lines without blank lines or NUL characters.".into());}
     Ok(Cue{start_ms,end_ms,text})
 }
@@ -37,7 +38,7 @@ impl Editor{
                 self.dirty|=ui.add(egui::TextEdit::multiline(&mut self.text).desired_rows(3).desired_width(f32::INFINITY)).changed();
                 ui.horizontal_wrapped(|ui|{
                     if ui.add_enabled(self.dirty,egui::Button::new("Apply")).clicked(){
-                        match validated(&self.start,&self.end,&self.text){Ok(c)=>{cues[i]=c;self.dirty=false;self.changed=true;self.error.clear();}Err(e)=>self.error=e}
+                        match validated(&self.start,&self.end,&self.text){Ok(c)=>{let bytes=cues.iter().map(|c|c.text.len()).sum::<usize>().saturating_sub(cues[i].text.len()).saturating_add(c.text.len());if bytes>16*1024*1024{self.error="Edited subtitle exceeds 16 MiB.".into();}else{cues[i]=c;self.dirty=false;self.changed=true;self.error.clear();}}Err(e)=>self.error=e}
                     }
                     if ui.button("Revert draft").clicked(){self.select(i,&cues[i]);}
                     if ui.add_enabled(!self.dirty,egui::Button::new("Previous")).clicked()&&i>0{self.select(i-1,&cues[i-1]);}

@@ -28,13 +28,13 @@ jobs:
       - run: cargo audit --file Cargo.lock
       - run: cargo check --locked --all-targets
       - run: cargo test --locked
-      - if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.executable) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[test-exe]'))
+      - if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.executable) || (github.event_name == 'push' && (github.ref == 'refs/heads/feature/v0.9.0-extensions' || contains(github.event.head_commit.message, '[test-exe]')))
         run: cargo build --locked --release
-      - if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.executable) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[test-exe]'))
+      - if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.executable) || (github.event_name == 'push' && (github.ref == 'refs/heads/feature/v0.9.0-extensions' || contains(github.event.head_commit.message, '[test-exe]')))
         name: Build Windows installer
         shell: pwsh
         run: ./installer/build.ps1
-      - if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.executable) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[test-exe]'))
+      - if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.executable) || (github.event_name == 'push' && (github.ref == 'refs/heads/feature/v0.9.0-extensions' || contains(github.event.head_commit.message, '[test-exe]')))
         name: Record executable integrity and build inputs
         shell: pwsh
         run: |
@@ -49,7 +49,7 @@ jobs:
           "Commit: $env:GITHUB_SHA" | Set-Content -Encoding ascii target/release/BUILD.txt
           rustc --version --verbose | Add-Content target/release/BUILD.txt
           cargo --version | Add-Content target/release/BUILD.txt
-      - if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.executable) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[test-exe]'))
+      - if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.executable) || (github.event_name == 'push' && (github.ref == 'refs/heads/feature/v0.9.0-extensions' || contains(github.event.head_commit.message, '[test-exe]')))
         uses: actions/upload-artifact@v4
         with:
           name: SubLoader-Windows-x64

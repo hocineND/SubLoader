@@ -16,3 +16,5 @@ Batch 2: persistent search area, explicit Search action, optional advanced field
 Batch 3: replace four layouts with adaptive virtualized rows and optional season grouping. Cache searchable text and classification on result arrival; rebuild flattened rows only when filters or expansion change. Old layout preference is ignored safely; existing compact setting remains. Full keyboard tree navigation, wide metadata columns, provider streaming/cancellation and Windows visual validation remain pending.
 
 Update foundation: public unauthenticated release discovery, stable default, opt-in development channel, embedded CI commit/run identity. No release publication or automatic installation until security clearance and rollback validation.
+
+Development testing: pushes to the active redesign branch now produce a Windows x64 test artifact (portable executable, installer, SHA-256, Cargo.lock and build metadata) after successful audit/check/tests. Other feature branches retain opt-in executable builds. Artifacts are test builds, not approved releases or updater publications. The existing security clearance gate remains in effect.

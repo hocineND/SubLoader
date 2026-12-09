@@ -33,7 +33,7 @@ pub(super) fn show(app:&mut App,ui:&mut egui::Ui,busy:bool){
                         setting_row(ui,"Online search","Allow requests to configured providers.",|ui|{toggle(ui,&mut app.prefs.online);});
                         surface(ui,|ui|{ui.strong("SubDL");ui.label("API key");ui.add(egui::TextEdit::singleline(&mut app.key).password(true).hint_text("API key").desired_width(f32::INFINITY));ui.hyperlink_to("Get a SubDL key","https://subdl.com/panel/api");});
                         surface(ui,|ui|{ui.strong("OpenSubtitles");ui.label("API key");ui.add(egui::TextEdit::singleline(&mut app.os_key).password(true).hint_text("API key").desired_width(f32::INFINITY));ui.hyperlink_to("Get an OpenSubtitles key","https://www.opensubtitles.com/");});
-                        surface(ui,|ui|{if ui.button("Save credentials").clicked(){app.persist_keys();}ui.label("Stored in Windows Credential Manager.");if app.status.contains("Credential"){ui.label(&app.status);}});
+                        surface(ui,|ui|{if ui.button("Save credentials").clicked(){app.persist_keys();}ui.label("Stored in Windows Credential Manager.");app.credential_feedback.show(ui);});
                     }
                     3=>{
                         setting_row(ui,"Extract archives","Automatically extract subtitles from ZIP downloads.",|ui|{toggle(ui,&mut app.prefs.extract_archives);});
@@ -41,7 +41,7 @@ pub(super) fn show(app:&mut App,ui:&mut egui::Ui,busy:bool){
                     }
                     4=>{surface(ui,|ui|database_picker(ui,"Search index",&mut app.index));surface(ui,|ui|database_picker(ui,"Archive database",&mut app.blob));ui.label("Read-only access. Select subtitles.db and opensubs.db.");}
                     5=>{surface(ui,|ui|{ui.strong("Privacy");ui.label("No telemetry or permanent background service.");});surface(ui,|ui|{ui.strong("Network and storage");ui.label("Network timeout: 30 seconds. Archive safety limits enabled.");});}
-                    _=>{surface(ui,|ui|{ui.strong("SubLoader");ui.label(format!("Version {}",env!("CARGO_PKG_VERSION")));ui.label("Native Rust · Fluent-egui · SQLite · GPL-3.0");ui.hyperlink_to("Source code","https://github.com/hocineND/SubHunter-RS");ui.hyperlink_to("Downloads and release notes","https://github.com/hocineND/SubHunter-RS/releases");ui.hyperlink_to("Report an issue","https://github.com/hocineND/SubHunter-RS/issues");ui.hyperlink_to("Fluent-egui","https://github.com/laststudio/fluent-egui");});surface(ui,|ui|crate::updates::show(app,ui));}
+                    _=>{surface(ui,|ui|{ui.strong("SubLoader");ui.label(format!("Version {}",env!("CARGO_PKG_VERSION")));ui.label("Native Rust · Fluent-egui · SQLite · GPL-3.0");ui.hyperlink_to("Source code","https://github.com/hocineND/SubLoader");ui.hyperlink_to("Downloads and release notes","https://github.com/hocineND/SubLoader/releases");ui.hyperlink_to("Report an issue","https://github.com/hocineND/SubLoader/issues");ui.hyperlink_to("Fluent-egui","https://github.com/laststudio/fluent-egui");});surface(ui,|ui|crate::updates::show(app,ui));}
                 }
             });
         });

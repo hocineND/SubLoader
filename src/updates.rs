@@ -1,7 +1,7 @@
 //! Explicit, read-only release checks. No embedded credentials or automatic downloads.
 use serde::Deserialize;
 use std::{io::Read,time::Duration,sync::mpsc::{self,Receiver}};
-const REPOSITORY:&str="https://github.com/hocineND/SubHunter-RS/releases";
+const REPOSITORY:&str="https://github.com/hocineND/SubLoader/releases";
 #[derive(Deserialize)]
 struct Release {tag_name:String, prerelease:bool, draft:bool}
 #[derive(Debug,PartialEq,Eq)]

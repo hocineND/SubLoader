@@ -1,7 +1,7 @@
 #define AppName "SubLoader"
 #define AppVersion "1.0.0"
 #define AppPublisher "SubLoader contributors"
-#define AppURL "https://github.com/hocineND/SubHunter-RS"
+#define AppURL "https://github.com/hocineND/SubLoader"
 [Setup]
 AppId={{67D0E7A8-5BB6-4D05-A1F6-A2642552CF8A}
 AppName={#AppName}

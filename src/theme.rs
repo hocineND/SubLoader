@@ -1,4 +1,6 @@
 use eframe::egui;
+pub(crate) const CONTROL_HEIGHT:f32=34.0;
+pub(crate) const CARD_RADIUS:u8=8;
 pub(crate) fn accent(dark:bool)->egui::Color32{if dark{egui::Color32::from_rgb(130,180,255)}else{egui::Color32::from_rgb(30,90,190)}}
 pub(crate) fn apply_theme(ctx:&egui::Context,dark:bool,compact:bool){
     use fluent_egui::winui::{self,FluentTheme,ThemeConfig};
@@ -12,7 +14,7 @@ pub(crate) fn apply_theme(ctx:&egui::Context,dark:bool,compact:bool){
     style.visuals.window_fill=style.visuals.panel_fill;
     style.visuals.override_text_color=Some(if dark {egui::Color32::from_rgb(240,240,240)} else {egui::Color32::from_rgb(27,27,27)});
     ctx.set_theme(theme);
-    style.spacing.interact_size.y=if compact{28.0}else{34.0};
+    style.spacing.interact_size.y=if compact{28.0}else{CONTROL_HEIGHT};
     style.spacing.button_padding=egui::vec2(10.0,5.0);
     style.visuals.widgets.noninteractive.bg_stroke=egui::Stroke::new(1.0,if dark{egui::Color32::from_gray(57)}else{egui::Color32::from_gray(222)});
     style.spacing.item_spacing=egui::vec2(8.0,if compact{4.0}else{6.0});
@@ -26,7 +28,7 @@ pub(crate) fn secondary_navigation_frame()->egui::Frame{
 pub(crate) fn surface(ui:&mut egui::Ui,add:impl FnOnce(&mut egui::Ui)){
     let fill=if ui.visuals().dark_mode{egui::Color32::from_rgb(39,39,39)}else{egui::Color32::from_rgb(245,245,245)};
     let stroke=ui.visuals().widgets.noninteractive.bg_stroke;
-    egui::Frame::default().fill(fill).stroke(stroke).corner_radius(8).inner_margin(egui::Margin::symmetric(10,8)).show(ui,|ui|{
+    egui::Frame::default().fill(fill).stroke(stroke).corner_radius(CARD_RADIUS).inner_margin(egui::Margin::symmetric(10,8)).show(ui,|ui|{
         let width=ui.available_width();ui.set_width(width);add(ui);
     });
 }

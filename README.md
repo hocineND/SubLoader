@@ -4,7 +4,7 @@
 
 A portable Windows subtitle downloader and toolbox written in Rust, with a Fluent-inspired native interface. Formerly SubHunter-RS.
 
-[Releases](https://github.com/hocineND/SubHunter-RS/releases) · [Issues](https://github.com/hocineND/SubHunter-RS/issues) · [Windows builds](https://github.com/hocineND/SubHunter-RS/actions)
+[Releases](https://github.com/hocineND/SubLoader/releases) · [Issues](https://github.com/hocineND/SubLoader/issues) · [Windows builds](https://github.com/hocineND/SubLoader/actions)
 
 ## Download
 

@@ -52,10 +52,12 @@ fn start_search(app:&mut App,ui:&egui::Ui){
     };
     app.result_title=job.title.trim().to_owned();app.result_language=job.language.clone();
     app.result_season=job.season.clone();app.result_episode=job.episode.clone();app.result_provider=provider;
-    app.results.clear();app.search_generation=app.search_generation.wrapping_add(1);app.result_filter.clear();app.result_language_filter.clear();app.searched=true;app.search_running=true;app.status="Searching…".into();
-    let wake=ui.ctx().clone();app.pending=Some(workers::search(job,move||wake.request_repaint()));
+    app.results.clear();app.search_generation=app.search_generation.wrapping_add(1);app.result_filter.clear();app.result_language_filter.clear();app.searched=true;app.search_running=true;app.search_feedback=crate::feedback::Feedback::Running("Searching subtitle sources…".into());
+    let wake=ui.ctx().clone();app.search_pending=Some(workers::search(job,move||wake.request_repaint()));
 }
-pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,busy:bool,providers:usize){
+pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,providers:usize){
+    let busy=app.search_pending.is_some();
+    let downloading=app.download_pending.is_some();
     let subdl=app.prefs.online&&!app.key.trim().is_empty();
     let os=app.prefs.online&&!app.os_key.trim().is_empty();
     let offline=app.index.is_some();
@@ -132,8 +134,8 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,busy:bool,providers:usize){
             if !app.results.is_empty(){ui.add(egui::TextEdit::singleline(&mut app.result_filter).hint_text("Filter results…").desired_width(125.0));}
         });
     }
-    if app.searched&&!app.search_running&&!app.status.is_empty(){ui.label(egui::RichText::new(&app.status).weak().size(12.0));}
-    if busy&&!app.search_running{ui.horizontal(|ui|{ui.spinner();ui.label("Downloading…");});}
+    if !app.search_running{app.search_feedback.show(ui);}
+    app.download_feedback.show(ui);
     if app.results.is_empty(){
         surface(ui,|ui|{ui.vertical_centered(|ui|{
             ui.add_space(12.0);
@@ -166,7 +168,7 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,busy:bool,providers:usize){
                     }
                 }
                 let mut draw=|ui:&mut egui::Ui,sub:&crate::model::Subtitle|{
-                    let ready=!busy&&if sub.offline_id.is_some(){app.blob.is_some()}else{app.prefs.online};
+                    let ready=!downloading&&if sub.offline_id.is_some(){app.blob.is_some()}else if sub.os_id.is_some(){app.prefs.online&&!app.os_key.trim().is_empty()}else{app.prefs.online};
                     if result_row(ui,sub,ResultView::Cards,ready){selected=Some(sub.clone());}
                 };
                 if seasons.is_empty(){
@@ -200,7 +202,7 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,busy:bool,providers:usize){
             for chunk in visible.chunks(count){
                 ui.horizontal_top(|ui|{
                     for &sub in chunk{
-                        let ready=!busy&&if sub.offline_id.is_some(){app.blob.is_some()}else{app.prefs.online};
+                        let ready=!downloading&&if sub.offline_id.is_some(){app.blob.is_some()}else if sub.os_id.is_some(){app.prefs.online&&!app.os_key.trim().is_empty()}else{app.prefs.online};
                         ui.allocate_ui_with_layout(egui::vec2(width,0.0),egui::Layout::top_down(egui::Align::Min),|ui|{
                             ui.set_width(width);
                             if result_row(ui,sub,mode,ready){selected=Some(sub.clone());}
@@ -212,14 +214,14 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,busy:bool,providers:usize){
     });
             if let Some(sub)=selected{
                 if let Some(path)=app.prefs.destination.clone().or_else(||rfd::FileDialog::new().pick_folder()){
-                    app.status="Downloading…".into();
+                    app.download_feedback=crate::feedback::Feedback::Running(format!("Downloading {}",if sub.release_name.is_empty(){&sub.name}else{&sub.release_name}));
                     let key=app.os_key.clone();let blob=app.blob.clone();let extract_archives=app.prefs.extract_archives;
                     let classified=crate::result_tree::classify(&sub);
                     let season=classified.as_ref().map(|(s,_)|s.to_string()).unwrap_or_else(||app.result_season.clone());
                     let episode=match classified{Some((_,crate::result_tree::Group::Episode(e)))=>e.to_string(),Some(_)=>String::new(),None=>app.result_episode.clone()};
                     let folder=download_folder(&path,&app.result_title,&season,&episode);
                     let wake=ui.ctx().clone();
-                    app.pending=Some(workers::save(DownloadJob{subtitle:sub,folder,os_key:key,blob,extract_archives},move||wake.request_repaint()));
+                    app.download_pending=Some(workers::save(DownloadJob{subtitle:sub,folder,os_key:key,blob,extract_archives},move||wake.request_repaint()));
                 }
             }
 }

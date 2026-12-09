@@ -6,13 +6,13 @@ pub(super) fn navigation_button(ui:&mut egui::Ui,icon:&str,label:Option<&str>,se
     button_impl(ui,icon,label,selected,width,tooltip,true)
 }
 fn button_impl(ui:&mut egui::Ui,icon:&str,label:Option<&str>,selected:bool,width:f32,tooltip:&str,navigation:bool)->egui::Response{
-    let (rect,response)=ui.allocate_exact_size(egui::vec2(width.max(30.0),34.0),egui::Sense::click());
+    let (rect,response)=ui.allocate_exact_size(egui::vec2(width.max(30.0),crate::theme::CONTROL_HEIGHT),egui::Sense::click());
     let visuals=ui.visuals();
     let fill=if selected{visuals.selection.bg_fill}else if response.hovered(){visuals.widgets.hovered.bg_fill}else if !navigation&&label.is_none()&&icon!="menu"{visuals.widgets.inactive.bg_fill}else{egui::Color32::TRANSPARENT};
     let painter=ui.painter();
     painter.rect_filled(rect,6,fill);
     if !navigation&&label.is_none()&&icon!="menu"{painter.rect_stroke(rect,6,visuals.widgets.inactive.bg_stroke,egui::StrokeKind::Inside);}
-    let color=if selected{visuals.selection.stroke.color}else{visuals.text_color()};
+    let color=if !ui.is_enabled(){visuals.widgets.noninteractive.fg_stroke.color}else if selected{visuals.selection.stroke.color}else{visuals.text_color()};
     let center=egui::pos2(if label.is_some(){rect.left()+17.0}else{rect.center().x},rect.center().y);
     let stroke=egui::Stroke::new(1.6,color);
     let p=|x:f32,y:f32|center+egui::vec2(x,y);

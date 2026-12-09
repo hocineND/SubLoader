@@ -22,7 +22,7 @@ impl Default for App {
         let prefs=preferences::load();
         let key=preferences::load_key("SubDL");
         let os_key=preferences::load_key("OpenSubtitles");
-        Self {tools:crate::tools_ui::Tools::default(),extensions:crate::extensions_ui::Extensions::default(),translation:crate::translation_ui::Translation::default(),library:crate::library_ui::Library::default(),close_confirm:false,mica_active:false,backdrop_state:None,search_generation:0,search_expanded:true,search_running:false,search_provider:crate::search_ui::Provider::All,result_language:String::new(),result_provider:crate::search_ui::Provider::All,settings:false,sidebar_collapsed:false,result_language_filter:String::new(),dark:prefs.theme!="Light",styled:false,searched:false,result_filter:String::new(),
+        Self {tools:crate::tools_ui::Tools::default(),extensions:crate::extensions_ui::Extensions::default(),translation:crate::translation_ui::Translation::default(),library:crate::library_ui::Library::default(),close_confirm:false,mica_active:false,backdrop_state:None,search_generation:0,search_expanded:false,search_running:false,search_provider:crate::search_ui::Provider::All,result_language:String::new(),result_provider:crate::search_ui::Provider::All,settings:false,sidebar_collapsed:false,result_language_filter:String::new(),dark:prefs.theme!="Light",styled:false,searched:false,result_filter:String::new(),
             settings_page:0,page:0,saved_key:key.clone(),saved_os_key:os_key.clone(),
             index:prefs.index.clone(),blob:prefs.blob.clone(),lang:crate::search_ui::normalized_languages(&prefs.language),prefs:prefs.clone(),saved_prefs:prefs.clone(),prefs_observed:prefs,prefs_changed_at:Instant::now(),
             key,os_key,title:String::new(),season:String::new(),episode:String::new(),
@@ -80,14 +80,14 @@ impl eframe::App for App {
                     self.search_pending=None;self.search_running=false;
                     match result{
                         Ok((rows,warning))=>{
-                            self.search_expanded=rows.is_empty();
+                            
                             self.search_feedback=if warning.is_empty(){Feedback::Success(format!("{} subtitles found",rows.len()))}else{Feedback::Partial(format!("{} subtitles found. {warning}",rows.len()))};
                             self.results=rows;
                         }
-                        Err(e)=>{self.search_expanded=true;self.search_feedback=Feedback::Error(e);}
+                        Err(e)=>{self.search_feedback=Feedback::Error(e);}
                     }
                 }
-                Err(mpsc::TryRecvError::Disconnected)=>{self.search_pending=None;self.search_running=false;self.search_expanded=true;self.search_feedback=Feedback::Error("Search worker stopped. Try searching again.".into());}
+                Err(mpsc::TryRecvError::Disconnected)=>{self.search_pending=None;self.search_running=false;self.search_feedback=Feedback::Error("Search worker stopped. Try searching again.".into());}
                 Err(mpsc::TryRecvError::Empty)=>ctx.request_repaint_after(Duration::from_millis(100)),
             }
         }

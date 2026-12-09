@@ -45,13 +45,16 @@ pub(crate) fn database_picker(ui:&mut egui::Ui,label:&str,path:&mut Option<std::
 pub(crate) fn language_name(code:&str)->&str{match code{"DE"=>"German","EN"=>"English","AR"=>"Arabic","FR"=>"French","ES"=>"Spanish","IT"=>"Italian","PT"=>"Portuguese","PL"=>"Polish",_=>code}}
 
 pub(crate) fn toggle(ui:&mut egui::Ui,on:&mut bool)->egui::Response{
-    let (rect,mut response)=ui.allocate_exact_size(egui::vec2(44.0,24.0),egui::Sense::click());
+    let (target,mut response)=ui.allocate_exact_size(egui::vec2(44.0,CONTROL_HEIGHT),egui::Sense::click());
+    let rect=egui::Rect::from_center_size(target.center(),egui::vec2(44.0,24.0));
     if response.clicked(){*on=!*on;response.mark_changed();}
     let v=ui.visuals();let fill=if *on{accent(v.dark_mode)}else{v.widgets.inactive.bg_fill};
     ui.painter().rect_filled(rect,12,fill);
     ui.painter().rect_stroke(rect,12,v.widgets.inactive.bg_stroke,egui::StrokeKind::Inside);
     let x=if *on{rect.right()-12.0}else{rect.left()+12.0};
-    ui.painter().circle_filled(egui::pos2(x,rect.center().y),8.0,if *on{egui::Color32::WHITE}else{v.text_color()});
+    ui.painter().circle_filled(egui::pos2(x,rect.center().y),8.0,if *on&&!v.dark_mode{egui::Color32::WHITE}else if *on{egui::Color32::from_gray(20)}else{v.text_color()});
+    if response.has_focus(){ui.painter().rect_stroke(target,6,egui::Stroke::new(1.5,accent(v.dark_mode)),egui::StrokeKind::Inside);}
+    response.widget_info(||egui::WidgetInfo::selected(egui::WidgetType::Checkbox,ui.is_enabled(),*on,"Toggle setting"));
     response.on_hover_text(if *on{"On"}else{"Off"})
 }
 pub(crate) fn setting_row(ui:&mut egui::Ui,title:&str,description:&str,control:impl FnOnce(&mut egui::Ui)){

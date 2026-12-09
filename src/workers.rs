@@ -1,24 +1,25 @@
 //! On-demand workers. No permanent threads or asynchronous runtime.
 use std::{path::PathBuf,sync::mpsc::{self,Receiver}};
 use crate::{model::Subtitle,providers::{search_all,download}};
-pub(crate) enum Event { Search(Result<(Vec<Subtitle>,String),String>), Download(Result<String,String>) }
+pub(crate) type SearchResult=Result<(Vec<Subtitle>,String),String>;
+pub(crate) type DownloadResult=Result<String,String>;
 pub(crate) struct SearchJob {pub subdl:String,pub os:String,pub index:Option<PathBuf>,pub title:String,pub language:String,pub season:String,pub episode:String}
 pub(crate) struct DownloadJob {pub subtitle:Subtitle,pub folder:PathBuf,pub os_key:String,pub blob:Option<PathBuf>,pub extract_archives:bool}
-fn spawn(job:impl FnOnce()->Event+Send+'static,wake:impl FnOnce()+Send+'static)->Receiver<Event>{
+fn spawn<T:Send+'static>(job:impl FnOnce()->T+Send+'static,wake:impl FnOnce()+Send+'static)->Receiver<T>{
     let (tx,rx)=mpsc::channel();
     std::thread::spawn(move||{let _=tx.send(job());wake();});
     rx
 }
-pub(crate) fn search(job:SearchJob,wake:impl FnOnce()+Send+'static)->Receiver<Event>{
-    spawn(move||Event::Search(search_all(job.subdl.trim(),job.os.trim(),job.index,job.title.trim(),&job.language,&job.season,&job.episode)),wake)
+pub(crate) fn search(job:SearchJob,wake:impl FnOnce()+Send+'static)->Receiver<SearchResult>{
+    spawn(move||search_all(job.subdl.trim(),job.os.trim(),job.index,job.title.trim(),&job.language,&job.season,&job.episode),wake)
 }
-pub(crate) fn save(job:DownloadJob,wake:impl FnOnce()+Send+'static)->Receiver<Event>{
-    spawn(move||Event::Download(std::fs::create_dir_all(&job.folder).map_err(|e|format!("Cannot create subtitle folder: {e}")).and_then(|_|download(job.subtitle,job.folder,job.os_key.trim(),job.blob,job.extract_archives))),wake)
+pub(crate) fn save(job:DownloadJob,wake:impl FnOnce()+Send+'static)->Receiver<DownloadResult>{
+    spawn(move||std::fs::create_dir_all(&job.folder).map_err(|e|format!("Cannot create subtitle folder: {e}")).and_then(|_|download(job.subtitle,job.folder,job.os_key.trim(),job.blob,job.extract_archives)),wake)
 }
 #[cfg(test)] mod tests{
     use super::*;
     #[test] fn worker_delivers_event(){
-        let rx=spawn(||Event::Download(Ok("done".into())),||{});
-        assert!(matches!(rx.recv_timeout(std::time::Duration::from_secs(2)),Ok(Event::Download(Ok(s))) if s=="done"));
+        let rx=spawn(||Ok::<_,String>("done".to_owned()),||{});
+        assert!(matches!(rx.recv_timeout(std::time::Duration::from_secs(2)),Ok(Ok(s)) if s=="done"));
     }
 }

@@ -3,19 +3,20 @@ use std::path::PathBuf;
 #[derive(Clone,Debug,PartialEq,Serialize,Deserialize)]
 #[serde(default)]
 pub struct Preferences {
-    pub theme:String, pub mica_alt:bool, pub compact:bool, pub language:String,
+    pub theme:String, pub mica_alt:bool, pub compact:bool, pub language:String, pub group_results:bool,
     pub index:Option<PathBuf>, pub blob:Option<PathBuf>, pub destination:Option<PathBuf>,
-    pub extract_archives:bool, pub include_prereleases:bool,
+    pub extract_archives:bool, pub update_channel:crate::updates::Channel,
     pub online:bool, pub window_size:[f32;2],
 }
 impl Default for Preferences {
-    fn default()->Self {Self{theme:"System".into(),mica_alt:false,compact:false,language:"DE".into(),index:None,blob:None,destination:None,extract_archives:true,include_prereleases:true,online:false,window_size:[900.0,690.0]}}
+    fn default()->Self {Self{theme:"System".into(),mica_alt:false,compact:false,language:"DE".into(),group_results:true,index:None,blob:None,destination:None,extract_archives:true,update_channel:crate::updates::Channel::Stable,online:false,window_size:[900.0,690.0]}}
 }
 fn config_path(name:&str)->Result<PathBuf,String>{
     let base=std::env::var_os("APPDATA").or_else(||std::env::var_os("XDG_CONFIG_HOME")).map(PathBuf::from).or_else(||std::env::var_os("HOME").map(|p|PathBuf::from(p).join(".config"))).ok_or("No local configuration directory")?;
     Ok(base.join(name).join("settings.json"))
 }
 fn path()->Result<PathBuf,String>{config_path("SubLoader")}
+pub(crate) fn extension_root()->Result<PathBuf,String>{Ok(path()?.parent().ok_or("Invalid config directory")?.join("extensions"))}
 pub fn load()->Preferences{
     let Ok(new)=path() else{return Preferences::default();};
     match std::fs::read(&new){

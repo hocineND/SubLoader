@@ -78,7 +78,7 @@ Workers run with your user permissions. A separate process is not a security san
 - Existing SubHunter-RS preferences are migrated if the new settings file does not exist.
 - API keys are stored in Windows Credential Manager, not plaintext settings.
 - Extensions: `%APPDATA%/SubLoader/extensions/`.
-- Manual update checks are available under Settings → About; private repository access may require a session-only authorized read token.
+- Manual public GitHub update checks under Settings → About support Stable and opt-in Development channels without a token. Development releases use immutable build identifiers. In-app installation remains gated by security and rollback review.
 
 ## Limits and compatibility
 

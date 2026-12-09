@@ -42,12 +42,12 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $tag = 'v1.0.0'
-          $asset = 'SubLoader-v1.0.0-windows-x64.exe'
+          $asset = 'subloader.exe'
           Copy-Item target/release/subloader.exe $asset
           $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $asset" | Set-Content -Encoding ascii SHA256SUMS.txt
-          $setup = "SubLoader-v1.0.0-Setup-x64.exe"
-          Copy-Item "dist/$setup" $setup
+          $setup = "SubLoader-Setup-x64.exe"
+          Copy-Item "dist/SubLoader-v1.0.0-Setup-x64.exe" $setup
           $setupHash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
           "$setupHash  $setup" | Add-Content -Encoding ascii SHA256SUMS.txt
           "Commit: $env:GITHUB_SHA" | Set-Content -Encoding ascii BUILD.txt

@@ -1,4 +1,4 @@
-use crate::{app::App,workers::{self,SearchJob,DownloadJob},storage::download_folder,icons::icon_button,theme::{surface,language_name}};
+use crate::{app::App,workers::{self,SearchJob,DownloadJob},storage::download_folder,theme::{surface,language_name}};
 use eframe::egui;
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
@@ -17,9 +17,6 @@ pub(crate) fn normalized_languages(value:&str)->String{
     let codes=language_codes(value);if codes.is_empty(){"DE".into()}else{codes.join(",")}
 }
 fn language_summary(value:&str)->String{let codes=language_codes(value);if codes.len()<=2{codes.iter().map(|c|language_name(c)).collect::<Vec<_>>().join(", ")}else{format!("{} languages",codes.len())}}
-#[derive(Clone,Copy,Debug,Default,PartialEq,Eq,serde::Serialize,serde::Deserialize)]
-pub enum ResultView{Compact,Cards,Grid,#[default] Tree}
-fn columns(width:f32)->usize{if width>=1800.0{4}else if width>=1200.0{3}else if width>=650.0{2}else{1}}
 fn language_picker(ui:&mut egui::Ui,value:&mut String,width:f32){
     egui::ComboBox::from_id_salt("language").selected_text(language_summary(value)).width(width).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show_ui(ui,|ui|{
         let mut codes=language_codes(value);
@@ -52,7 +49,7 @@ fn start_search(app:&mut App,ui:&egui::Ui){
     };
     app.result_title=job.title.trim().to_owned();app.result_language=job.language.clone();
     app.result_season=job.season.clone();app.result_episode=job.episode.clone();app.result_provider=provider;
-    app.results.clear();app.search_generation=app.search_generation.wrapping_add(1);app.result_filter.clear();app.result_language_filter.clear();app.searched=true;app.search_running=true;app.search_feedback=crate::feedback::Feedback::Running("Searching subtitle sources…".into());
+    app.results.clear();app.results_view.reset(&[]);app.search_generation=app.search_generation.wrapping_add(1);app.result_filter.clear();app.result_language_filter.clear();app.searched=true;app.search_running=true;app.search_feedback=crate::feedback::Feedback::Running("Searching subtitle sources…".into());
     let wake=ui.ctx().clone();app.search_pending=Some(workers::search(job,move||wake.request_repaint()));
 }
 pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,providers:usize){
@@ -135,9 +132,7 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,providers:usize){
             if !app.result_episode.is_empty(){summary.push_str(&format!(" · E{}",app.result_episode));}
             summary.push_str(&format!(" · {} results",app.results.len()));
             ui.label(egui::RichText::new(summary).weak().size(12.0));
-            for (mode,icon,tip) in [(ResultView::Compact,"list","Compact results"),(ResultView::Cards,"card","Full-width cards"),(ResultView::Grid,"cards","Responsive grid"),(ResultView::Tree,"tree","Season and episode tree")]{
-                if icon_button(ui,icon,None,app.prefs.result_view==mode,34.0,tip).clicked(){app.prefs.result_view=mode;}
-            }
+            if !app.results.is_empty(){ui.checkbox(&mut app.prefs.group_results,"Group by season");}
             if !app.results.is_empty(){
                 egui::ComboBox::from_id_salt("result_language").selected_text(if app.result_language_filter.is_empty(){"All languages"}else{language_name(&app.result_language_filter)}).show_ui(ui,|ui|{
                     ui.selectable_value(&mut app.result_language_filter,String::new(),"All languages");
@@ -158,72 +153,8 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,providers:usize){
         });});
         return;
     }
-    let filter=app.result_filter.to_lowercase();
-    let mut selected=None;
-    let visible:Vec<_>=app.results.iter().filter(|sub|{
-        let provider=provider_label(sub);
-        let label=if sub.release_name.is_empty(){&sub.name}else{&sub.release_name};
-        (app.result_language_filter.is_empty()||sub.language==app.result_language_filter)
-            &&(filter.is_empty()||format!("{label} {} {provider} {}",sub.name,language_name(&sub.language)).to_lowercase().contains(&filter))
-    }).collect();
-    if visible.is_empty(){ui.label("No results match the current filters.");}
-    egui::ScrollArea::vertical().auto_shrink([false,false]).show(ui,|ui|{
-        let mode=app.prefs.result_view;
-        if mode==ResultView::Tree{
-            ui.push_id(("series_tree",app.search_generation),|ui|{
-                let mut seasons:std::collections::BTreeMap<u32,std::collections::BTreeMap<crate::result_tree::Group,Vec<&crate::model::Subtitle>>>=std::collections::BTreeMap::new();
-                let mut unknown=Vec::new();
-                for &sub in &visible{
-                    match crate::result_tree::classify(sub){
-                        Some((season,group))=>seasons.entry(season).or_default().entry(group).or_default().push(sub),
-                        None=>unknown.push(sub),
-                    }
-                }
-                let mut draw=|ui:&mut egui::Ui,sub:&crate::model::Subtitle|{
-                    let ready=!downloading&&if sub.offline_id.is_some(){app.blob.is_some()}else if sub.os_id.is_some(){app.prefs.online&&!app.os_key.trim().is_empty()}else{app.prefs.online};
-                    if result_row(ui,sub,ResultView::Cards,ready){selected=Some(sub.clone());}
-                };
-                if seasons.is_empty(){
-                    // Movie results and unrecognized TV results remain accessible without extra nesting.
-                    for sub in unknown{draw(ui,sub);}
-                }else{
-                    let one_season=seasons.len()==1;
-                    for (season,groups) in seasons{
-                        let total:usize=groups.values().map(Vec::len).sum();
-                        let episodes=groups.keys().filter(|g|matches!(g,crate::result_tree::Group::Episode(_))).count();
-                        egui::CollapsingHeader::new(format!("Season {season:02} · {episodes} episodes · {total} subtitles"))
-                            .id_salt(("season",season)).default_open(one_season).show(ui,|ui|{
-                                let one_group=groups.len()==1;
-                                for (group,subs) in groups{
-                                    egui::CollapsingHeader::new(format!("{} · {} subtitles",group.label(),subs.len()))
-                                        .id_salt((season,&group)).default_open(one_group).show(ui,|ui|{
-                                            for sub in subs{draw(ui,sub);}
-                                        });
-                                }
-                            });
-                    }
-                    if !unknown.is_empty(){
-                        egui::CollapsingHeader::new(format!("Unclassified results · {}",unknown.len())).id_salt("unclassified").show(ui,|ui|{for sub in unknown{draw(ui,sub);}});
-                    }
-                }
-            });
-        }else{
-            let count=if mode==ResultView::Grid{columns(ui.available_width())}else{1};
-            let gap=ui.spacing().item_spacing.x;
-            let width=((ui.available_width()-gap*(count-1) as f32)/count as f32).max(0.0);
-            for chunk in visible.chunks(count){
-                ui.horizontal_top(|ui|{
-                    for &sub in chunk{
-                        let ready=!downloading&&if sub.offline_id.is_some(){app.blob.is_some()}else if sub.os_id.is_some(){app.prefs.online&&!app.os_key.trim().is_empty()}else{app.prefs.online};
-                        ui.allocate_ui_with_layout(egui::vec2(width,0.0),egui::Layout::top_down(egui::Align::Min),|ui|{
-                            ui.set_width(width);
-                            if result_row(ui,sub,mode,ready){selected=Some(sub.clone());}
-                        });
-                    }
-                });
-            }
-        }
-    });
+    let online=app.prefs.online;let archive=app.blob.is_some();let os_ready=!app.os_key.trim().is_empty();
+    let selected=app.results_view.show(ui,&app.results,&app.result_filter,&app.result_language_filter,app.prefs.group_results,app.prefs.compact,&app.result_season,&app.result_episode,|sub|!downloading&&if sub.offline_id.is_some(){archive}else if sub.os_id.is_some(){online&&os_ready}else{online}).map(|i|app.results[i].clone());
             if let Some(sub)=selected{
                 if let Some(path)=app.prefs.destination.clone().or_else(||rfd::FileDialog::new().pick_folder()){
                     app.download_feedback=crate::feedback::Feedback::Running(format!("Downloading {}",if sub.release_name.is_empty(){&sub.name}else{&sub.release_name}));
@@ -238,39 +169,8 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,providers:usize){
             }
 }
 
-fn result_row(ui:&mut egui::Ui,sub:&crate::model::Subtitle,mode:ResultView,ready:bool)->bool{
-    let mut clicked=false;
-    let mut draw=|ui:&mut egui::Ui|{
-        let inner=ui.available_width();
-        let gap=ui.spacing().item_spacing.x;
-        let label=if sub.release_name.is_empty(){&sub.name}else{&sub.release_name};
-        let meta=format!("{} · {}",if sub.language.is_empty(){"Unknown language"}else{language_name(&sub.language)},provider_label(sub));
-        let hint=format!("{label}\n{meta}\n{}",sub.name);
-        let text_width=(inner-34.0-gap).max(0.0);
-        ui.horizontal_top(|ui|{
-            ui.allocate_ui_with_layout(egui::vec2(text_width,34.0),egui::Layout::top_down(egui::Align::Min),|ui|{
-                ui.set_width(text_width);
-                ui.spacing_mut().item_spacing.y=0.0;
-                // Do not use add_sized for labels: it centers their content.
-                if mode==ResultView::Compact{
-                    ui.add_space(7.0);
-                    ui.add(egui::Label::new(format!("{label}   ·   {meta}")).truncate().selectable(true)).on_hover_text(&hint);
-                }else{
-                    ui.add(egui::Label::new(egui::RichText::new(label).size(14.0)).truncate().selectable(true)).on_hover_text(&hint);
-                    ui.add(egui::Label::new(egui::RichText::new(meta).weak().size(11.0)).truncate()).on_hover_text(&hint);
-                }
-            });
-            ui.add_enabled_ui(ready,|ui|{clicked=icon_button(ui,"download",None,false,34.0,"Download subtitle").clicked();});
-        });
-    };
-    if mode==ResultView::Compact{draw(ui);ui.separator();}else{surface(ui,draw);}
-    clicked
-}
-
-fn provider_label(sub:&crate::model::Subtitle)->&'static str{if sub.offline_id.is_some(){"Offline"}else if sub.os_id.is_some(){"OpenSubtitles"}else{"SubDL"}}
 #[cfg(test)]mod tests{
     use super::*;
     #[test]fn numeric_options(){assert!(valid_number("",100));assert!(valid_number("0",100));assert!(valid_number("100",100));assert!(!valid_number("101",100));assert!(!valid_number("-1",100));assert!(!valid_number("abc",100));}
     #[test]fn normalize(){assert_eq!(normalized_languages("ar,DE,ar,xx"),"DE,AR");assert_eq!(normalized_languages(""),"DE");}
-    #[test]fn responsive_breakpoints(){assert_eq!(columns(649.0),1);assert_eq!(columns(650.0),2);assert_eq!(columns(1200.0),3);assert_eq!(columns(1800.0),4);}
 }

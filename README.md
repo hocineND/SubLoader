@@ -18,7 +18,7 @@ Two Windows x64 distribution formats are prepared: a standalone portable executa
 
 - SubDL, OpenSubtitles and offline SQLite search.
 - Multiple languages, provider, season and episode filters.
-- Tree, Compact, Cards and Grid result views; Tree is the default for new configurations.
+- Adaptive result rows with optional season/episode grouping and compact density.
 - Season packs, multi-episode releases and unclassified results remain visible.
 - Parallel provider searches, automatic subtitle extraction or archive preservation.
 - Organized download folders and duplicate-safe filenames.

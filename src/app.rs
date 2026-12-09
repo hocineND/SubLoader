@@ -15,7 +15,7 @@ pub(crate) struct App {
     pub(crate) key: String, pub(crate) os_key: String, pub(crate) title: String, pub(crate) lang: String, pub(crate) season: String, pub(crate) episode: String,
     pub(crate) result_title: String, pub(crate) result_season: String, pub(crate) result_episode: String,
     pub(crate) update_token:String, pub(crate) update_status:String, pub(crate) update_pending:Option<Receiver<Result<crate::updates::Outcome,String>>>,
-    pub(crate) results: Vec<Subtitle>, pub(crate) search_pending: Option<Receiver<SearchResult>>,pub(crate) download_pending:Option<Receiver<DownloadResult>>,pub(crate) search_feedback:Feedback,pub(crate) download_feedback:Feedback,pub(crate) credential_feedback:Feedback,preference_feedback:Feedback,prefs_observed:preferences::Preferences,prefs_changed_at:Instant,
+    pub(crate) results: Vec<Subtitle>,pub(crate) results_view:crate::results_ui::ResultsView, pub(crate) search_pending: Option<Receiver<SearchResult>>,pub(crate) download_pending:Option<Receiver<DownloadResult>>,pub(crate) search_feedback:Feedback,pub(crate) download_feedback:Feedback,pub(crate) credential_feedback:Feedback,preference_feedback:Feedback,prefs_observed:preferences::Preferences,prefs_changed_at:Instant,
 }
 impl Default for App {
     fn default() -> Self {
@@ -27,7 +27,7 @@ impl Default for App {
             index:prefs.index.clone(),blob:prefs.blob.clone(),lang:crate::search_ui::normalized_languages(&prefs.language),prefs:prefs.clone(),saved_prefs:prefs.clone(),prefs_observed:prefs,prefs_changed_at:Instant::now(),
             key,os_key,title:String::new(),season:String::new(),episode:String::new(),
             update_token:String::new(),update_status:String::new(),update_pending:None,
-            result_title:String::new(),result_season:String::new(),result_episode:String::new(),results:vec![],search_pending:None,download_pending:None,search_feedback:Feedback::Idle,download_feedback:Feedback::Idle,credential_feedback:Feedback::Idle,preference_feedback:Feedback::Idle}
+            result_title:String::new(),result_season:String::new(),result_episode:String::new(),results:vec![],results_view:Default::default(),search_pending:None,download_pending:None,search_feedback:Feedback::Idle,download_feedback:Feedback::Idle,credential_feedback:Feedback::Idle,preference_feedback:Feedback::Idle}
     }
 }
 impl App {
@@ -82,7 +82,7 @@ impl eframe::App for App {
                         Ok((rows,warning))=>{
                             
                             self.search_feedback=if warning.is_empty(){Feedback::Success(format!("{} subtitles found",rows.len()))}else{Feedback::Partial(format!("{} subtitles found. {warning}",rows.len()))};
-                            self.results=rows;
+                            self.results_view.reset(&rows);self.results=rows;
                         }
                         Err(e)=>{self.search_feedback=Feedback::Error(e);}
                     }

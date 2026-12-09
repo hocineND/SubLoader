@@ -15,6 +15,7 @@ mod workers;
 mod feedback;
 mod search_ui;
 mod result_tree;
+mod results_ui;
 mod subtitle_text;
 mod subtitle_formats;
 mod subtitle_clean;

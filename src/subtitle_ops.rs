@@ -11,6 +11,64 @@ pub(crate) fn shift(cues:&[Cue],offset:i64)->Result<Vec<Cue>,String>{
     }
     Ok(out)
 }
+// Keep the top track as timing reference. Only align already-overlapping,
+// approximately matching boundaries; never discard short or unmatched cues.
+pub(crate) fn merge_with_tolerance(top: &[Cue], bottom: &[Cue], tolerance_ms: u64) -> Result<Vec<Cue>, String> {
+    if tolerance_ms == 0 { return merge(top, bottom); }
+    if top.iter().chain(bottom).any(|c| c.end_ms <= c.start_ms) {
+        return Err("Merge requires positive-duration cues.".into());
+    }
+    let tolerance_ms = tolerance_ms.min(1000);
+    let mut starts: Vec<_> = top.iter().collect();
+    let mut ends = starts.clone();
+    starts.sort_unstable_by_key(|c| c.start_ms);
+    ends.sort_unstable_by_key(|c| c.end_ms);
+    let mut adjusted = bottom.to_vec();
+    let mut order: Vec<_> = (0..bottom.len()).collect();
+    order.sort_unstable_by_key(|&i| (bottom[i].start_ms, bottom[i].end_ms));
+    let mut previous_end = 0;
+    for (pos, &i) in order.iter().enumerate() {
+        let c = &bottom[i];
+        let next_start = order.get(pos + 1).map(|&j| bottom[j].start_ms).unwrap_or(u64::MAX);
+        // Existing same-track overlaps are left untouched.
+        if previous_end > c.start_ms || next_start < c.end_ms {
+            previous_end = previous_end.max(c.end_ms);
+            continue;
+        }
+        let start = nearby_boundary(&starts, c, true, tolerance_ms).unwrap_or(c.start_ms);
+        let end = nearby_boundary(&ends, c, false, tolerance_ms).unwrap_or(c.end_ms);
+        if start >= previous_end && end <= next_start && start < end
+            && start < c.end_ms && c.start_ms < end {
+            adjusted[i].start_ms = start;
+            adjusted[i].end_ms = end;
+        }
+        previous_end = previous_end.max(adjusted[i].end_ms);
+    }
+    merge(top, &adjusted)
+}
+
+fn nearby_boundary(sorted: &[&Cue], cue: &Cue, start: bool, tolerance: u64) -> Option<u64> {
+    let boundary = |c: &Cue| if start { c.start_ms } else { c.end_ms };
+    let target = boundary(cue);
+    let lo = sorted.partition_point(|c| boundary(c) < target.saturating_sub(tolerance));
+    let hi = sorted.partition_point(|c| boundary(c) <= target.saturating_add(tolerance));
+    if hi - lo > 32 { return None; }
+    let mut best: Option<(u64, u64)> = None;
+    let mut ambiguous = false;
+    for c in &sorted[lo..hi] {
+        if c.start_ms >= cue.end_ms || cue.start_ms >= c.end_ms { continue; }
+        let value = boundary(c);
+        let distance = target.abs_diff(value);
+        match best {
+            None => { best = Some((distance, value)); ambiguous = false; }
+            Some((d, _)) if distance < d => { best = Some((distance, value)); ambiguous = false; }
+            Some((d, v)) if distance == d && value != v => ambiguous = true,
+            _ => {}
+        }
+    }
+    if ambiguous { None } else { best.map(|(_, value)| value) }
+}
+
 // Sweep cue boundaries: preserve both tracks, including unmatched intervals.
 pub(crate) fn merge(top:&[Cue],bottom:&[Cue])->Result<Vec<Cue>,String>{
     const MAX_OUTPUT_BYTES:usize=16*1024*1024;
@@ -55,6 +113,10 @@ pub(crate) fn merge(top:&[Cue],bottom:&[Cue])->Result<Vec<Cue>,String>{
     fn c(a:u64,b:u64,t:&str)->Cue{Cue{start_ms:a,end_ms:b,text:t.into()}}
     #[test]fn shifts_and_clips(){assert_eq!(shift(&[c(100,300,"a"),c(0,20,"b")],-200).unwrap(),vec![c(0,100,"a")]);assert_eq!(shift(&[c(0,100,"a")],500).unwrap(),vec![c(500,600,"a")]);}
     #[test]fn merge_preserves_unmatched_and_overlap(){assert_eq!(merge(&[c(0,200,"Hallo")],&[c(100,300,"مرحبا")]).unwrap(),vec![c(0,100,"Hallo"),c(100,200,"Hallo\nمرحبا"),c(200,300,"مرحبا")]);}
+    #[test]fn tolerance_eliminates_micro_fragments(){assert_eq!(merge_with_tolerance(&[c(18060,20062,"Hallo")],&[c(17976,20144,"مرحبا")],150).unwrap(),vec![c(18060,20062,"Hallo\nمرحبا")]);}
+    #[test]fn tolerance_can_be_disabled(){let a=[c(100,300,"a")];let b=[c(90,310,"b")];assert_eq!(merge_with_tolerance(&a,&b,0),merge(&a,&b));}
+    #[test]fn preserves_unmatched_short_cue(){assert_eq!(merge_with_tolerance(&[c(1000,2000,"a")],&[c(900,950,"b")],150).unwrap(),vec![c(900,950,"b"),c(1000,2000,"a")]);}
+    #[test]fn one_to_many_keeps_internal_boundary(){assert_eq!(merge_with_tolerance(&[c(1000,3000,"a")],&[c(950,2000,"b"),c(2000,3050,"c")],150).unwrap(),vec![c(1000,2000,"a\nb"),c(2000,3000,"a\nc")]);}
     #[test]fn rejects_excessive_overlap(){let track=vec![c(0,100,"x");257];assert!(merge(&track,&[]).is_err());}
     #[test]fn rejects_zero_duration(){assert!(merge(&[c(1,1,"x")],&[]).is_err());}
     #[test]fn merge_same_track_overlap(){assert_eq!(merge(&[c(0,100,"a"),c(50,150,"b")],&[]).unwrap(),vec![c(0,50,"a"),c(50,100,"a\nb"),c(100,150,"b")]);}

@@ -12,6 +12,7 @@ mod coming_soon;
 mod workers;
 mod search_ui;
 mod subtitle_text;
+mod subtitle_display;
 mod subtitle_formats;
 mod subtitle_clean;
 mod subtitle_validate;

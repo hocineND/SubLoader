@@ -43,7 +43,8 @@ Downloads are organized by title and episode, e.g. `Downloads/Westworld S01E02`.
 ## Subtitle toolbox (v0.8.0)
 
 - Shift SRT timestamps forward or backward.
-- Merge two subtitle tracks by timestamp overlap, retaining unmatched cues.
+- Merge two subtitle tracks by timestamp overlap, retaining unmatched cues. Adjustable timing tolerance (150 ms by default, 0 for exact timing) aligns nearby bottom-track boundaries to the top track; export as SRT, WebVTT or ASS.
+- Arabic and mixed-direction cue previews use the bundled Noto Sans Arabic font and bidirectional shaping. The editor preserves logical Unicode text; full RTL caret navigation is limited by the GUI toolkit. External players control subtitle layout.
 - Convert UTF-8, UTF-16 LE/BE, Windows-1252, Windows-1256 (Arabic) and Windows-1250 to UTF-8. Unicode BOMs are recognized automatically; legacy encodings require explicit selection.
 - Preview results and edit individual cue text and timestamps, with text filtering, pagination and draft apply/revert.
 - Export to a new file without overwriting existing files.

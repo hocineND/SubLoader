@@ -148,6 +148,7 @@ pub(crate) fn write(cues:&[Cue],format:Format)->Result<String,String>{
 #[cfg(test)]mod tests{
     use super::*;
     #[test]fn roundtrip(){let c=vec![Cue{start_ms:1010,end_ms:2040,text:"Hallo, Welt\nمرحبا".into()}];for f in Format::ALL{assert_eq!(parse(&write(&c,f).unwrap(),f).unwrap(),c);}}
+    #[test]fn bilingual_export_keeps_hard_line_breaks(){let c=[Cue{start_ms:1000,end_ms:2000,text:"Guten Morgen!\nصباح الخير!".into()}];assert!(write(&c,Format::Srt).unwrap().contains("Guten Morgen!\nصباح الخير!"));assert!(write(&c,Format::Vtt).unwrap().contains("Guten Morgen!\nصباح الخير!"));assert!(write(&c,Format::Ass).unwrap().contains("Guten Morgen!\\Nصباح الخير!"));}
     #[test]fn vtt_metadata(){let v="WEBVTT\n\nNOTE comment\nignore\n\ncue-a\n00:01.000 --> 00:02.500 align:start\n<i>Hello</i> &amp; world\n";let c=parse(v,Format::Vtt).unwrap();assert_eq!(c[0].text,"Hello & world");assert_eq!(c[0].end_ms,2500);}
     #[test]fn ass_overrides(){let a="[Events]\nFormat: Layer, Start, End, Text\nDialogue: 0,0:00:01.00,0:00:02.00,{\\i1}Hello, world\\NSecond\n";assert_eq!(parse(a,Format::Ass).unwrap()[0].text,"Hello, world\nSecond");}
     #[test]fn position_override_is_not_drawing(){assert_eq!(ass_plain("{\\pos(100,200)}Hello").unwrap(),"Hello");}

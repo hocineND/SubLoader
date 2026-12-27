@@ -150,7 +150,7 @@ impl Tools{
                 let filename=if self.page==4{format!("converted.{ext}")}else if self.page==1{format!("bilingual.{ext}")}else{match self.page{0=>"shifted.srt",3=>"edited.srt",5=>"cleaned.srt",7=>"synchronized.srt",_=>"converted-utf8.srt"}.to_owned()};
                 if let Some(path)=rfd::FileDialog::new().add_filter("Subtitle",&[ext]).set_file_name(filename).save_file(){
                     if path.extension().and_then(|e|e.to_str()).is_none_or(|e|!e.eq_ignore_ascii_case(ext)){self.status=format!("Choose a .{ext} filename.");return;}
-                    let text=if self.page==4||self.page==1{let format=if self.page==1{self.merge_format}else{self.format};match crate::subtitle_formats::write(&self.output,format){Ok(t)=>t,Err(e)=>{self.status=e;return;}}}else{self.converted.clone().unwrap_or_else(||write_srt(&self.output))};
+                    let text=if self.page==4||(self.page==1&&self.merge_format!=crate::subtitle_formats::Format::Srt){let format=if self.page==1{self.merge_format}else{self.format};match crate::subtitle_formats::write(&self.output,format){Ok(t)=>t,Err(e)=>{self.status=e;return;}}}else{self.converted.clone().unwrap_or_else(||write_srt(&self.output))};
                     let result=save_new(&path,text.as_bytes());
                     self.status=match result{Ok(())=>{self.editor.mark_saved();"Saved new subtitle file.".into()},Err(e)=>format!("Save failed (existing files are never overwritten): {e}")};
                 }

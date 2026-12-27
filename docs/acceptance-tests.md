@@ -33,3 +33,17 @@ Guten Morgen!
 | Offline | Disable online search, query a configured local index and retrieve from the matching archive |
 
 Record commit, Windows build, scale, player version, input encoding, steps, expected result, actual result and pass/fail/blocked. Exclude credentials and personal paths.
+
+## Proposed bilingual regression checks
+
+Use the [audit intervals](audits/bazarr-plus.md) with unique text for each source cue.
+
+| Stage | Action | Pass condition |
+| --- | --- | --- |
+| v0.8.2 | Repeat the 84/82 ms example with a later Arabic cue | At 150 ms both edge fragments disappear and the later cue survives |
+| v0.8.2 | Compare raw SRT, VTT and ASS in a browser player and desktop player | Record import support, displayed line count, Arabic joining and punctuation separately. Identify the first stage where a line break disappears |
+| v0.8.4 | Pair one German cue with two successive Arabic cues and reverse the roles | Both short cues remain readable at their own times. No extra flashes across internal boundaries |
+| v0.8.4 | Give German two lines and Arabic one. Swap ASS positions | Both German lines move together. Arabic remains separate. Times are unchanged and rounded intervals stay positive |
+| v0.8.5 | Present only one pair 29 seconds apart, then insert an unmatched intro into a longer track | No automatic pairing on weak evidence. Rejecting a suggestion restores original timing |
+| v0.8.5 | Save a German/Arabic preset and reopen with different files | Layout and timing settings return without reusing private dialogue or silently substituting forced subtitles |
+| Backlog | Process two episodes with one missing language and a previous generated file | One new combination, one explicit skip, no generated file used as input or overwritten |

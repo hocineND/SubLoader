@@ -11,6 +11,8 @@ Start with the [operator guide](operator-guide.md) or follow a control in the [n
 
 ## Product and engineering
 
+- [Proposed movie and series search and Tools redesign](movie-and-series-search.md)
+
 - [Principles](product-philosophy.md), [interface conventions](design-system.md) and [accessibility](accessibility.md)
 - [Architecture](../ARCHITECTURE.md) and [extension protocol](extension-protocol.md)
 - [Performance measurement](performance-protocol.md) and [release process](release-process.md)

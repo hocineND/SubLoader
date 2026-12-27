@@ -11,6 +11,10 @@
 | v0.9.0 | Optional extensions and local English/German → Arabic translation | Test offline after model setup, handle missing models and worker failure, keep the base app independent |
 | v1.0.0 | Stability, accessibility, touch and resource use | Repeat the acceptance suite and record measured performance on named Windows hardware |
 
+## v0.9 candidate review priority
+
+Before promoting the v0.9 candidate, address [movie and series search and Tools layout](docs/movie-and-series-search.md). Verify film searches independently of TV results, preserve real specials, prevent false S00 folders and surface conflicting episode metadata. Check that results and the save destination agree.
+
 ## Bilingual subtitles
 
 Based on the [Bazarr+ audit](docs/audits/bazarr-plus.md). These additions are proposed, with [acceptance checks](docs/acceptance-tests.md) for each stage.

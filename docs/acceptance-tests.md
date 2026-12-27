@@ -1,0 +1,35 @@
+# Acceptance checks
+
+Use two new UTF-8 SRT files. Put the first block in top.srt and the second in bottom.srt.
+
+```text
+1
+00:00:01,100 --> 00:00:03,100
+Guten Morgen!
+```
+
+```text
+1
+00:00:01,016 --> 00:00:03,182
+صباح الخير!
+
+2
+00:00:05,000 --> 00:00:06,000
+إلى اللقاء.
+```
+
+| Check | Expected observation |
+| --- | --- |
+| BH-001 preview and export | Joined Arabic, readable punctuation and identical logical text on reopening |
+| BH-002 inspect 1.100–3.100 s | One cue containing German, a physical newline and Arabic. Record actual display separately in each player |
+| BH-003 baseline | Four cues. Arabic for 84 ms, both for 2,000 ms, Arabic for 82 ms, then the unmatched final cue |
+| BH-003 candidate only | At 0 ms reproduce baseline. At 150 ms expect one paired cue at top times plus the unchanged final cue |
+| BH-004 editor | Paste “موعد 12:30 Berlin” and select the digits. Replace them, apply, save and reopen. Only selected text changes |
+| Unsaved changes | Edit a cue, try switching tools and closing. Return to editor preserves work. Revert resets the draft |
+| File safety | Cancel save, then target an existing name. Original bytes stay intact. A fresh name succeeds |
+| Conversion | Convert a plain SRT to VTT and back. Compare text and timing. Test ASS rounding separately |
+| Cleaning and validation | Duplicate a cue and add a later repetition. Validation reports duplication. Cleaning preserves the later repetition |
+| Sync | Two cues are insufficient. Expect rejection. Repeat with six distinct distributed matches shifted by one second over a minute and verify correction |
+| Offline | Disable online search, query a configured local index and retrieve from the matching archive |
+
+Record commit, Windows build, scale, player version, input encoding, steps, expected result, actual result and pass/fail/blocked. Exclude credentials and personal paths.

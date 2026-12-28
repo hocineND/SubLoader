@@ -12,19 +12,41 @@ pub(crate) fn download_folder(base:&std::path::Path,title:&str,season:&str,episo
     let clean=clean.trim_matches(|c|c==' '||c=='.');
     let clean=if clean.is_empty(){"Subtitles"}else{clean};
     let mut name=clean.to_owned();
-    if let Ok(n)=season.parse::<u32>(){name.push_str(&format!(" S{n:02}"));}
-    if let Ok(n)=episode.parse::<u32>(){if season.parse::<u32>().is_ok(){name.push_str(&format!("E{n:02}"));}else{name.push_str(&format!(" E{n:02}"));}}
     let stem=name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
     if matches!(stem.as_str(),"CON"|"PRN"|"AUX"|"NUL"|"COM1"|"COM2"|"COM3"|"COM4"|"COM5"|"COM6"|"COM7"|"COM8"|"COM9"|"LPT1"|"LPT2"|"LPT3"|"LPT4"|"LPT5"|"LPT6"|"LPT7"|"LPT8"|"LPT9"){name.insert(0,'_');}
-    base.join(name)
+    let root=base.join(name);
+    let episode=episode.parse::<u32>().ok().filter(|n|*n>0);
+    match (season.parse::<u32>().ok(),episode) {
+        (Some(s),Some(e))=>root.join(format!("Season {s:02}")).join(format!("S{s:02}E{e:02}")),
+        (Some(s),None)=>root.join(format!("Season {s:02}")),
+        (None,Some(e))=>root.join(format!("E{e:02}")),
+        (None,None)=>root,
+    }
+}
+
+// Use only parsed numbers from ZIP names. Never reproduce archive directories.
+fn entry_folder(folder:&std::path::Path,name:&str)->PathBuf {
+    if let Some((s,crate::result_tree::Group::Episode(e)))=crate::result_tree::parse_name(name) {
+        let season=format!("Season {s:02}");
+        if folder.file_name().and_then(|v|v.to_str())==Some(season.as_str()) {
+            return folder.join(format!("S{s:02}E{e:02}"));
+        }
+    }
+    folder.to_owned()
 }
 #[cfg(test)]
 mod folder_tests{
     use super::*;
     #[test]fn groups_by_title_and_season(){
         let base=std::path::Path::new("Downloads");
-        assert_eq!(download_folder(base,"Westworld","1",""),base.join("Westworld S01"));
-        assert_eq!(download_folder(base,"Westworld","1","2"),base.join("Westworld S01E02"));
+        assert_eq!(download_folder(base,"Westworld","1",""),base.join("Westworld/Season 01"));
+        assert_eq!(download_folder(base,"Westworld","1","2"),base.join("Westworld/Season 01/S01E02"));
+        let season=download_folder(base,"Show (2026)","02","");
+        assert_eq!(season,base.join("Show (2026)/Season 02"));
+        assert_eq!(entry_folder(&season,"Show.S02E03.de.srt"),download_folder(base,"Show (2026)","2","3"));
+        assert_eq!(entry_folder(&season,"Show.S01E03.srt"),season);
+        assert_eq!(entry_folder(&season,"Show.S02E03E04.srt"),season);
+        assert_eq!(download_folder(base,"Show","0","4"),base.join("Show/Season 00/S00E04"));
         assert_eq!(download_folder(base,"Interstellar","",""),base.join("Interstellar"));
         assert_eq!(download_folder(base,"../..","",""),base.join("_"));
         assert_eq!(download_folder(base,"CON","",""),base.join("_CON"));
@@ -102,10 +124,19 @@ fn extract_subtitles(bytes: &[u8], folder: &std::path::Path) -> Result<Saved,Str
         let stem: String = stem.chars().map(|c| if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.') { c } else { '_' }).take(100).collect();
         let stem = stem.trim_matches(|c| c == '.' || c == ' ');
         // Prefix avoids Windows reserved device names; create_new never overwrites.
+        let destination=entry_folder(folder,name);
+        if destination!=folder {
+            match std::fs::create_dir(&destination) {
+                Ok(())=>(),
+                Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>(),
+                Err(e)=>return Err(format!("Cannot create episode folder: {e}")),
+            }
+            crate::extension_registry::ordinary(&destination,true)?;
+        }
         let mut saved = false;
         for suffix in 0..1000 {
             let filename = if suffix == 0 { format!("sub-{stem}.{extension}") } else { format!("sub-{stem}-{suffix}.{extension}") };
-            let path=folder.join(filename);
+            let path=destination.join(filename);
             match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(mut file) => {
                     if let Err(e)=file.write_all(&data) {

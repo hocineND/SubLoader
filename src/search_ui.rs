@@ -59,7 +59,7 @@ fn start_search(app:&mut App,ui:&egui::Ui){
     };
     app.result_title=job.title.trim().to_owned();
     if let Some(t)=&app.posters.chosen {
-        if t.media==Media::Movie && !t.year.is_empty() {
+        if !t.year.is_empty() && !app.result_title.ends_with(&format!("({})",t.year)) {
             app.result_title=format!("{} ({})",app.result_title,t.year);
         }
     }
@@ -313,7 +313,11 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,providers:usize){
                     let key=app.os_key.clone();let blob=app.blob.clone();let extract_archives=app.prefs.extract_archives;
                     let season=classified.as_ref().map(|(s,_)|s.to_string()).unwrap_or_else(||app.result_season.clone());
                     let episode=match classified{Some((_,crate::result_tree::Group::Episode(e)))=>e.to_string(),Some(_)=>String::new(),None=>app.result_episode.clone()};
-                    let folder=download_folder(&path,&app.result_title,&season,&episode);
+                    let folder=if sub.media==Media::Movie || app.result_media==Media::Movie {
+                        download_folder(&path,&app.result_title,"","")
+                    } else {
+                        download_folder(&path,&app.result_title,&season,&episode)
+                    };
                     let wake=ui.ctx().clone();
                     app.download_pending=Some(workers::save(DownloadJob{generation:app.search_generation,subtitle:sub,folder,os_key:key,blob,extract_archives},move||wake.request_repaint()));
                 }

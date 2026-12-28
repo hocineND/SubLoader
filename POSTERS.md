@@ -7,7 +7,7 @@ The picker uses the [Cinemeta catalog manifest](https://v3-cinemeta.strem.io/man
 - Submitting an online poster search sends the title and media type to Cinemeta. Its image hosts receive requests for visible artwork. In-flight requests can finish after the panel closes.
 - Catalog requests use an isolated client. They receive no subtitle credentials. Local-only mode and the Offline provider disable lookup.
 - Cards retain decoded thumbnails only in memory for the active results. Missing or unsupported artwork falls back to the title, year when supplied, type and IMDb identifier.
-- The selected ID goes to enabled online subtitle providers. Their own credential requirements still apply. The local database searches by title. An exact movie selection adds the supplied year to the output folder.
+- The selected ID goes to enabled online subtitle providers. Their own credential requirements still apply. The local database searches by title. Selecting a movie or series adds the supplied year to the output folder.
 
 ## Manual verification before release
 

@@ -50,7 +50,7 @@ Choose **Settings → Appearance → Control size** for Standard, Touch or Compa
 2. Enable online search and enter your personal API key from [SubDL](https://subdl.com/panel/api) or [OpenSubtitles](https://www.opensubtitles.com/). Alternatively, configure a local library.
 3. Save credentials and choose download preferences.
 4. Choose All, Movies or TV series. Enter a title and select languages. For TV series, you can narrow by season and episode. Online Search shows [Cinemeta posters](POSTERS.md) first. Select a title to load subtitles immediately. Turn off posters in Search options for direct searches.
-5. Download the desired release.
+5. Download the desired release. Episodes go in `Series (Year)/Season 02/S02E03/`, with all languages together. Movies use `Movie (Year)/`. The catalog year is omitted when unavailable. Season packs split into episode folders when filenames identify a single episode in that season. Other entries stay at season level. Existing files are left in place.
 
 For each language and online media type, SubDL requests up to 30 results and OpenSubtitles requests up to five pages. All queries both types. The offline limit is 2,000 results per language. Groups reflect available matches.
 

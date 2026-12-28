@@ -109,7 +109,7 @@ fn collect_downloads(
     let mut errors = Vec::new();
     for sub in std::iter::once(first).chain(second) {
         let language = sub.language.clone();
-        let label = crate::theme::language_name(&language);
+        let label = crate::language::name(&language);
         match save_one(sub) {
             Ok(saved) => {
                 successes.push(if pair {

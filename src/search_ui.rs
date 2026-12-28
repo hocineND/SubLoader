@@ -2,10 +2,12 @@ use crate::{
     app::App,
     feedback::Feedback,
     icons::{self, Icon},
+    language::{name as language_name, SUPPORTED as LANGUAGES},
+    language_ui,
     model::{Media, Subtitle},
     results_ui::Selection,
     storage::download_folder,
-    theme::{self, language_name},
+    theme,
     workers::{self, DownloadJob, SearchJob},
 };
 use eframe::egui;
@@ -81,16 +83,6 @@ pub(crate) fn source_picker(ui: &mut egui::Ui, selected: &mut Provider, choices:
     );
 }
 
-pub(crate) const LANGUAGES: [(&str, &str); 8] = [
-    ("DE", "German"),
-    ("EN", "English"),
-    ("AR", "Arabic"),
-    ("FR", "French"),
-    ("ES", "Spanish"),
-    ("IT", "Italian"),
-    ("PT", "Portuguese"),
-    ("PL", "Polish"),
-];
 pub(crate) fn language_codes(value: &str) -> Vec<&'static str> {
     LANGUAGES
         .iter()
@@ -108,50 +100,41 @@ pub(crate) fn normalized_languages(value: &str) -> String {
 }
 
 fn language_summary(value: &str) -> String {
-    let codes = language_codes(value);
-    if codes.len() <= 2 {
-        codes
-            .iter()
-            .map(|c| language_name(c))
-            .collect::<Vec<_>>()
-            .join(" + ")
-    } else {
-        format!("{} languages", codes.len())
-    }
+    language_codes(value)
+        .into_iter()
+        .map(language_name)
+        .collect::<Vec<_>>()
+        .join(" + ")
 }
 
 // Commit a multi-selection once when the menu closes, never per checkbox.
 fn languages(ui: &mut egui::Ui, value: &mut String, editing: bool) -> bool {
-    let summary = language_summary(value);
+    let mut codes = language_codes(value);
+    let label = format!("Change subtitle languages · {}", language_summary(value));
     let response = if editing {
-        icons::action(ui, Icon::Edit, None, "Change subtitle languages", 38., true)
+        icons::action(ui, Icon::Edit, None, &label, 38., true)
     } else {
-        ui.add(icons::button(ui, Icon::Translate, &summary).corner_radius(18))
+        language_ui::picker(ui, &codes, &label)
     };
-    icons::focus(ui, &response);
-    icons::named(ui, &response, &format!("Change subtitle languages · {summary}"));
+    icons::named(ui, &response, &label);
     let menu = egui::Popup::menu(&response)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
             ui.strong("Subtitle languages");
-            let mut codes = language_codes(value);
-            for (code, name) in LANGUAGES {
-                let mut checked = codes.contains(&code);
-                if ui
-                    .add_enabled(
-                        !checked || codes.len() > 1,
-                        egui::Checkbox::new(&mut checked, name),
-                    )
-                    .changed()
-                {
-                    if checked {
-                        codes.push(code);
-                    } else {
-                        codes.retain(|c| *c != code);
+            let height = (ui.ctx().content_rect().height() - 124.).max(80.);
+            egui::ScrollArea::vertical().max_height(height).show(ui, |ui| {
+                for (code, name) in LANGUAGES {
+                    let checked = codes.contains(&code);
+                    if language_ui::option(ui, code, name, checked, !checked || codes.len() > 1) {
+                        if checked {
+                            codes.retain(|c| *c != code);
+                        } else {
+                            codes.push(code);
+                        }
+                        *value = normalized_languages(&codes.join(","));
                     }
-                    *value = normalized_languages(&codes.join(","));
                 }
-            }
+            });
             if ui.button("Done").clicked() {
                 ui.close();
             }
@@ -384,23 +367,9 @@ fn result_controls(app: &mut App, ui: &mut egui::Ui, available: bool) {
         let codes = language_codes(&app.result_language);
         for &code in &codes {
             let count = app.results.iter().filter(|s| s.language == code).count();
-            let label = format!("{} · {count}", language_name(code));
-            if codes.len() == 1 || count == 0 {
-                ui.weak(label);
-            } else {
-                let active = app.result_language_filter == code;
-                let chip = ui.add(egui::Button::new(label).selected(active).corner_radius(18));
-                icons::focus(ui, &chip);
-                if chip
-                    .on_hover_text(if active {
-                        "Show all languages"
-                    } else {
-                        "Show only this language"
-                    })
-                    .clicked()
-                {
-                    app.result_language_filter = if active { String::new() } else { code.to_owned() };
-                }
+            let active = app.result_language_filter == code;
+            if language_ui::filter(ui, code, count, active, codes.len() > 1 && count > 0) {
+                app.result_language_filter = if active { String::new() } else { code.to_owned() };
             }
         }
         if available {
@@ -734,6 +703,75 @@ mod tests {
             }
             assert_eq!(submitted, expected);
         }
+    }
+
+    #[test]
+    fn language_picker_keeps_the_last_language_and_closes_on_done() {
+        let ctx = egui::Context::default();
+        theme::apply_theme(&ctx, true, false, false);
+        let mut selected = "DE".to_owned();
+        let frame = |value: &mut String, events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(320., 590.),
+                )),
+                events,
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| {
+                languages(ui, value, false);
+            })
+        };
+        let key = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&mut selected, vec![]);
+        frame(&mut selected, vec![key(egui::Key::Tab)]);
+        frame(&mut selected, vec![key(egui::Key::Enter)]);
+        frame(&mut selected, vec![]);
+        for (text, expected) in [
+            ("Arabic", "DE,AR"),
+            ("German", "AR"),
+            ("Arabic", "AR"),
+            ("Done", "AR"),
+        ] {
+            let layout = frame(&mut selected, vec![]);
+            let pos = layout
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == text => {
+                        Some(t.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("Missing {text}"));
+            for pressed in [true, false] {
+                frame(
+                    &mut selected,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                );
+            }
+            assert_eq!(selected, expected);
+        }
+        let closed = frame(&mut selected, vec![]);
+        assert!(!closed
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Done")));
     }
 
     #[test]

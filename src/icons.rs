@@ -94,7 +94,7 @@ impl Icon {
         egui::Image::from_texture((atlas(ui.ctx()).id(),vec2(20.,20.))).uv(self.uv()).tint(color)
     }
 
-    fn paint(self, ui:&Ui, center:egui::Pos2, color:Color32) {
+    pub(crate) fn paint(self, ui:&Ui, center:egui::Pos2, color:Color32) {
         let rect=Rect::from_center_size(center,vec2(20.,20.));
         ui.painter().image(atlas(ui.ctx()).id(),rect,self.uv(),color);
     }

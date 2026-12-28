@@ -79,6 +79,7 @@ impl RecentTracks {
             .find(|b| b.files.contains(file))
             .map(|b| b.language.as_str())
             .filter(|s| !s.is_empty())
+            .or_else(|| crate::language::file_code(file))
     }
 
     // Ignore intervening episodes. Never guess between competing releases or packs.
@@ -130,11 +131,11 @@ impl RecentTracks {
                         .and_then(|p| p.file_name())
                         .map(|s| s.to_string_lossy().into_owned())
                         .unwrap_or_default();
-                    ui.strong(format!(
-                        "{} · {}",
-                        crate::theme::language_name(&batch.language),
-                        folder
-                    ));
+                    ui.horizontal(|ui| {
+                        crate::language_ui::badge(ui, &batch.language, 26.);
+                        ui.add(egui::Label::new(egui::RichText::new(&folder).strong()).truncate())
+                            .on_hover_text(&folder);
+                    });
                     for file in &batch.files {
                         let name = file.file_name().unwrap_or_default().to_string_lossy();
                         let row = egui::Button::new(name.as_ref())

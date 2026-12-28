@@ -1,9 +1,10 @@
 //! Cached, adaptive result list with a virtualized flattened hierarchy.
 use crate::search_ui::Provider;
 use crate::{
+    language::name as language_name,
+    language_ui,
     model::Subtitle,
     result_tree::{self, Group},
-    theme::language_name,
 };
 use eframe::egui;
 
@@ -77,10 +78,11 @@ impl ResultsView {
             .iter()
             .map(|s| Entry {
                 key: format!(
-                    "{} {} {} {}",
+                    "{} {} {} {} {}",
                     name(s),
                     s.name,
                     provider(s),
+                    s.language,
                     language_name(&s.language)
                 )
                 .to_lowercase(),
@@ -331,39 +333,38 @@ impl ResultsView {
         if let Some([a, b]) = self.suggested {
             let first = &subs[a];
             let second = &subs[b];
-            let pair = format!(
-                "{} + {}",
-                language_name(&first.language),
-                language_name(&second.language)
-            );
             let ready = download_ready(first) && download_ready(second);
             let description = format!(
-                "{} · {}\n{} · {}\nCheck timing in Dual subtitles.",
+                "{} · {} · {}\n{} · {} · {}\nCheck timing in Dual subtitles.",
+                language_name(&first.language),
                 provider(first),
                 name(first),
+                language_name(&second.language),
                 provider(second),
                 name(second)
             );
-            ui.horizontal(|ui| {
-                if crate::icons::primary(ui, crate::icons::Icon::ArrowDownload, "Save both", ready, 0.)
-                    .on_hover_text(&description)
-                    .clicked()
-                {
+            ui.horizontal_wrapped(|ui| {
+                let save =
+                    crate::icons::primary(ui, crate::icons::Icon::ArrowDownload, "Save both", ready, 0.);
+                crate::icons::named(
+                    ui,
+                    &save,
+                    &format!(
+                        "Save both · {} and {}",
+                        language_name(&first.language),
+                        language_name(&second.language)
+                    ),
+                );
+                if save.on_hover_text(&description).clicked() {
                     selected = Some(Selection::Pair([a, b]));
                 }
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 0.;
-                    ui.add(egui::Label::new(egui::RichText::new(pair).strong()).truncate());
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new("Release match · Timing unchecked")
-                                .size(12.)
-                                .weak(),
-                        )
-                        .wrap(),
-                    )
-                    .on_hover_text(description);
-                });
+                language_ui::badge(ui, &first.language, 28.);
+                language_ui::badge(ui, &second.language, 28.);
+                ui.add(
+                    egui::Label::new(egui::RichText::new("Release match · Timing unchecked").weak())
+                        .extend(),
+                )
+                .on_hover_text(description);
             });
         }
         if self.visible == subs.len() {
@@ -413,6 +414,7 @@ impl ResultsView {
                             Row::Subtitle(i, depth) => {
                                 let sub = &subs[*i];
                                 ui.add_space(*depth as f32 * 12.0);
+                                language_ui::badge(ui, &sub.language, if compact { 28. } else { 32. });
                                 let wide = ui.available_width() >= 520.0;
                                 let action_width = if wide {
                                     96.0
@@ -428,21 +430,14 @@ impl ResultsView {
                                     crate::model::Media::Series => "TV",
                                     _ => "Local",
                                 };
-                                let mut meta = format!(
-                                    "{media} · {} · {}",
-                                    if sub.language.is_empty() {
-                                        "Unknown language"
-                                    } else {
-                                        language_name(&sub.language)
-                                    },
-                                    provider(sub)
-                                );
+                                let mut meta = format!("{media} · {}", provider(sub));
+                                let language = language_name(&sub.language);
                                 if let Some((s, e)) = result_tree::conflict(sub) {
                                     meta.push_str(&format!(
                                         " · Check episode: filename says S{s:02}E{e:02}"
                                     ));
                                 }
-                                let hint = format!("{}\n{}\n{}", name(sub), meta, sub.name);
+                                let hint = format!("{}\n{language} · {meta}\n{}", name(sub), sub.name);
                                 ui.allocate_ui_with_layout(
                                     egui::vec2(text_width, row_height),
                                     egui::Layout::top_down(egui::Align::Min),
@@ -459,7 +454,7 @@ impl ResultsView {
                                     },
                                 );
                                 let ready = download_ready(sub);
-                                let description = format!("Download {} · {}", name(sub), meta);
+                                let description = format!("Download {language} · {} · {meta}", name(sub));
                                 let response = crate::icons::action(
                                     ui,
                                     crate::icons::Icon::ArrowDownload,

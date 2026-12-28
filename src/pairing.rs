@@ -1,23 +1,10 @@
 //! Release-name evidence only. Cue timing is unknown before downloading.
 use crate::{
+    language::code as language,
     model::{Media, Subtitle},
     result_tree::{self, Group},
 };
 use std::collections::{HashMap, HashSet};
-
-fn language(token: &str) -> Option<&'static str> {
-    Some(match token {
-        "de" | "ger" | "deu" | "german" | "deutsch" => "DE",
-        "ar" | "ara" | "arabic" | "العربية" => "AR",
-        "en" | "eng" | "english" => "EN",
-        "fr" | "fre" | "fra" | "french" => "FR",
-        "es" | "spa" | "spanish" => "ES",
-        "it" | "ita" | "italian" => "IT",
-        "pt" | "por" | "portuguese" => "PT",
-        "pl" | "pol" | "polish" => "PL",
-        _ => return None,
-    })
-}
 
 fn separator(c: char) -> bool {
     !c.is_alphanumeric()
@@ -109,7 +96,7 @@ pub(crate) fn suggested(subs: &[Subtitle], matching: &[usize]) -> Option<[usize;
     let mut releases = HashMap::<String, Vec<(usize, &str)>>::new();
     for &i in matching {
         let sub = subs.get(i)?;
-        let lang = language(&sub.language.trim().to_lowercase())?;
+        let lang = language(&sub.language)?;
         languages.insert(lang);
         if languages.len() > 2
             || !ids.insert(download_id(sub)?)

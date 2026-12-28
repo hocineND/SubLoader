@@ -90,8 +90,6 @@ pub(crate) fn database_picker(ui:&mut egui::Ui,label:&str,path:&mut Option<std::
         ui.label(path.as_ref().map(|p|p.display().to_string()).unwrap_or("Not selected".into()));
     });
 }
-pub(crate) fn language_name(code:&str)->&str{match code{"DE"=>"German","EN"=>"English","AR"=>"Arabic","FR"=>"French","ES"=>"Spanish","IT"=>"Italian","PT"=>"Portuguese","PL"=>"Polish",_=>code}}
-
 pub(crate) fn toggle(ui:&mut egui::Ui,on:&mut bool,name:&str)->egui::Response{
     let (target,mut response)=ui.allocate_exact_size(egui::vec2(48.0,height(ui)),egui::Sense::click());
     let rect=egui::Rect::from_center_size(target.center(),egui::vec2(44.0,24.0));
@@ -163,6 +161,15 @@ mod tests {
     fn contrast(a:Color32,b:Color32)->f32{
         let (x,y)=(luminance(a),luminance(b));
         (x.max(y)+0.05)/(x.min(y)+0.05)
+    }
+    #[test]
+    fn language_badge_contrast(){
+        for dark in [false,true] {
+            for code in crate::language::SUPPORTED.iter().map(|(id,_)|*id).chain(["?"]) {
+                let (bg,fg)=crate::language_ui::colors(code,dark);
+                assert!(contrast(fg,bg)>=4.5, "{code} dark={dark}");
+            }
+        }
     }
     #[test]
     fn solid_theme_contrast_and_control_sizes(){

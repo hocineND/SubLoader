@@ -57,8 +57,14 @@ impl Translation{
                 if ui.button("Select SRT…").clicked(){if let Some(p)=rfd::FileDialog::new().add_filter("SubRip",&["srt"]).pick_file(){self.source=Some(p);changed=true;}}
                 ui.label(self.source.as_ref().map(|p|p.display().to_string()).unwrap_or("No file selected".into()));
                 ui.horizontal_wrapped(|ui|{
-                    changed|=ui.selectable_value(&mut self.german,false,"English → Arabic").changed();
-                    changed|=ui.selectable_value(&mut self.german,true,"German → English → Arabic").changed();
+                    if crate::language_ui::route(ui, &["EN","AR"], !self.german) {
+                        self.german = false;
+                        changed = true;
+                    }
+                    if crate::language_ui::route(ui, &["DE","EN","AR"], self.german) {
+                        self.german = true;
+                        changed = true;
+                    }
                 });
                 changed|=ui.checkbox(&mut self.bilingual,"Keep original dialogue (bilingual SRT)").changed();
                 egui::ComboBox::from_id_salt("translation_encoding").selected_text(self.encoding.label()).show_ui(ui,|ui|{

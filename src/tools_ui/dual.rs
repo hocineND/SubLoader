@@ -3,6 +3,7 @@ use super::{encoding_picker, read, save_new, Preview, Tools};
 use crate::{
     dual_subtitles::{Export, Review, Variant},
     icons::{self, Icon},
+    language, language_ui,
     recent_tracks::RecentTracks,
     subtitle_display,
     subtitle_encoding::Encoding,
@@ -40,20 +41,29 @@ fn track(
     recent: &RecentTracks,
 ) -> bool {
     let name = if top { "Top" } else { "Bottom" };
-    let label = path
-        .as_ref()
-        .and_then(|p| recent.language(p))
-        .map(|code| format!("{name} · {}", theme::language_name(code)))
+    let lang = path.as_ref().and_then(|p| recent.language(p));
+    let label = lang
+        .map(|code| format!("{name} · {}", language::name(code)))
         .unwrap_or_else(|| format!("{name} track"));
     let mut changed = false;
     ui.push_id(name, |ui| {
         let compact = ui.available_width() < 505. && path.is_some();
         let inline_picker = ui.available_width() >= 360. && recent.count() > 0;
         if !compact {
-            ui.strong(&label);
+            if let Some(code) = lang {
+                ui.horizontal(|ui| {
+                    language_ui::badge(ui, code, 26.);
+                    ui.strong(&label);
+                });
+            } else {
+                ui.strong(&label);
+            }
         }
         ui.horizontal(|ui| {
             if compact {
+                if let Some(code) = lang {
+                    language_ui::badge(ui, code, 26.);
+                }
                 ui.add_sized(
                     [64., theme::height(ui)],
                     egui::Label::new(egui::RichText::new(name).strong()),
@@ -472,11 +482,14 @@ impl Tools {
         if !self.stacked && ui.available_width() >= 480. {
             ui.columns(2, |cols| {
                 for (i, path) in [&self.primary, &self.secondary].into_iter().enumerate() {
-                    let lang = path
-                        .as_ref()
-                        .and_then(|p| recent.language(p))
-                        .map(theme::language_name);
-                    cols[i].strong(lang.unwrap_or(if i == 0 { "Top track" } else { "Bottom track" }));
+                    if let Some(code) = path.as_ref().and_then(|p| recent.language(p)) {
+                        cols[i].horizontal(|ui| {
+                            language_ui::badge(ui, code, 26.);
+                            ui.strong(language::name(code));
+                        });
+                    } else {
+                        cols[i].strong(if i == 0 { "Top track" } else { "Bottom track" });
+                    }
                 }
             });
         }

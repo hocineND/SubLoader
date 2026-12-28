@@ -10,6 +10,8 @@ mod storage;
 mod providers;
 mod app;
 mod theme;
+mod language;
+mod language_ui;
 mod coming_soon;
 mod workers;
 mod feedback;

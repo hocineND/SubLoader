@@ -37,9 +37,8 @@ impl Library{
             Err(mpsc::TryRecvError::Disconnected)=>{self.download=None;self.cancel=None;self.status="Download stopped".into();}
             Err(mpsc::TryRecvError::Empty)=>ui.ctx().request_repaint_after(std::time::Duration::from_millis(100)),
         }}
-        crate::theme::page_heading(ui,"Local library");
         surface(ui,|ui|{
-            ui.strong("Get the offline library");
+            ui.strong("Offline subtitle databases");
             ui.hyperlink_to("Database and index setup instructions","https://github.com/Lowitle/opensubs-db-search");
             ui.label("Download the archive and prepare a compatible FTS5 index using the upstream instructions. Then detect or select the files.");
         });

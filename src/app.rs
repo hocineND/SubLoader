@@ -12,7 +12,8 @@ pub(crate) struct App {
     extensions:crate::extensions_ui::Extensions,
     pub(crate) downloads:crate::downloads::Downloads,
     pub(crate) translation:crate::translation_ui::Translation,
-    library:crate::library_ui::Library,
+    pub(crate) library:crate::library_ui::Library,
+    pub(crate) saved:crate::saved_ui::Saved,
     close_confirm:bool,
     pub(crate) mica_active:bool,backdrop_state:Option<(bool,bool)>,
     pub(crate) media:crate::model::Media, pub(crate) result_media:crate::model::Media,
@@ -30,7 +31,7 @@ impl Default for App {
         let prefs=preferences::load();
         let key=preferences::load_key("SubDL");
         let ss_key=preferences::load_key("SubSource");let os_key=preferences::load_key("OpenSubtitles");
-        Self {video:None,video_error:String::new(),downloads:crate::downloads::Downloads::load(),recent:Default::default(),posters:Default::default(),dual:crate::tools_ui::Tools::dual(),tools:crate::tools_ui::Tools::default(),extensions:crate::extensions_ui::Extensions::default(),translation:crate::translation_ui::Translation::default(),library:crate::library_ui::Library::default(),close_confirm:false,mica_active:false,backdrop_state:None,media:Default::default(),result_media:Default::default(),search_generation:0,focus_search:true,search_running:false,search_provider:crate::search_ui::Provider::All,result_language:String::new(),settings:false,sidebar_collapsed:false,result_language_filter:String::new(),dark:prefs.theme!="Light",styled:false,searched:false,result_filter:String::new(),
+        Self {saved:Default::default(),video:None,video_error:String::new(),downloads:crate::downloads::Downloads::load(),recent:Default::default(),posters:Default::default(),dual:crate::tools_ui::Tools::dual(),tools:crate::tools_ui::Tools::default(),extensions:crate::extensions_ui::Extensions::default(),translation:crate::translation_ui::Translation::default(),library:crate::library_ui::Library::default(),close_confirm:false,mica_active:false,backdrop_state:None,media:Default::default(),result_media:Default::default(),search_generation:0,focus_search:true,search_running:false,search_provider:crate::search_ui::Provider::All,result_language:String::new(),settings:false,sidebar_collapsed:false,result_language_filter:String::new(),dark:prefs.theme!="Light",styled:false,searched:false,result_filter:String::new(),
             settings_page:0,page:0,saved_key:key.clone(),saved_os_key:os_key.clone(),saved_ss_key:ss_key.clone(),ss_key,
             index:prefs.index.clone(),blob:prefs.blob.clone(),lang:crate::search_ui::normalized_languages(&prefs.language),prefs:prefs.clone(),saved_prefs:prefs.clone(),prefs_observed:prefs,prefs_changed_at:Instant::now(),
             key,os_key,title:String::new(),season:String::new(),episode:String::new(),
@@ -131,6 +132,15 @@ impl eframe::App for App {
                     let resume=ui.button("Return to editor");
                     if opening {resume.request_focus();}
                     if resume.clicked() {ui.close();}
+                    if ui.button("Save a copy and exit").clicked() {
+                        if self.tools.save_editor_copy() {
+                            crate::saved_ui::remember_editor(self);
+                            self.close_confirm=false;
+                            if !self.updater.defer_exit() {
+                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                            }
+                        } else {ui.close();}
+                    }
                     if ui.button("Discard and exit").clicked() {
                         self.tools.discard_edits();
                         self.close_confirm=false;
@@ -172,10 +182,12 @@ impl eframe::App for App {
         }
         let theme=if self.dark {egui::Theme::Dark} else {egui::Theme::Light};
         root.set_style(ctx.style_of(theme));
+        if self.settings || self.page!=1 {self.saved.leave();}
         let busy=self.search_pending.is_some()||!self.downloads.pending.is_empty();
         let narrow=root.available_width()<640.0;
         let compact_sidebar=narrow || self.sidebar_collapsed;
         let sidebar_width=if compact_sidebar{68.0}else{184.0};
+        if self.settings || self.page!=3 || !self.tools.editor_active() {
         egui::Panel::left("sidebar").resizable(false).default_size(sidebar_width).size_range(sidebar_width..=sidebar_width).frame(egui::Frame::default().fill(if self.mica_active{egui::Color32::TRANSPARENT}else{ctx.style_of(theme).visuals.panel_fill}).inner_margin(egui::Margin::same(10))).show(root,|ui|{
             egui::ScrollArea::vertical().id_salt("navigation").auto_shrink([false,false]).show(ui,|ui|{
                 if !narrow {
@@ -187,9 +199,9 @@ impl eframe::App for App {
                 }
                 for (i,label,icon,key,number) in [
                     (0,"Search",Icon::Search,egui::Key::Num1,1),
-                    (6,"Dual subtitles",Icon::Merge,egui::Key::Num7,7),
-                    (7,"Downloads",Icon::ArrowDownload,egui::Key::Num8,8),
                     (1,"Library",Icon::Library,egui::Key::Num2,2),
+                    (7,"Downloads",Icon::ArrowDownload,egui::Key::Num8,8),
+                    (6,"Dual subtitles",Icon::Merge,egui::Key::Num7,7),
                     (3,"Tools",Icon::Toolbox,egui::Key::Num3,3),
                     (4,"Translate",Icon::Translate,egui::Key::Num4,4),
                     (5,"Extensions",Icon::PuzzlePiece,egui::Key::Num5,5),
@@ -204,6 +216,7 @@ impl eframe::App for App {
                     if shortcut || response.clicked() {
                         if self.settings && i!=2 {self.persist_keys();}
                         self.settings=i==2;
+                        if i == 1 && self.page == 1 { self.saved.to_grid(); }
                         if i!=2 {self.page=i;}
                         if i==0 && !self.searched {self.focus_search=true;}
                         if shortcut {response.request_focus();response.scroll_to_me(None);}
@@ -211,6 +224,7 @@ impl eframe::App for App {
                 }
             });
         });
+        }
         egui::CentralPanel::default().frame(egui::Frame::default().fill(if self.mica_active{egui::Color32::TRANSPARENT}else{ctx.style_of(theme).visuals.extreme_bg_color}).inner_margin(egui::Margin::same(if narrow{12}else{22}))).show(root, |ui| {
             if !self.prefs.online { self.posters=Default::default(); }
             self.preference_feedback.show(ui);
@@ -222,6 +236,7 @@ impl eframe::App for App {
             if self.settings {settings_ui::show(self,ui,busy);return;}
             if self.page==7 {crate::downloads::page(self,ui);return;}
             if self.page==6 {
+                if crate::saved_ui::review_header(self,ui) {return;}
                 ui.push_id("dual_workspace",|ui|self.dual.show(ui,&mut self.recent));
                 if let Some((path,german))=self.dual.gap_translation.take(){
                     if self.translation.load_download(path,if german{"DE"}else{"EN"}){self.page=4;}
@@ -230,15 +245,16 @@ impl eframe::App for App {
                 return;
             }
             if self.page==3 {
-                self.tools.show(ui,&mut self.recent);
+                crate::saved_ui::show_tools(self, ui);
                 return;
             }
             if self.page==4 {crate::theme::page_scroll(ui,"translate_page",|ui|self.translation.show(ui));return;}
             if self.page==5 {crate::theme::page_scroll(ui,"extensions_page",|ui|self.extensions.show(ui));return;}
             if self.page==1 {
-                crate::theme::page_scroll(ui,"library_page",|ui|self.library.show(ui,&mut self.index,&mut self.blob,busy));
+                crate::saved_ui::show(self,ui);
                 return;
             }
+            if crate::saved_ui::search_back(self,ui) {return;}
             crate::search_ui::show(self,ui);
         });
         // Recheck after handling input. A user may have started work this frame.

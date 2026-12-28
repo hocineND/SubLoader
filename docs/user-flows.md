@@ -11,7 +11,7 @@ Type a title and press **Enter**. Leave **All** selected to see both movies and 
 ```mermaid
 flowchart TD
     Start["Submit title"] --> Ready{"Source configured?"}
-    Ready -->|No| Setup["Settings → Providers or Library"]
+    Ready -->|No| Setup["Settings → Providers or Offline search"]
     Setup --> Start
     Ready -->|Yes| Gallery{"Catalog matches?"}
     Gallery -->|Yes| Choose["Poster grid or title list"]
@@ -57,7 +57,15 @@ Check rows to reveal actions at the bottom of the results. Choose **All** beside
 
 Open **Downloads** with **Ctrl+8**. Pause after the current item, resume, cancel the current download or cancel the queue. Cancellation is checked between network reads and before archive processing. A blocked request may take time to stop. Once extraction begins it finishes. **Retry** starts a fresh transfer during the same session. **Search again** restores the title and language for a new search. Credentials and retry links stay out of history.
 
-SubLoader remembers up to 500 downloads locally in `downloads.json` beside settings. **Settings → Downloads → Clear history** forgets paths without deleting files. Older downloads made before tracking was added are not indexed.
+SubLoader remembers up to 500 downloads locally in `downloads.json` beside settings. **Settings → Downloads → Clear history** forgets paths without deleting files. Older files can still appear in Library through a folder scan.
+
+## Reopen a saved episode
+
+1. Open **Library** with Ctrl+2. It includes subtitle files in the download folder, individual files from download history and folders you add. Press F5 after moving files. Scans stay local and stop after five directory levels or 10,000 entries.
+2. Search by title, filename, release or language. Open a movie or choose a series, season and episode. Use **Match title** to correct a name locally. **Find posters** explicitly looks up a [Cinemeta match](../POSTERS.md). Neither action renames the files.
+3. Choose **Edit** beside an SRT. When a release has a unique second-language match, the editor shows the overlapping dialogue as a read-only reference. For a timing comparison, use **Review pair**. If several editions compete, select the files in **Dual subtitles** yourself.
+4. Choose **Save a copy** and a new filename. **Resume** remembers the file and cue on disk. Save before leaving to keep text or timing changes. Use **Locate file** if the last file moved.
+5. The Library menu offers **Manage folders**. Removing a folder stops scanning it. **Forget Library activity** clears matches, up to 500 edited copy shortcuts and the last cue. Both actions leave files on disk. Download history is managed separately.
 
 ## Combine two tracks
 

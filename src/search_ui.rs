@@ -237,7 +237,7 @@ fn search_form(app: &mut App, ui: &mut egui::Ui, choices: &[Provider]) -> bool {
     submit
 }
 
-fn clear_results(app: &mut App) {
+pub(crate) fn clear_results(app: &mut App) {
     // Drop the receiver so a late reply cannot replace the restored gallery.
     app.video_error.clear();
     app.search_pending = None;
@@ -256,7 +256,35 @@ fn clear_results(app: &mut App) {
     }
 }
 
+pub(crate) fn from_library(app: &mut App, ui: &egui::Ui, name: String, media: Media,
+    year: Option<u32>, season: Option<u32>, episode: Option<u32>, matched: Option<crate::posters::Title>) {
+    clear_results(app);
+    app.page = 0;
+    app.video = None;
+    app.posters = Default::default();
+    app.title = name;
+    app.media = media;
+    let provider = app.search_provider;
+    let online = app.prefs.online && ((provider.includes(Provider::SubDL) && !app.key.trim().is_empty())
+        || (provider.includes(Provider::SubSource) && !app.ss_key.trim().is_empty())
+        || (provider.includes(Provider::OpenSubtitles) && !app.os_key.trim().is_empty()));
+    if !online && !(provider.includes(Provider::Offline) && app.index.is_some()
+        || provider.includes(Provider::Folder) && app.prefs.local_folder.is_some()) {
+        app.focus_search = true;
+        return;
+    }
+    if let Some(t) = matched.filter(|_| online && app.prefs.poster_search) { app.posters.select(t); }
+    app.focus_search = false;
+    let s = season.map(|n| n.to_string()).unwrap_or_default();
+    let e = episode.map(|n| n.to_string()).unwrap_or_default();
+    run_search(app, ui, s, e, year);
+}
+
 fn start_search(app: &mut App, ui: &egui::Ui, season: String, episode: String) {
+    run_search(app, ui, season, episode, None)
+}
+
+fn run_search(app: &mut App, ui: &egui::Ui, season: String, episode: String, saved_year: Option<u32>) {
     let provider = app.search_provider;
     let job = SearchJob {
         local: if provider.includes(Provider::Folder) {
@@ -270,6 +298,7 @@ fn start_search(app: &mut App, ui: &egui::Ui, season: String, episode: String) {
             .as_ref()
             .map(|t| t.year.clone())
             .or_else(|| app.video.as_ref().map(|d| d.year.clone()))
+            .or_else(|| saved_year.map(|y| y.to_string()))
             .unwrap_or_default(),
         imdb: app.posters.chosen.as_ref().map(|t| t.imdb.clone()),
         media: app.media,
@@ -629,9 +658,9 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                         app.settings_page = 2;
                         app.settings = true;
                     }
-                    if ui.link("Use an offline library").clicked() {
-                        app.settings = false;
-                        app.page = 1;
+                    if ui.link("Set up offline search").clicked() {
+                        app.settings_page = crate::settings_ui::OFFLINE;
+                        app.settings = true;
                     }
                 });
             }
@@ -820,6 +849,10 @@ fn download_selection(app: &mut App, ui: &egui::Ui, selection: Selection) {
             },
         ));
     }
+    if let Some(title) = &app.posters.chosen {
+        app.prefs.library.remember_title(title);
+    }
+    app.saved.invalidate();
     app.downloads.paused = false;
     app.downloads.pair = pair;
     app.downloads.errors.clear();

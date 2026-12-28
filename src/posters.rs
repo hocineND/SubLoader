@@ -106,7 +106,9 @@ pub(crate) struct Title {
     pub media: Media,
     pub imdb: String,
     pub year: String,
-    poster: Option<Url>,
+    pub(crate) poster: Option<Url>,
+    pub(crate) backdrop: Option<Url>,
+    requested: bool,
     details: Option<Details>,
 }
 
@@ -180,7 +182,7 @@ fn trusted(url: &Url) -> bool {
         )
 }
 
-fn parse(row: &Value, media: Media) -> Option<Title> {
+pub(crate) fn parse(row: &Value, media: Media) -> Option<Title> {
     if row["type"]
         .as_str()
         .is_some_and(|kind| kind != category(media))
@@ -217,6 +219,8 @@ fn parse(row: &Value, media: Media) -> Option<Title> {
         imdb: imdb.into(),
         year: year.into(),
         poster,
+        backdrop: row["background"].as_str().and_then(|s| Url::parse(s).ok()).filter(trusted),
+        requested: false,
         details: details(row),
     })
 }
@@ -277,7 +281,8 @@ fn catalog(client: &Client, query: &str, media: Media) -> Option<Vec<Title>> {
     )
 }
 
-fn picture(url: Url) -> Option<egui::ColorImage> {
+pub(crate) fn picture(url: Url, wide: bool) -> Option<egui::ColorImage> {
+    if !trusted(&url) { return None; }
     let bytes = get(&client()?, url, 4 * 1024 * 1024)?;
     let mut reader = image::ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
@@ -287,7 +292,8 @@ fn picture(url: Url) -> Option<egui::ColorImage> {
     limits.max_image_height = Some(4500);
     limits.max_alloc = Some(64 * 1024 * 1024);
     reader.limits(limits);
-    let image = reader.decode().ok()?.thumbnail(192, 288).into_rgba8();
+    let (w,h) = if wide { (1024, 480) } else { (192, 288) };
+    let image = reader.decode().ok()?.thumbnail(w, h).into_rgba8();
     Some(egui::ColorImage::from_rgba_unmultiplied(
         [image.width() as usize, image.height() as usize],
         image.as_raw(),
@@ -331,6 +337,11 @@ impl Picker {
         self.info_pending = None;
         self.info_open = false;
         self.info_failed = false;
+        if self.cards.is_empty() {
+            // A match can come directly from Library without a gallery.
+            self.query = title.name.clone();
+            self.kind = title.media;
+        }
         self.chosen = Some(title);
     }
 
@@ -691,12 +702,13 @@ impl Picker {
                         );
                     } else {
                         if ui.is_enabled() && ui.is_rect_visible(rect) && images.len() < 3 {
-                            if let Some(url) = title.poster.take() {
-                                images.push((i, worker(ui.ctx(), move || picture(url))));
+                            if let Some(url) = title.poster.as_ref().filter(|_| !title.requested).cloned() {
+                                title.requested = true;
+                                images.push((i, worker(ui.ctx(), move || picture(url, false))));
                             }
                         }
                         let loading =
-                            title.poster.is_some() || images.iter().any(|(idx, _)| *idx == i);
+                            (title.poster.is_some() && !title.requested) || images.iter().any(|(idx, _)| *idx == i);
                         ui.painter().text(
                             rect.center(),
                             egui::Align2::CENTER_CENTER,

@@ -38,17 +38,18 @@ Open **Tools** with Ctrl+3. Use **Dual subtitles** with Ctrl+7 for a two-languag
 | --- | --- | --- |
 | Timing | Set the signed offset in milliseconds and generate a preview. | Positive delays the text. A negative shift can clip or remove cues before zero. |
 | Encoding | Select the source encoding if automatic Unicode detection fails. | Save UTF-8 while retaining timing and numbering. |
-| Editor | **Load subtitle** → find a cue → edit text or times → **Apply**. | Apply changes the working copy. **Save as SRT…** writes a new file. |
+| Editor | **Load subtitle** → find a cue with Ctrl+F → edit text or times. | **Apply** updates the working copy. Ctrl+S opens **Save a copy**. |
 | Format | Choose a target format and preview the conversion. | Dialogue and timing are converted. Styling and placement can be lost. |
 | Cleaning | Choose trimming, exact duplicate removal or sorting. | Repeated dialogue with different timing remains. |
 | Validation | Select **Validate subtitle**. | Read the issues by block and line. The input stays unchanged. |
 | Sync | Provide a correctly timed reference with the same dialogue and edition. Enable drift correction only if needed. | Estimates timing from matching dialogue. Use a same-language reference. |
 
-**Editor recovery** — Apply or **Revert draft** before changing cues or saving. Reverting the current draft keeps earlier applied changes. **Discard edits…** asks before abandoning the whole editing session. When closing with unsaved edits, choose **Return to editor** to continue.
+Valid edits carry over when you select another cue or save. Fix invalid times or choose **Revert cue** to restore that cue. Use **Undo** and **Redo** to review changes. When closing with unsaved edits, choose **Return to editor** to continue.
 
 ## Local files and translation
 
-- **Library** — browse for the index and archive or use **Scan database folder…** and select detected files. Clearing a selection forgets the path. **Download and verify…** needs a direct HTTPS database URL and an independently obtained SHA-256 digest.
+- **Library** — [open downloaded files by title, episode or language](user-flows.md#reopen-a-saved-episode).
+- **Settings → Offline search** — browse for the index and archive or use **Scan database folder…** and select detected files. Clearing a selection forgets the path. **Download and verify…** needs a direct HTTPS database URL and an independently obtained SHA-256 digest.
 - **Extensions → Save browser extension ZIP…** — [install browser subtitles](browser.md) separately in Edge or Chrome.
 - **Extensions** — **Scan local extensions** lists packages. **Test worker…** asks before launching the executable for a protocol check. Workers can access files with your user permissions. Only run a worker you trust.
 - **Translate** — choose [Ollama](user-flows.md#local-models) or **Extension worker**, select an SRT and check the language route. **Find installed workers** lists valid packages. Authorize the selected engine before starting. **Keep original dialogue** produces bilingual SRT output. **Save translated SRT…** writes a new file. No translation engine or model is bundled. See [supported routes](../README.md#extensions-and-offline-translation).
@@ -61,6 +62,6 @@ Open **Tools** with Ctrl+3. Use **Dual subtitles** with Ctrl+7 for a two-languag
 | Appearance | Choose System, Light or Dark, Mica Alt and Standard, Touch or Compact controls. |
 | Providers | Enable online search, toggle [Show posters](../POSTERS.md), enter provider keys and save credentials. |
 | Downloads | Extract archives, choose a default folder or ask every time. |
-| Offline library | Review or change the index and archive paths used by Library. |
+| Offline search | Select or verify a local database index and archive for Search. |
 | Advanced | Read privacy and network information. |
 | About | Choose Stable or Development. **Check for updates** checks now. **Check GitHub at startup** offers a launch notice. **Automatic updates** downloads, verifies, installs and reopens the app. **Later** postpones installation for this session. [Update guide](update-distribution.md). |

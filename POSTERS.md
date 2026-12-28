@@ -16,6 +16,7 @@ The picker uses the [Cinemeta catalog manifest](https://v3-cinemeta.strem.io/man
 
 - Submitting an online poster search sends the title and media type to Cinemeta. Its image hosts receive requests for visible artwork, with up to three thumbnail requests at a time in the active gallery. In-flight requests can finish after the panel closes.
 - Browsing popular titles requests the selected catalog types without a search term. Expanding **Title details** sends the selected IMDb ID and type to Cinemeta only when no details were supplied and online poster access is enabled. Information is held in memory with the gallery.
+- Library keeps the selected title, type, year, IMDb ID and artwork links for catalog matches in local settings. Folder scans never submit filenames. **Match title → Find posters** sends the title and type. Visible matches may fetch artwork when an online source is enabled and **Show posters** is on. Offline and Local folder selections disable this. Decoded Library artwork stays in memory.
 - Catalog requests use an isolated client. They receive no subtitle credentials. Local-only mode and the Offline provider disable lookup.
 - Cards retain decoded thumbnails only in memory for the active results. Missing or unsupported artwork falls back to the title, year when supplied and type.
 - The selected ID goes to enabled online subtitle providers. Their own credential requirements still apply. The local database searches by title. Selecting a movie or series adds the supplied year to the output folder.

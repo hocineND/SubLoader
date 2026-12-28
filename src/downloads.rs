@@ -90,6 +90,17 @@ impl Downloads {
             ..Default::default()
         }
     }
+    pub(crate) fn library_hints(&self) -> Vec<crate::collection::Hint> {
+        self.history.iter().flat_map(|record| {
+            record.files.iter().map(|path| crate::collection::Hint {
+                path: path.clone(),
+                title: record.title.clone(),
+                source: record.source.clone(),
+                language: record.language.clone(),
+                ..Default::default()
+            })
+        }).take(10_000).collect()
+    }
     pub fn clear_history(&mut self) -> Result<(), String> {
         self.history.clear();
         self.retry.clear();
@@ -224,6 +235,7 @@ pub fn complete(app: &mut App, mut result: crate::workers::DownloadResult, ctx: 
         } else {
             d.failed.remove(&key);
             d.record(key, files);
+            app.saved.invalidate();
             if let Some(r) = d.history.front_mut() {
                 r.title = job.title;
                 r.source = crate::search_ui::Provider::for_subtitle(&job.subtitle)
@@ -465,6 +477,7 @@ pub(crate) fn page(app: &mut App, ui: &mut egui::Ui) {
             .clicked()
         {
             app.recent.clear();
+            app.saved.invalidate();
             if let Err(e) = d.clear_history() {
                 app.download_feedback = Feedback::Error(e);
             }

@@ -78,7 +78,7 @@ fn release_tag(s: &str) -> bool {
             .is_some_and(|id| id.len() >= 7 && digits(id))
 }
 
-fn parse(stem: &str) -> Result<Video, String> {
+pub(crate) fn parse(stem: &str) -> Result<Video, String> {
     // Keep offsets into the original stem. ASCII case folding preserves UTF-8 byte positions.
     let lower = stem.to_ascii_lowercase();
     let mut tokens = Vec::new();

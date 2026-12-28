@@ -53,7 +53,7 @@ In **Search**, drop one movie or episode or press **Ctrl+O**. Check the detected
 See the [navigation map](docs/README.md#where-each-sidebar-button-goes) and [button reference](docs/interactions.md) for shortcuts, destinations and recovery steps.
 
 1. Open Settings → Providers.
-2. Enable online search and enter your personal API key from [SubDL](https://subdl.com/panel/api), [OpenSubtitles](https://www.opensubtitles.com/) or [SubSource](https://subsource.net/api-docs). Alternatively, choose a local subtitle folder or configure a local library.
+2. Enable online search and enter your personal API key from [SubDL](https://subdl.com/panel/api), [OpenSubtitles](https://www.opensubtitles.com/) or [SubSource](https://subsource.net/api-docs). Alternatively, choose a local subtitle folder or set up **Settings → Offline search**.
 3. Save credentials and choose download preferences.
 4. Type a title and press Enter or select the magnifying glass. **All** includes movies and TV series. Use the language chip to change the saved languages. With one configured source SubLoader uses it automatically. With several, choose a source or leave **All sources** selected.
 5. For discovery, leave the field empty and select **Browse popular on Cinemeta**. Filter by genre or year. Choose the [poster](POSTERS.md) matching the year and type. For a series, choose from the returned seasons and episodes. **Find another episode** requests a season or episode missing from the first results. **Settings → Providers → Show posters** switches between poster and direct search.
@@ -75,11 +75,17 @@ Follow the [search and export diagrams](docs/user-flows.md) or [try two German a
 4. Review the full file in **Compare** or **Playback preview**. **One track only** finds intervals with just one language. If a consistent delay is detected, try **Preview shift** and compare the timing overlap. **Undo shift** restores the previous timing. These checks run locally and cannot verify the translation.
 5. Choose **SRT**, **WebVTT** or **ASS · stacked** for stacked lines. Use **ASS · separate** or **ASS · reversed** for opposite edges in compatible players. **Export…** saves the selected timing to a new file, including unmatched dialogue. Arabic previews use a shaping renderer. Mixed-direction editing still needs Windows testing.
 
+## Saved subtitles
+
+Open **Library** with Ctrl+2. Browse your downloads by movie or series, add existing folders and select a season and episode. **Edit** opens an SRT at its first cue. **Resume** reopens the most recent Library edit at the last cue. If a matching second language is available, check the read-only dialogue alongside your edits or choose **Review pair** to compare timings in Dual subtitles.
+
+Press Ctrl+F to find a cue and Ctrl+S to **Save a copy**. The editor leaves the original intact. See [browsing and editing](docs/user-flows.md#reopen-a-saved-episode) for matching, recovery and local storage.
+
 ## Offline library
 
 Use a compatible FTS5 metadata index and a matching SQLite subtitle archive. See [opensubs-db-search](https://github.com/Lowitle/opensubs-db-search) for upstream setup instructions.
 
-The Library workspace supports manual selection, folder scanning for compatible schemas and direct HTTPS database downloads. Downloads require a trusted SQLite URL and independently obtained SHA-256 checksum. Files are streamed to disk, checked for integrity and compatible schema, and published without overwriting existing files. The destination filesystem must support hard links.
+**Settings → Offline search** supports manual selection, folder scanning for compatible schemas and direct HTTPS database downloads. Downloads require a trusted SQLite URL and independently obtained SHA-256 checksum. Files are streamed to disk, checked for integrity and compatible schema, and published without overwriting existing files. The destination filesystem must support hard links.
 
 Databases are accessed read-only. Downloads are limited to 256 GiB. Database files are not bundled; a predefined download catalogue, torrent handling and raw TSV index generation are not included.
 
@@ -106,7 +112,7 @@ Workers run with your user permissions. A separate process is not a security san
 
 - No telemetry, mandatory account or permanent background service.
 - Online requests are made when online features are used.
-- Preferences: `%APPDATA%/SubLoader/settings.json`.
+- Preferences in `%APPDATA%/SubLoader/settings.json` include Library folders, selected title matches, edited copy paths and the last Library cue. Use **Library → Manage folders → Forget Library activity** to remove matches and editing history.
 - Existing SubHunter-RS preferences are migrated if the new settings file does not exist.
 - API keys are stored in Windows Credential Manager, not plaintext settings.
 - Extensions: `%APPDATA%/SubLoader/extensions/`.

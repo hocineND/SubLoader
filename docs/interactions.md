@@ -6,11 +6,14 @@
 
 | Action | What changes | How to recover |
 | --- | --- | --- |
-| Choose video or Ctrl+O | Opens one local video for [filename matching](user-flows.md#match-a-video). Dropping one file on Search does the same. | Check or edit the fields. Use Back to return to title search. |
+| Open video, drop area or Ctrl+O | Opens one local video for [filename matching](user-flows.md#match-a-video). Dropping one file on Search does the same. | Check or edit the fields. Use Back to return to title search. |
+| Standalone search icon / Enter | Submit the title. All search controls share one toolbar at normal window sizes. | Type a different title or choose a different media type. |
+| Poster preferences (sliders) | Available while posters are displayed. Order by catalog rank (popularity for popular titles, relevance for text searches), release year in either direction, or name; filter by available year/genre or switch to list view. The order is remembered. | Select catalog order or clear the filters; no new request is needed. |
+| Popular titles | Load automatically on the empty Search page only when online access, poster search and an online subtitle source are enabled. The drop area is beside the gallery on wide windows; title searches use the full width. | Close the gallery or disable poster search in Settings. A failed or dismissed gallery waits for an explicit retry. |
 | Back arrow | Returns to the gallery or direct search. Late replies cannot replace the restored screen. | Use Ctrl+F on Search to edit the title. |
-| Language chip | Changes the requested languages. At least one stays selected. | In results, use the pencil to edit the selection. Closing a changed selection requests fresh results. |
+| Globe / language icon | Changes the requested languages. At least one stays selected. | In results, use the pencil to edit the selection. Closing a changed selection requests fresh results. |
 | Language count | Filters the existing rows to one language. | Choose the same count again to show all languages and see possible pairs. |
-| Source selector | Before search it chooses sources to query. In results it filters sources that returned matches. | Select **All sources** where offered. Go back to query an additional source. |
+| Title type icon / source menu | Before search, choose all titles, movies or series, and the sources to query. In results the source filter narrows returned matches. | Select **All sources** where offered. Go back to query an additional source. |
 | Season and episode | Narrows the returned TV matches. Changing season clears the episode choice. | Use **Find another episode** for a separate lookup. |
 | Filter releases | Narrows the current list locally. | Clear the field. Check the source, language and episode filters too. |
 | Save or Save 2 and review | Uses the default destination or prompts for a folder. A pair shares one destination. | Check the status for the failed language before retrying. Completed files stay on disk. |

@@ -123,27 +123,49 @@ pub(super) fn receive(app: &mut App, ui: &mut egui::Ui) {
             }
         });
     }
-    if ui.input(|i| !i.raw.hovered_files.is_empty()) {
+    if (app.searched || app.video.is_some() || (!app.title.trim().is_empty() && app.posters.browsing()))
+        && ui.input(|i| !i.raw.hovered_files.is_empty())
+    {
         ui.strong("Drop one video to identify it by filename");
     }
 }
 
 pub(super) fn picker(app: &mut App, ui: &mut egui::Ui) {
-    ui.horizontal_wrapped(|ui| {
-        if icons::action(
-            ui,
-            Icon::MoviesAndTv,
-            Some("Choose video"),
-            "Choose a video (Ctrl+O)",
-            0.,
-            true,
-        )
-        .clicked()
-        {
-            choose(app, ui);
-        }
-        ui.weak("or drop a movie or episode here");
-    });
+    let hovering = ui.input(|i| !i.raw.hovered_files.is_empty());
+    let color = if hovering {
+        theme::accent(ui.visuals().dark_mode)
+    } else {
+        theme::secondary(ui.visuals().dark_mode)
+    };
+    let width = ui.available_width();
+    let border = egui::Frame::new()
+        .fill(if hovering { ui.visuals().selection.bg_fill } else { ui.visuals().panel_fill })
+        .corner_radius(8)
+        .inner_margin(egui::Margin::same(12))
+        .show(ui, |ui| {
+            ui.set_width((width - 24.).max(1.));
+            ui.vertical_centered(|ui| {
+                ui.add_space(18.);
+                Icon::MoviesAndTv.mark(ui, color);
+                ui.add_space(4.);
+                ui.strong(if hovering { "Release to open video" } else { "Drop a video here" });
+                ui.weak("Movie or episode");
+                ui.add_space(6.);
+                if icons::primary(ui, Icon::FolderOpen, "Open video", true, 0.)
+                    .on_hover_text("Open a video (Ctrl+O)")
+                    .clicked()
+                {
+                    choose(app, ui);
+                }
+                ui.weak("MKV · MP4 · AVI");
+                ui.add_space(18.);
+            });
+        });
+    // The global Search drop receiver still accepts drops anywhere on the page.
+    // Paint the dashed affordance without turning the panel into a second button.
+    let r = border.response.rect.shrink(1.);
+    let points = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
+    ui.painter().extend(egui::Shape::dashed_line(&points, egui::Stroke::new(1., color), 5., 4.));
 }
 
 fn field(ui: &mut egui::Ui, name: &str, value: &mut String, width: f32, limit: usize) -> bool {

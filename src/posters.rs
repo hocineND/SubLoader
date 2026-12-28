@@ -423,6 +423,42 @@ fn worker<T: Send + 'static>(
     rx
 }
 
+/// Keep the provider's ranking intact so switching back never needs a request.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum PosterOrder {
+    #[default]
+    Catalog,
+    Newest,
+    Oldest,
+    Alphabetical,
+}
+
+impl PosterOrder {
+    fn label(self, popular: bool) -> &'static str {
+        match self {
+            Self::Catalog if popular => "Popularity",
+            Self::Catalog => "Relevance",
+            Self::Newest => "Year · newest first",
+            Self::Oldest => "Year · oldest first",
+            Self::Alphabetical => "Alphabetical",
+        }
+    }
+
+    fn indices(self, cards: &[(Title, Option<egui::TextureHandle>)]) -> Vec<usize> {
+        let mut order: Vec<_> = (0..cards.len()).collect();
+        match self {
+            Self::Catalog => (),
+            Self::Alphabetical => order.sort_by_cached_key(|&i| cards[i].0.name.to_lowercase()),
+            Self::Newest | Self::Oldest => order.sort_by_key(|&i| {
+                let year = cards[i].0.year.parse::<u32>().ok();
+                // Unknown years always follow known years, whatever the direction.
+                (year.is_none(), year.map(|y| if self == Self::Newest { u32::MAX - y } else { y }))
+            }),
+        }
+        order
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Picker {
     lookup: Option<PendingQuery<(Vec<Title>, bool)>>,
@@ -442,6 +478,8 @@ pub(crate) struct Picker {
     info_failed: bool,
     genre: String,
     pub popular_failed: bool,
+    popular_dismissed: bool,
+    order: PosterOrder,
 }
 
 impl Picker {
@@ -538,6 +576,70 @@ impl Picker {
 
     pub fn browsing(&self) -> bool {
         self.chosen.is_none() && (self.lookup.is_some() || !self.cards.is_empty())
+    }
+
+    pub(crate) fn has_titles(&self) -> bool {
+        self.chosen.is_none() && !self.cards.is_empty()
+    }
+
+    pub(crate) fn should_load_popular(&self) -> bool {
+        !self.browsing() && !self.popular_failed && !self.popular_dismissed
+    }
+
+    /// The Search toolbar owns all gallery display controls. Library retains its
+    /// existing inline controls and pagination.
+    pub(crate) fn options(&mut self, ui: &mut egui::Ui, order: &mut PosterOrder) {
+        self.order = *order;
+        let label = format!("Poster preferences · {}", order.label(self.query.is_empty()));
+        let trigger = icons::action(ui, Icon::Options, None, &label, crate::theme::height(ui).max(40.), true);
+        let popup = egui::Popup::menu(&trigger)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                ui.set_min_width(190.);
+                ui.strong("Sort by");
+                for choice in [PosterOrder::Catalog, PosterOrder::Newest, PosterOrder::Oldest, PosterOrder::Alphabetical] {
+                    if ui.selectable_value(order, choice, choice.label(self.query.is_empty())).clicked() {
+                        ui.close();
+                    }
+                }
+                let mut years: Vec<_> = self.cards.iter().map(|(t, _)| t.year.clone())
+                    .filter(|s| !s.is_empty()).collect();
+                years.sort_unstable_by(|a, b| b.cmp(a));
+                years.dedup();
+                if years.len() > 1 {
+                    ui.separator();
+                    let current = if self.year_filter.is_empty() { "All years" } else { &self.year_filter };
+                    egui::ComboBox::from_id_salt("poster_year_options")
+                        .selected_text(current)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.year_filter, String::new(), "All years");
+                            for year in years {
+                                ui.selectable_value(&mut self.year_filter, year.clone(), year);
+                            }
+                        });
+                }
+                if self.query.is_empty() {
+                    let mut genres: Vec<_> = self.cards.iter().filter_map(|(t, _)| t.details.as_ref())
+                        .flat_map(|d| d.genres.iter().cloned()).collect();
+                    genres.sort_unstable();
+                    genres.dedup();
+                    if genres.len() > 1 {
+                        let current = if self.genre.is_empty() { "All genres" } else { &self.genre };
+                        egui::ComboBox::from_id_salt("poster_genre_options")
+                            .selected_text(current)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut self.genre, String::new(), "All genres");
+                                for genre in genres {
+                                    ui.selectable_value(&mut self.genre, genre.clone(), genre);
+                                }
+                            });
+                    }
+                }
+                ui.separator();
+                ui.checkbox(&mut self.list, "List view");
+            });
+        self.order = *order;
+        ui.ctx().accesskit_node_builder(trigger.id, |node| node.set_expanded(popup.is_some()));
     }
 
     pub fn reset_if_changed(&mut self, text: &str, media: Media, online: bool) {
@@ -638,6 +740,7 @@ impl Picker {
             self.lookup = None;
             self.cards = rows.into_iter().map(|t| (t, None)).collect();
             self.limited = limited;
+            ui.ctx().request_repaint();
             if self.cards.is_empty() {
                 if self.library {
                     // The matching form keeps the reason visible until the next search.
@@ -736,7 +839,7 @@ impl Picker {
                     format!("{count} titles")
                 });
             }
-            if popular && genres.len() > 1 {
+            if self.library && popular && genres.len() > 1 {
                 let current = if self.genre.is_empty() {
                     "All genres"
                 } else {
@@ -753,7 +856,7 @@ impl Picker {
                     });
                 icons::named(ui, &menu.response, "Filter popular titles by genre");
             }
-            if years.len() > 1 {
+            if self.library && years.len() > 1 {
                 let current = if self.year_filter.is_empty() {
                     "All years"
                 } else {
@@ -775,7 +878,7 @@ impl Picker {
             } else {
                 (Icon::List, "Show as a list")
             };
-            if icons::action(ui, icon, None, action, 38., true).clicked() {
+            if self.library && icons::action(ui, icon, None, action, 38., true).clicked() {
                 self.list = !self.list;
             }
             if self.library {
@@ -823,7 +926,12 @@ impl Picker {
                 .clicked();
         });
         if close {
+            let kind = self.kind;
             *self = Self::default();
+            if popular {
+                self.kind = kind;
+                self.popular_dismissed = true;
+            }
             return None;
         }
         if self.limited {
@@ -849,8 +957,10 @@ impl Picker {
             ui.weak("No titles match. Try another genre or year.");
             return None;
         }
+        let ordered = self.order.indices(&self.cards);
         if self.list {
-            for (title, _) in &self.cards {
+            for &i in &ordered {
+                let (title, _) = &self.cards[i];
                 if !visible(title) {
                     continue;
                 }
@@ -886,7 +996,8 @@ impl Picker {
         ))
         .spacing(egui::vec2(gap, 18.))
         .show(ui, |ui| {
-            for (i, (title, texture)) in cards.iter_mut().enumerate() {
+            for i in ordered {
+                let (title, texture) = &mut cards[i];
                 if !visible(title) {
                     // Bound decoded Library textures to the active page. Metadata
                     // remains local and revisiting does not repeat the search.
@@ -1212,6 +1323,35 @@ mod tests {
         assert_eq!(parse(&row, Media::Movie).unwrap().year, "2026");
         row["id"] = json!("tt1234567&extra=1");
         assert!(parse(&row, Media::Movie).is_none());
+    }
+
+    #[test]
+    fn poster_order_is_stable_and_unknown_years_are_last() {
+        let cards: Vec<_> = [
+            ("Zulu", "2024"), ("Alpha", "2014"), ("Beta", ""), ("Gamma", "2024")
+        ].into_iter().enumerate().map(|(i, (name, year))| {
+            (parse(&json!({"id":format!("tt{:07}", i+1),"name":name,"year":year}), Media::Movie).unwrap(), None)
+        }).collect();
+        assert_eq!(PosterOrder::Catalog.indices(&cards), [0,1,2,3]);
+        assert_eq!(PosterOrder::Newest.indices(&cards), [0,3,1,2]);
+        assert_eq!(PosterOrder::Oldest.indices(&cards), [1,0,3,2]);
+        assert_eq!(PosterOrder::Alphabetical.indices(&cards), [1,2,3,0]);
+        // Original indices still identify artwork requests after sorting.
+        assert_eq!(cards[0].0.name, "Zulu");
+    }
+
+    #[test]
+    fn popular_load_is_not_restarted_after_close_or_failure() {
+        let mut picker = Picker::default();
+        assert!(picker.should_load_popular());
+        picker.popular_dismissed = true;
+        assert!(!picker.should_load_popular());
+        picker.reset_if_changed("", Media::All, true);
+        assert!(!picker.should_load_popular());
+        picker.reset_if_changed("", Media::Series, true);
+        assert!(picker.should_load_popular());
+        picker.popular_failed = true;
+        assert!(!picker.should_load_popular());
     }
 
     #[test]

@@ -158,81 +158,92 @@ fn languages(ui: &mut egui::Ui, value: &mut String, editing: bool) -> bool {
 fn title_field(ui: &mut egui::Ui, title: &mut String, available: bool, focus: bool) -> bool {
     let hint = "Search movies and TV series";
     let size = theme::height(ui).max(40.);
-    let frame = egui::Frame::NONE
-        .fill(ui.visuals().panel_fill)
-        .stroke(ui.visuals().widgets.inactive.bg_stroke)
-        .corner_radius(9)
-        .inner_margin(egui::Margin {
-            left: 10,
-            right: 3,
-            top: 3,
-            bottom: 3,
-        });
-    let bar = frame.show(ui, |ui| {
-        ui.horizontal(|ui| {
-            let width = (ui.available_width() - size - ui.spacing().item_spacing.x).max(40.);
-            let field = ui.add_sized(
-                [width, size],
-                egui::TextEdit::singleline(title)
-                    .id_salt("title_query")
-                    .hint_text(hint)
-                    .frame(egui::Frame::NONE)
-                    .vertical_align(egui::Align::Center),
-            );
-            icons::named(ui, &field, hint);
-            if focus {
-                field.request_focus();
-                field.scroll_to_me(None);
-            }
-            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            let enabled = available && !title.trim().is_empty();
-            let submit = icons::action(ui, Icon::Search, None, "Search (Enter)", size, enabled);
-            (field.has_focus(), enabled && (enter || submit.clicked()))
-        })
-        .inner
-    });
-    if bar.inner.0 {
-        ui.painter().rect_stroke(
-            bar.response.rect,
-            9,
-            egui::Stroke::new(2., theme::accent(ui.visuals().dark_mode)),
-            egui::StrokeKind::Inside,
+    ui.horizontal(|ui| {
+        let width = (ui.available_width() - size - ui.spacing().item_spacing.x).max(40.);
+        let field = ui.add_sized(
+            [width, size],
+            egui::TextEdit::singleline(title)
+                .id_salt("title_query")
+                .hint_text(hint)
+                .vertical_align(egui::Align::Center)
+                .desired_width(width),
         );
-    }
-    bar.inner.1
+        icons::named(ui, &field, hint);
+        if focus {
+            field.request_focus();
+            field.scroll_to_me(None);
+        }
+        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let enabled = available && !title.trim().is_empty();
+        let submit = icons::action(ui, Icon::Search, None, "Search (Enter)", size, enabled);
+        enabled && (enter || submit.clicked())
+    }).inner
+}
+
+fn media_picker(ui: &mut egui::Ui, media: &mut Media, provider: &mut Provider, choices: &[Provider]) -> bool {
+    let previous = *media;
+    let icon = match media {
+        Media::All => Icon::MoviesAndTv,
+        Media::Movie => Icon::MoviesAndTv,
+        Media::Series => Icon::Tv,
+    };
+    let label = format!("Title type · {} · {}", media.label(), provider.label());
+    let trigger = icons::action(ui, icon, None, &label, theme::height(ui).max(40.), true);
+    let popup = egui::Popup::menu(&trigger)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ui.strong("Title type");
+            for (kind, icon) in [(Media::All, Icon::Grid), (Media::Movie, Icon::MoviesAndTv), (Media::Series, Icon::Tv)] {
+                if icons::choice(ui, icon, kind.label(), *media == kind).clicked() {
+                    *media = kind;
+                    ui.close();
+                }
+            }
+            if choices.len() > 1 {
+                ui.separator();
+                ui.strong("Subtitle source");
+                for source in std::iter::once(Provider::All).chain(choices.iter().copied()) {
+                    if ui.selectable_value(provider, source, source.label()).clicked() {
+                        ui.close();
+                    }
+                }
+            }
+        });
+    ui.ctx().accesskit_node_builder(trigger.id, |node| node.set_expanded(popup.is_some()));
+    previous != *media
 }
 
 fn search_form(app: &mut App, ui: &mut egui::Ui, choices: &[Provider]) -> bool {
     let mut submit = false;
-    ui.vertical(|ui| {
-        ui.set_max_width(ui.available_width().min(900.));
-        submit = title_field(
-            ui,
-            &mut app.title,
-            !choices.is_empty(),
-            std::mem::take(&mut app.focus_search),
-        );
-        // Wrap secondary filters on narrow windows. The title is always first in tab order.
-        ui.horizontal_wrapped(|ui| {
-            let before = app.media;
-            for (media, icon) in [
-                (Media::All, Icon::Grid),
-                (Media::Movie, Icon::MoviesAndTv),
-                (Media::Series, Icon::Tv),
-            ] {
-                if icons::choice(ui, icon, media.label(), app.media == media).clicked() {
-                    app.media = media;
-                }
-            }
-            if before != app.media && app.posters.browsing() {
-                submit = true;
-            }
-            if ui.available_size_before_wrap().x >= 220. {
-                ui.add_space(16.);
-            }
-            languages(ui, &mut app.lang, false);
-            source_picker(ui, &mut app.search_provider, choices);
-        });
+    ui.horizontal_wrapped(|ui| {
+        let size = theme::height(ui).max(40.);
+        ui.spacing_mut().interact_size.y = size;
+        let gap = ui.spacing().item_spacing.x;
+        let codes = language_codes(&app.lang);
+        let options = app.posters.has_titles();
+        let reserved = size + language_ui::picker_width(ui, &codes)
+            + if options { size + gap * 3. } else { gap * 2. };
+        let available = ui.available_width();
+        // Keep one toolbar at normal widths; narrow touch/desktop windows wrap
+        // controls rather than clipping the title or reducing hit targets.
+        let title_width = if available - reserved >= 160. {
+            available - reserved
+        } else {
+            available
+        };
+        submit = ui.allocate_ui_with_layout(
+            egui::vec2(title_width, size),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| title_field(ui, &mut app.title, !choices.is_empty(),
+                std::mem::take(&mut app.focus_search)),
+        ).inner;
+        if media_picker(ui, &mut app.media, &mut app.search_provider, choices) && app.posters.browsing() {
+            submit = true;
+        }
+        languages(ui, &mut app.lang, false);
+        if options {
+            app.posters.options(ui, &mut app.prefs.poster_order);
+        }
     });
     submit
 }
@@ -547,31 +558,69 @@ fn subtitle_detail(app: &mut App, ui: &mut egui::Ui, choices: &[Provider]) {
     }
 }
 
+fn popular_gallery(app: &mut App, ui: &mut egui::Ui) {
+    if app.posters.browsing() {
+        if let Some(title) = app.posters.show(ui) {
+            app.title = title.name.clone();
+            app.media = title.media;
+            app.posters.select(title);
+            start_search(app, ui, String::new(), String::new());
+        }
+    } else {
+        if app.posters.popular_failed {
+            ui.weak("Popular titles unavailable.");
+        }
+        if ui.link("Browse popular on Cinemeta").clicked() {
+            app.posters.lookup(ui, "", app.media);
+        }
+    }
+}
+
 fn discover(app: &mut App, ui: &mut egui::Ui, choices: &[Provider]) {
     if app.video.is_some() {
         video_input::form(app, ui, choices);
         return;
     }
     let submit = search_form(app, ui, choices);
-    if !app.posters.browsing() && !submit {
-        video_input::picker(app, ui);
-        if app.video.is_some() { return; }
-    }
     let catalog = catalog_allowed(app.prefs.poster_search, app.search_provider, choices);
     app.posters.reset_if_changed(&app.title, app.media, catalog);
-    if choices.is_empty() {
-        return;
-    }
     let length = app.title.trim().chars().count();
     let use_catalog = catalog && (2..=160).contains(&length);
     if catalog && length == 0 {
-        if app.posters.popular_failed {
-            ui.weak("Popular titles unavailable. Retry or search by name.");
-        }
-        if submit || (!app.posters.browsing() && ui.link("Browse popular on Cinemeta").clicked()) {
+        // This is permitted only with online access, poster search and an
+        // online source enabled. A failed or dismissed gallery stays closed.
+        if submit || app.posters.should_load_popular() {
             app.posters.lookup(ui, "", app.media);
         }
-    } else if submit && length > 0 {
+        ui.add_space(12.);
+        let width = ui.available_width();
+        if width >= 620. {
+            let drop_width = (width * 0.29).clamp(196., 300.);
+            let left = width - drop_width - ui.spacing().item_spacing.x;
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(left, 0.),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| popular_gallery(app, ui),
+                );
+                if !app.searched {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(drop_width, 0.),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| video_input::picker(app, ui),
+                    );
+                }
+            });
+        } else {
+            video_input::picker(app, ui);
+            if app.video.is_none() {
+                ui.add_space(12.);
+                popular_gallery(app, ui);
+            }
+        }
+        return;
+    }
+    if submit && length > 0 && !choices.is_empty() {
         if !use_catalog {
             start_search(app, ui, String::new(), String::new());
             return;
@@ -579,11 +628,11 @@ fn discover(app: &mut App, ui: &mut egui::Ui, choices: &[Provider]) {
         app.posters.lookup(ui, &app.title, app.media);
     }
     if !app.posters.browsing() {
-        if use_catalog {
-            ui.weak("Search sends this title to Cinemeta. Manage posters in Settings → Providers.");
-        }
+        ui.add_space(12.);
+        video_input::picker(app, ui);
         return;
     }
+    // A title query uses the entire width for poster results.
     ui.add_space(8.);
     if let Some(title) = app.posters.show(ui) {
         app.title = title.name.clone();
@@ -951,6 +1000,40 @@ mod tests {
                 });
             }
             assert_eq!(submitted, expected);
+        }
+    }
+
+    #[test]
+    fn search_toolbar_fits_normal_and_minimum_widths() {
+        struct TestApp(App);
+        impl Drop for TestApp {
+            fn drop(&mut self) {
+                self.0.prefs = self.0.saved_prefs.clone();
+                self.0.lang = self.0.prefs.language.clone();
+            }
+        }
+        let mut fixture = TestApp(App::default());
+        let app = &mut fixture.0;
+        app.lang = "DE,AR,EN".into();
+        app.posters = crate::posters::Picker::match_fixture(vec![
+            crate::posters::parse(&serde_json::json!({"id":"tt1234567","name":"Example","year":2024}), Media::Movie).unwrap(),
+        ], false);
+        for (width, touch) in [(290., true), (640., false), (1000., true)] {
+            let ctx = egui::Context::default();
+            theme::apply_theme(&ctx, false, false, touch);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 460.))),
+                ..Default::default()
+            };
+            let _ = ctx.run_ui(input, |ui| {
+                let w = ui.available_width();
+                search_form(app, ui, &[Provider::SubDL, Provider::OpenSubtitles]);
+                assert!(ui.min_rect().width() <= w + 1., "Toolbar overflow at {width}");
+                if width >= 640. {
+                    assert!(ui.min_rect().height() <= theme::height(ui).max(40.) + 12.,
+                        "Toolbar should stay on one row at {width}");
+                }
+            });
         }
     }
 

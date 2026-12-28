@@ -74,13 +74,20 @@ fn tile_size(ui: &Ui) -> f32 {
     (theme::height(ui) - 8.).clamp(22., 30.)
 }
 
+pub(crate) fn picker_width(ui: &Ui, codes: &[&str]) -> f32 {
+    let visible = codes.len().min(2);
+    let extra = if codes.len() > visible { 26. } else { 0. };
+    10. + visible as f32 * (tile_size(ui) + 4.) + extra + 22.
+}
+
 pub(crate) fn picker(ui: &mut Ui, codes: &[&str], label: &str) -> Response {
     let side = tile_size(ui);
     let visible = codes.len().min(2);
     let extra = if codes.len() > visible { 26. } else { 0. };
-    let width = 10. + visible as f32 * (side + 4.) + extra + 22.;
+    let width = picker_width(ui, codes);
     let (rect, response) = control(ui, width, false);
-    let mut x = rect.left() + 6.;
+    Icon::Globe.paint(ui, rect.left_center() + vec2(15., 0.), ui.visuals().text_color());
+    let mut x = rect.left() + 28.;
     for code in codes.iter().take(visible) {
         paint(ui, egui::pos2(x + side / 2., rect.center().y), side, code);
         x += side + 4.;
@@ -94,7 +101,6 @@ pub(crate) fn picker(ui: &mut Ui, codes: &[&str], label: &str) -> Response {
             ui.visuals().text_color(),
         );
     }
-    Icon::ChevronDown.paint(ui, rect.right_center() - vec2(14., 0.), ui.visuals().text_color());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, response.enabled(), label));
     response.on_hover_text(label)
 }

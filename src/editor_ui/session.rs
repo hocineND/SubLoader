@@ -42,6 +42,15 @@ pub(super) enum Tray {
     Validate,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum ToolGroup {
+    #[default]
+    Auto,
+    Closed,
+    Edit,
+    Sync,
+}
+
 #[derive(Default)]
 pub(super) struct Session {
     pub play: Playback,
@@ -49,6 +58,8 @@ pub(super) struct Session {
     pub media: Media,
     pub media_path: Option<PathBuf>,
     pub tray: Tray,
+    pub tools: ToolGroup,
+    pub additive_selection: bool,
     pub pending: Option<Receiver<Result<Proposal, String>>>,
     pub proposal: Option<Proposal>,
     pub auto_preview: bool,
@@ -68,6 +79,8 @@ pub(super) struct Session {
     pub keep_ends: bool,
     pub cuts: bool,
     pub export_format: Format,
+    pub export_bom: bool,
+    pub reference_first: bool,
     pub dual: bool,
     pub dual_open: bool,
     pub dual_preview: bool,
@@ -89,6 +102,20 @@ pub(super) struct Session {
     pub main: Index,
     pub other: Index,
     last: Option<Instant>,
+}
+
+impl Session {
+    pub fn tool_group(&self) -> ToolGroup {
+        match self.tools {
+            ToolGroup::Auto if self.dual_open => ToolGroup::Sync,
+            ToolGroup::Auto => ToolGroup::Closed,
+            group => group,
+        }
+    }
+
+    pub fn inline_edit(&self, width: f32) -> bool {
+        self.tool_group() == ToolGroup::Edit && width >= 1250.
+    }
 }
 
 // Logical fragments are views of a locked parent cue. They never enter either
@@ -265,6 +292,8 @@ impl Editor {
         self.forget_link_history();
         self.grid = Default::default();
         self.session.dual_open = reference.is_some();
+        self.session.tools = ToolGroup::Auto;
+        self.session.additive_selection = false;
         self.session.auto_preview = reference.is_some();
         self.reference = reference;
         self.properties[1] = None;
@@ -778,7 +807,14 @@ impl Editor {
         self.session.tray = Tray::Closed;
         Ok(())
     }
-    pub(super) fn export_other(&mut self) -> Result<Option<PathBuf>, String> {
+    pub(crate) fn export_bytes(&self, text: &str) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(text.len() + 3);
+        if self.session.export_bom { bytes.extend_from_slice(&[0xef, 0xbb, 0xbf]); }
+        bytes.extend_from_slice(text.as_bytes());
+        bytes
+    }
+
+    fn export_content(&mut self) -> Result<String, String> {
         self.commit()?;
         let f = self.session.export_format;
         let output = if f == Format::Ass && self.sdh.export_styles {
@@ -787,7 +823,11 @@ impl Editor {
             let mut copy = self.cues.clone();
             if self.session.dual {
                 let (_, other) = self.reference.as_ref().ok_or("Choose a reference first.")?;
-                copy = crate::subtitle_ops::merge_tracks(&copy, other)?.cues;
+                copy = if self.session.reference_first {
+                    crate::subtitle_ops::merge_tracks(other, &copy)?.cues
+                } else {
+                    crate::subtitle_ops::merge_tracks(&copy, other)?.cues
+                };
             }
             if f == Format::Srt {
                 write_srt(&copy)
@@ -798,6 +838,12 @@ impl Editor {
                 crate::subtitle_formats::write(&copy, f)?
             }
         };
+        Ok(output)
+    }
+
+    pub(super) fn export_other(&mut self) -> Result<Option<PathBuf>, String> {
+        let output = self.export_content()?;
+        let f = self.session.export_format;
         let Some(p) = rfd::FileDialog::new()
             .add_filter(f.label(), &[f.ext()])
             .set_file_name(format!(
@@ -819,7 +865,7 @@ impl Editor {
         {
             return Err(format!("Use a .{} filename.", f.ext()));
         }
-        crate::tools_ui::save_new(&p, output.as_bytes())
+        crate::tools_ui::save_new(&p, &self.export_bytes(&output))
             .map_err(|e| format!("Choose a new file. {e}"))?;
         if let Err(e) = self.inherit_export(&p, self.session.dual) {
             return Err(format!(
@@ -832,6 +878,22 @@ impl Editor {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bilingual_export_respects_top_line_and_encoding() {
+        let mut e = super::super::tests_for_studio();
+        let other = e.cues.iter().map(|c| super::Cue {text:"مرحبا".into(), ..c.clone()}).collect();
+        e.set_reference(Some(("AR".into(), other)));
+        e.session.dual = true;
+        let editable_first = e.export_content().unwrap();
+        assert!(editable_first.contains("Alpha beta\nمرحبا") || editable_first.contains("Alpha beta\r\nمرحبا"));
+        e.session.reference_first = true;
+        let reference_first = e.export_content().unwrap();
+        assert!(reference_first.contains("مرحبا\nAlpha beta") || reference_first.contains("مرحبا\r\nAlpha beta"));
+        assert!(!e.export_bytes(&reference_first).starts_with(&[0xef,0xbb,0xbf]));
+        e.session.export_bom = true;
+        assert!(e.export_bytes(&reference_first).starts_with(&[0xef,0xbb,0xbf]));
+    }
+
     #[test]
     fn no_media_clock_loops_and_stops() {
         let mut e = super::super::tests_for_studio();

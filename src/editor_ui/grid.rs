@@ -40,6 +40,7 @@ pub(super) struct Grid {
     drag: Option<(Cell, Pos2)>,
     tapped: Option<Cell>,
     group: BTreeSet<Cell>,
+    anchor: Option<Cell>,
     flash: Option<(Cell, f64)>,
     alignment: Alignment,
     // Visible row indices, never file indices. Refreshing the alignment
@@ -52,6 +53,28 @@ impl Grid {
         self.drag = None;
         self.tapped = None;
         self.group.clear();
+        self.anchor = None;
+    }
+
+    pub fn group_indices(&self, main: bool) -> Vec<usize> {
+        self.group.iter().filter(|c| c.main == main).map(|c| c.index).collect()
+    }
+    pub fn has_group(&self) -> bool { !self.group.is_empty() }
+    pub fn main_group_contains(&self, i: usize) -> bool {
+        self.group.contains(&Cell { main: true, index: i })
+    }
+    pub fn select_main_group(&mut self, i: usize, range: bool) {
+        self.select_group(Cell { main: true, index: i }, range);
+    }
+    fn select_group(&mut self, cell: Cell, range: bool) {
+        if let Some(anchor) = self.anchor.filter(|a| range && a.main == cell.main) {
+            for index in anchor.index.min(cell.index)..=anchor.index.max(cell.index) {
+                self.group.insert(Cell { main: cell.main, index });
+            }
+        } else {
+            if !self.group.remove(&cell) { self.group.insert(cell); }
+            self.anchor = Some(cell);
+        }
     }
 
     pub fn reset_gesture(&mut self) {
@@ -324,6 +347,56 @@ impl Editor {
         self.grid.filter = Some((self.filter.clone(), self.edits_only, rows));
     }
 
+    pub(super) fn editable_selection(&self) -> Vec<usize> {
+        if self.grid.has_group() {
+            self.grid.group_indices(true)
+        } else if self.loaded() && self.grid.other_selected.is_none() {
+            vec![self.selected]
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub(super) fn reference_selection(&self) -> Vec<usize> {
+        if self.grid.has_group() {
+            self.grid.group_indices(false)
+        } else {
+            self.grid.other_selected.into_iter().collect()
+        }
+    }
+
+    pub(super) fn link_selection(&mut self) -> Result<(), String> {
+        let a = self.editable_selection();
+        let b = self.reference_selection();
+        if a.is_empty() || b.is_empty() {
+            return Err("Select cues on both tracks.".into());
+        }
+        // Reuse the same timing and structural-edit path as drag matching.
+        self.perform_grid(Action::Link(a, b), 0.)?;
+        self.grid.cancel_gesture();
+        Ok(())
+    }
+
+    pub(super) fn open_selected_text(&mut self, ui: &Ui) -> Result<(), String> {
+        let selected = self.editable_selection();
+        if selected.len() != 1 { return Err("Select one editable cue.".into()); }
+        self.commit()?;
+        self.grid.cancel_gesture();
+        self.grid.matching = false;
+        self.select(selected[0]);
+        self.cue_seek();
+        if self.session.dual_open {
+            self.grid.edit = Some(Edit { generation:self.session.generation, field:Field::Text, focus:true });
+        } else {
+            self.session.list_only = false;
+            self.session.hide_text = false;
+            self.session.detail = true;
+            self.list_open = false;
+            ui.memory_mut(|m| m.request_focus(self.text_id()));
+        }
+        Ok(())
+    }
+
     fn perform_grid(&mut self, action: Action, now: f64) -> Result<(), String> {
         self.pause();
         if let Action::Open(cell, field) = &action {
@@ -366,6 +439,7 @@ impl Editor {
                     }
                 }
                 self.link(a, b)?;
+                self.grid.cancel_gesture();
                 self.grid.flash = Some((
                     Cell {
                         main: true,
@@ -608,9 +682,10 @@ impl Editor {
     }
 
     fn grid_gestures(&mut self, ui: &mut Ui, cells: &[Block], now: f64) -> Option<Action> {
-        let (ctrl, down, press, release, pointer, cancelled) = ui.input(|i| {
+        let (ctrl, shift, down, press, release, pointer, cancelled) = ui.input(|i| {
             (
                 i.modifiers.ctrl || i.modifiers.command,
+                i.modifiers.shift,
                 i.pointer.primary_down(),
                 i.pointer.primary_pressed(),
                 i.pointer.primary_released(),
@@ -645,16 +720,26 @@ impl Editor {
                 }
             }
         }
+        let editing = self.session.tool_group() == super::session::ToolGroup::Edit;
+        let grouping = ctrl || (editing && (shift || self.session.additive_selection));
         if press {
             self.grid.drag = None;
             if let Some(cell) = hover {
                 self.pause();
-                if ctrl {
+                if grouping {
                     self.grid.tapped = None;
-                    if !self.grid.group.remove(&cell) {
-                        self.grid.group.insert(cell);
+                    if editing && self.grid.edit.is_some() {
+                        match self.commit() {
+                            Ok(()) => self.grid.edit = None,
+                            Err(e) => {
+                                self.book.warning = Some(e);
+                                return None;
+                            }
+                        }
                     }
+                    self.grid.select_group(cell, editing && shift);
                 } else if let Some(pos) = pointer {
+                    if editing { self.grid.cancel_gesture(); }
                     self.grid.drag = Some((cell, pos));
                 }
             }
@@ -666,7 +751,7 @@ impl Editor {
                     || self.selected != origin.index
                     || hover.is_some_and(|c| !c.main))
         });
-        if !ctrl && !down && !self.grid.group.is_empty() {
+        if !editing && !ctrl && !down && !self.grid.group.is_empty() {
             let group = std::mem::take(&mut self.grid.group);
             let mut a = Vec::new();
             let mut b = Vec::new();
@@ -677,6 +762,15 @@ impl Editor {
                     b.push(c.index);
                 }
             }
+            if !a.is_empty() && !b.is_empty() {
+                action = Some(Action::Link(a, b));
+            }
+        }
+        if editing && enabled && self.grid.has_group() && self.grid.edit.is_none()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter))
+        {
+            let a = self.grid.group_indices(true);
+            let b = self.grid.group_indices(false);
             if !a.is_empty() && !b.is_empty() {
                 action = Some(Action::Link(a, b));
             }
@@ -984,7 +1078,7 @@ impl Editor {
             if response.clicked() && review_index.is_some() {
                 review_focus = review_index;
             }
-            if enabled && !ctrl && action.is_none() && response.clicked() {
+            if enabled && !grouping && action.is_none() && response.clicked() {
                 if self.grid.matching {
                     match self.grid.tapped.take() {
                         Some(from) if from.main != c.main => action = Some(pair(from, c)),
@@ -1063,6 +1157,17 @@ impl Editor {
                         "Drag to copy both times. Ctrl-click consecutive cues to split or merge.",
                     );
                 });
+        }
+        if editing && self.grid.has_group() {
+            let a: Vec<_> = cells.iter().filter(|b| b.cell.main && self.grid.group.contains(&b.cell)).collect();
+            let b: Vec<_> = cells.iter().filter(|b| !b.cell.main && self.grid.group.contains(&b.cell)).collect();
+            if !a.is_empty() && !b.is_empty() {
+                for i in 0..a.len().max(b.len()) {
+                    let from = a[i * a.len() / a.len().max(b.len())].port(inset);
+                    let to = b[i * b.len() / a.len().max(b.len())].port(inset);
+                    arrow(ui, from, to, green);
+                }
+            }
         }
         for &(main, from) in &review_ports {
             if main {
@@ -1396,6 +1501,35 @@ mod tests {
         assert!(s.editor.links.is_empty());
         assert_eq!(s.editor.draft.text, "New text");
         assert!(s.editor.dirty);
+    }
+
+    #[test]
+    fn edit_group_stays_selected_until_explicit_link_or_merge() {
+        let mut s = Test::new();
+        s.editor.session.tools = super::super::session::ToolGroup::Edit;
+        let original = s.editor.cues.clone();
+        let reference = s.editor.reference.clone();
+        for p in [pos(true, 0), pos(true, 1), pos(false, 1)] {
+            s.click(p, true);
+            s.frame(false, vec![]);
+        }
+        assert_eq!(s.editor.editable_selection(), [0,1]);
+        assert_eq!(s.editor.reference_selection(), [1]);
+        assert!(s.editor.links.is_empty());
+        s.editor.link_selection().unwrap();
+        assert_eq!(s.editor.reference, reference);
+        assert_eq!(s.editor.links.len(), 1);
+        s.editor.undo();
+        assert_eq!(s.editor.cues, original);
+        s.editor.grid.select_main_group(0, false);
+        s.editor.grid.select_main_group(2, true);
+        let selected = s.editor.editable_selection();
+        assert_eq!(selected, [0,1,2]);
+        s.editor.merge_selection(&selected).unwrap();
+        assert_eq!(s.editor.cues.len(), 1);
+        assert_eq!(s.editor.reference, reference);
+        s.editor.undo();
+        assert_eq!(s.editor.cues, original);
     }
 
     #[test]

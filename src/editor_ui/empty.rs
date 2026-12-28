@@ -376,13 +376,16 @@ impl Editor {
             }
             if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::D)) {
                 self.session.dual_open = !self.session.dual_open;
+                self.session.tools = super::session::ToolGroup::Auto;
             }
         }
         let area = ui.available_rect_before_wrap();
         let dual = self.session.dual_open;
         let mut timeline = Timeline::default();
         let timeline_h = timeline.height(dual, area.width());
-        let header_h = if dual { 92. } else { 46. };
+        let contextual = self.session.tool_group() != super::session::ToolGroup::Closed
+            && !self.session.inline_edit(area.width() - 10.);
+        let header_h = if contextual { 92. } else { 46. };
         let alert_h = if status.is_empty() { 0. } else { 30. };
         let minimum = header_h
             + alert_h
@@ -413,7 +416,7 @@ impl Editor {
                 Rect::from_min_size(r.min, vec2(r.width(), 40.)),
                 header,
             );
-            if dual {
+            if contextual {
                 let bar = Rect::from_min_size(
                     pos2(table.left(), table.bottom() - 40.),
                     vec2(table.width(), 40.),
@@ -421,7 +424,7 @@ impl Editor {
                 card(ui, bar);
                 pane(ui, "dual-tools", bar.shrink2(vec2(5., 2.)), |ui| {
                     ui.disable();
-                    self.dual_bar(ui, status, &mut Action::Stay);
+                    self.context_bar(ui, status, &mut Action::Stay);
                 });
                 table.max.y -= 46.;
             }
@@ -616,9 +619,7 @@ mod tests {
                 for name in [
                     "Open",
                     "Dual",
-                    "Timing",
-                    "Encoding",
-                    "Format",
+                    "Edit",
                     "Validate",
                     "Sync",
                     "Translate",
@@ -674,10 +675,12 @@ mod tests {
             Action::Navigate(Destination::Translate)
         ));
         assert!(matches!(
-            s.click("Encoding"),
-            Action::Navigate(Destination::ImportSettings)
+            s.click("Open"),
+            Action::Stay
         ));
-        for name in ["Timing", "Validate", "Sync", "Preview", "Play", "Export"] {
+        s.frame(vec![]);
+        assert!(matches!(s.click("Import settings"), Action::Navigate(Destination::ImportSettings)));
+        for name in ["Validate", "Sync", "Preview", "Play", "Export"] {
             assert!(matches!(s.click(name), Action::Stay));
         }
         assert!(!s.editor.loaded());

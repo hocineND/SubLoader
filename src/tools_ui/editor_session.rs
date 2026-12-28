@@ -220,7 +220,7 @@ impl Tools {
             return Err("Choose a filename ending in .srt.".into());
         }
         let text = write_srt(self.editor.for_save()?);
-        save_new(&path, text.as_bytes()).map_err(|e| {
+        save_new(&path, &self.editor.export_bytes(&text)).map_err(|e| {
             format!("Could not save a new copy. Existing files are never overwritten. {e}")
         })?;
         self.editor

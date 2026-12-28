@@ -1,7 +1,7 @@
 //! Each exposed editor command has a single owner. Menu variants reuse that
 //! owner, including the compact layout and the keyboard dispatch.
 mod review;
-use super::{format_time, session::Tray, Action, Destination, Editor};
+use super::{format_time, session::{Tray, ToolGroup}, Action, Destination, Editor};
 use crate::{
     icons::{self, Icon},
     subtitle_formats::Format,
@@ -20,7 +20,8 @@ enum Cmd {
     Fetch,
     Timing,
     Encoding,
-    Convert,
+    EditTools,
+    Review,
     Validate,
     Translate,
     Sdh,
@@ -34,10 +35,10 @@ enum Cmd {
 }
 use Cmd::*;
 const HEADER: [Cmd; 5] = [Close, Find, Undo, Redo, Export];
-const TOOLS: [Cmd; 11] = [
-    Open, Dual, Timing, Encoding, Convert, Validate, Sync, Translate, Sdh, More, Watch,
+const TOOLS: [Cmd; 9] = [
+    Open, Dual, EditTools, Sync, Validate, Translate, Sdh, More, Watch,
 ];
-const SECONDARY: [Cmd; 4] = [Fetch, Clean, Split, Merge];
+const SECONDARY: [Cmd; 7] = [Fetch, Clean, Split, Merge, Timing, Encoding, Review];
 impl Cmd {
     fn label(self) -> &'static str {
         match self {
@@ -50,7 +51,8 @@ impl Cmd {
             Fetch => "Find subtitles",
             Timing => "Timing",
             Encoding => "Encoding",
-            Convert => "Format",
+            EditTools => "Edit",
+            Review => "Review",
             Validate => "Validate",
             Translate => "Translate",
             Sdh => "SDH",
@@ -71,15 +73,14 @@ impl Cmd {
             Undo => Key::Z,
             Redo => Key::Y,
             Export => Key::S,
+            Split => Key::Enter,
             _ => return None,
         })
     }
     fn tray(self) -> Tray {
         match self {
             Open => Tray::Open,
-            Sync => Tray::Sync,
             Timing => Tray::Timing,
-            Convert => Tray::Export,
             Validate => Tray::Validate,
             Clean => Tray::Clean,
             More => Tray::More,
@@ -94,7 +95,8 @@ impl Cmd {
             Fetch => Icon::Search,
             Timing => Icon::Clock,
             Encoding => Icon::DocumentText,
-            Convert => Icon::TextFont,
+            EditTools => Icon::Edit,
+            Review => Icon::ShieldCheckmark,
             Validate => Icon::ShieldCheckmark,
             Translate => Icon::Translate,
             Sdh => Icon::Color,
@@ -130,6 +132,26 @@ impl Editor {
     fn command(&mut self, cmd: Cmd, ui: &Ui, action: &mut Action, status: &mut String) {
         if cmd == Find {
             self.toggle_find();
+            return;
+        }
+        if matches!(cmd, EditTools | Sync) {
+            let group = if cmd == EditTools { ToolGroup::Edit } else { ToolGroup::Sync };
+            let current = self.session.tool_group();
+            self.session.tools = if current == group { ToolGroup::Closed } else { group };
+            self.session.tray = Tray::Closed;
+            self.session.additive_selection = false;
+            self.grid.cancel_gesture();
+            if group == ToolGroup::Edit {
+                self.grid.matching = false;
+            }
+            ui.ctx().request_repaint();
+            return;
+        }
+        if cmd == Review {
+            if let Some(proposal) = self.session.automatic.take() {
+                self.pause();
+                self.stage_review(proposal);
+            }
             return;
         }
         if cmd == Validate {
@@ -208,17 +230,24 @@ impl Editor {
                 }
             }
             Split | Merge => {
-                let at = egui::TextEdit::load_state(ui.ctx(), self.text_id())
-                    .and_then(|s| s.cursor.char_range())
-                    .map(|r| r.primary.index.0);
-                let result = if cmd == Split {
-                    self.split(at)
+                let indices = self.editable_selection();
+                let result = if cmd == Split && indices.len() == 1 {
+                    let i = indices[0];
+                    let at = (i == self.selected).then(|| egui::TextEdit::load_state(ui.ctx(), self.text_id())
+                        .and_then(|s| s.cursor.char_range()).map(|r| r.primary.index.0)).flatten();
+                    self.commit().and_then(|_| {
+                        if i != self.selected { self.select(i); }
+                        self.split(at)
+                    })
+                } else if cmd == Merge && indices.len() > 1 {
+                    self.merge_selection(&indices)
                 } else {
-                    self.join()
+                    Err("Select the editable cue or consecutive cues first.".into())
                 };
                 if let Err(e) = result {
                     *status = e;
                 } else {
+                    self.grid.cancel_gesture();
                     self.cue_seek();
                     status.clear();
                 }
@@ -242,6 +271,9 @@ impl Editor {
             for cmd in HEADER.into_iter().chain(TOOLS).chain(SECONDARY) {
                 if let Some(key) = cmd.key() {
                     if matches!(cmd, Undo | Redo) && ui.ctx().egui_wants_keyboard_input() {
+                        continue;
+                    }
+                    if cmd == Split && !ui.memory(|m| m.has_focus(self.text_id())) {
                         continue;
                     }
                     if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, key)) {
@@ -374,6 +406,91 @@ impl Editor {
             }
         }
     }
+    pub(super) fn context_bar(&mut self, ui: &mut Ui, status: &mut String, action: &mut Action) {
+        match self.session.tool_group() {
+            ToolGroup::Edit => self.edit_bar(ui, status, ui.available_width()),
+            ToolGroup::Sync if self.session.dual_open => self.dual_bar(ui, status, action),
+            ToolGroup::Sync => {
+                ui.horizontal_centered(|ui| {
+                    let labels = ui.available_width() >= 455.;
+                    if icons::action(ui, Icon::Clock, labels.then_some("Timing"), "Timing", 30., self.loaded()).clicked() {
+                        self.command(Timing, ui, action, status);
+                    }
+                    if icons::action(ui, Icon::Merge, labels.then_some("Reference"), "Add timing reference", 30., self.loaded()).clicked() {
+                        *action = Action::Navigate(Destination::Reference);
+                    }
+                    if self.loaded() { self.sync_tools(ui, status); }
+                });
+            }
+            _ => (),
+        }
+    }
+
+    fn edit_bar(&mut self, ui: &mut Ui, status: &mut String, width: f32) {
+        let a = self.editable_selection();
+        let b = self.reference_selection();
+        let loaded = self.loaded();
+        let dual = self.session.dual_open;
+        let linked = self.links.iter().any(|g| g.main.iter().any(|i| a.contains(i)) || g.other.iter().any(|i| b.contains(i)));
+        let contiguous = a.windows(2).all(|p| p[0].checked_add(1) == Some(p[1]));
+        let labels = width >= 735.;
+        let mut chosen = None;
+        let count = if dual { 8. } else { 6. };
+        ui.horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing.x = if width < 430. {1.} else {5.};
+            ui.spacing_mut().button_padding.x = if width < 430. {1.} else {5.};
+            for (id, icon, name, ready) in [
+                (0, Icon::TextFont, "Text", a.len() == 1),
+                (1, Icon::Edit, "Split", a.len() == 1),
+                (2, Icon::Merge, "Merge", a.len() > 1 && contiguous),
+                (3, Icon::ArrowSync, "Link", !a.is_empty() && !b.is_empty()),
+                (4, Icon::DismissCircle, "Unlink", linked),
+                (5, Icon::List, "Select +", true),
+                (6, Icon::DocumentText, "Insert", true),
+                (7, Icon::Dismiss, "Delete", !a.is_empty() && contiguous && a.len() < self.cues.len()),
+            ] {
+                if !dual && matches!(id, 3 | 4) { continue; }
+                let size = ((width - count * ui.spacing().item_spacing.x) / count).clamp(24., 36.);
+                let r = icons::action(ui, icon, labels.then_some(name), name, size, loaded && ready);
+                if id == 5 && self.session.additive_selection {
+                    ui.painter().rect_stroke(r.rect, 4., egui::Stroke::new(1.5, theme::accent(ui.visuals().dark_mode)), egui::StrokeKind::Inside);
+                }
+                if r.clicked() { chosen = Some(id); }
+            }
+            if width >= 980. {
+                ui.weak(format!("{} selected", a.len() + b.len()));
+            }
+        });
+        let Some(id) = chosen else { return };
+        self.pause();
+        let result = match id {
+            0 => self.open_selected_text(ui),
+            1 | 2 => {
+                self.command(if id == 1 {Split} else {Merge}, ui, &mut Action::Stay, status);
+                return;
+            }
+            3 => self.link_selection(),
+            4 => self.commit().map(|_| {
+                let mut next = self.links.clone();
+                next.retain(|g| !g.main.iter().any(|i| a.contains(i)) && !g.other.iter().any(|i| b.contains(i)));
+                self.edit_links(next);
+                self.grid.cancel_gesture();
+            }),
+            5 => {
+                self.session.additive_selection = !self.session.additive_selection;
+                Ok(())
+            }
+            6 => self.insert_at_playhead(),
+            7 => self.delete_selection(&a),
+            _ => Ok(()),
+        };
+        match result {
+            Ok(()) => status.clear(),
+            Err(e) => *status = e,
+        }
+        ui.ctx().request_repaint();
+    }
+
     pub(super) fn dock(
         &mut self,
         ui: &mut Ui,
@@ -382,118 +499,72 @@ impl Editor {
         recent: &crate::recent_tracks::RecentTracks,
     ) {
         let w = ui.available_width();
-        let mut clicked = None;
-        let compact = w < 1075.;
-        let labels = w >= 805. && compact;
+        let inline = self.session.inline_edit(w);
+        let labels = w >= 1000. && !inline;
         let small = w < 430.;
+        let loaded = self.loaded();
+        let review_ready = loaded && self.session.dual_open
+            && self.session.tool_group() != ToolGroup::Sync
+            && self.session.automatic.is_some() && !self.dirty;
+        let mut clicked = None;
         ui.horizontal_centered(|ui| {
-            ui.spacing_mut().item_spacing.x = if small {
-                1.
-            } else if compact {
-                6.
-            } else {
-                ((w - 1040.) / 12.).clamp(3., 25.)
-            };
-            ui.spacing_mut().button_padding = vec2(
-                if small {
-                    1.
-                } else if compact {
-                    5.
-                } else {
-                    7.
-                },
-                3.,
-            );
-            let loaded = self.loaded();
-            let mut draw = |ui: &mut Ui, cmd: Cmd| {
+            ui.spacing_mut().item_spacing.x = if small { 1. } else { 5. };
+            ui.spacing_mut().button_padding = vec2(if small { 1. } else { 5. }, 3.);
+            let mut commands = TOOLS.to_vec();
+            if review_ready { commands.insert(commands.len() - 1, Review); }
+            for cmd in commands {
+                let enabled = loaded || matches!(cmd, Dual | EditTools | Sync | Translate | Open);
                 if cmd == Open && !loaded {
-                    super::empty::open_menu(ui, compact && !labels, action);
-                    return;
+                    super::empty::open_menu(ui, !labels, action);
+                    continue;
                 }
-                let enabled = loaded || matches!(cmd, Dual | Encoding | Translate);
                 let active = match cmd {
                     Dual => self.session.dual_open,
+                    EditTools => self.session.tool_group() == ToolGroup::Edit,
+                    Sync => self.session.tool_group() == ToolGroup::Sync,
                     Sdh => self.sdh.open,
                     Validate => self.session.validating && !self.session.inspector_preview,
                     Watch if self.session.validating => self.session.inspector_preview,
                     Watch if self.sdh.open => true,
-                    Watch => {
-                        loaded
-                            && if self.session.dual_open {
-                                self.session.dual_preview
-                            } else {
-                                !self.session.list_only && !self.session.hide_preview
-                            }
-                    }
+                    Watch => loaded && if self.session.dual_open { self.session.dual_preview }
+                        else { !self.session.list_only && !self.session.hide_preview },
                     _ => cmd.tray() != Tray::Closed && self.session.tray == cmd.tray(),
                 };
-                let name = if cmd == Watch && loaded && self.session.dual_open {
-                    "Preview subtitles"
-                } else {
-                    cmd.label()
-                };
+                let name = if cmd == Watch && loaded && self.session.dual_open { "Preview subtitles" } else { cmd.label() };
                 let tip = match cmd {
-                    Dual => "Toggle the dual subtitle editor (Ctrl+D)",
-                    Timing => "Adjust delay, speed or individual cue timing",
-                    Encoding => "Choose import encodings or save a UTF-8 copy",
-                    Convert => "Convert the working copy to SRT, WebVTT, ASS or SSA",
-                    Sync => "Add a timing reference or adjust a cue",
+                    Dual => "Toggle Dual subtitle editor (Ctrl+D)",
+                    EditTools => "Show text, split, merge and manual selection tools",
+                    Sync => "Show timing and reference tools",
                     Translate => "Translate a working copy or use translation to sync tracks",
-                    Sdh => "Subtitles for deaf and hard-of-hearing viewers · detect sounds, style speakers and review cleanup",
-                    Watch if self.sdh.open => "Expand the SDH preview",
+                    Sdh => "Detect and style subtitles for deaf and hard-of-hearing viewers",
                     Watch => "Show or hide preview",
                     _ => name,
                 };
-                let result = if labels {
-                    ui.add_enabled(
-                        enabled,
-                        egui::Button::new(cmd.label())
-                            .selected(active)
-                            .frame_when_inactive(active),
-                    )
-                } else if compact {
-                    let r = icons::action(
-                        ui,
-                        cmd.icon(),
-                        None,
-                        name,
-                        ((w - 15.) / 11.).clamp(19., 40.),
-                        enabled,
-                    );
-                    if active {
-                        ui.painter().rect_stroke(
-                            r.rect,
-                            4.,
-                            egui::Stroke::new(1.5, theme::accent(ui.visuals().dark_mode)),
-                            egui::StrokeKind::Inside,
-                        );
-                    }
-                    r
-                } else if enabled {
-                    icons::choice(ui, cmd.icon(), cmd.label(), active)
-                } else {
-                    ui.add_enabled(
-                        false,
-                        icons::button(ui, cmd.icon(), cmd.label()).frame_when_inactive(false),
-                    )
+                let draw = |ui: &mut Ui| {
+                    let response = if labels && enabled {
+                        icons::choice(ui, cmd.icon(), cmd.label(), active)
+                    } else if labels {
+                        ui.add_enabled(false, icons::button(ui, cmd.icon(), cmd.label()).frame_when_inactive(false))
+                    } else {
+                        let size = ((w - 20.) / 10.).clamp(23., 38.);
+                        let r = icons::action(ui, cmd.icon(), None, name, size, enabled);
+                        if active {
+                            ui.painter().rect_stroke(r.rect, 4., egui::Stroke::new(1.5, theme::accent(ui.visuals().dark_mode)), egui::StrokeKind::Inside);
+                        }
+                        r
+                    };
+                    icons::named(ui, &response, name);
+                    response.on_hover_text(tip).on_disabled_hover_text("Open a subtitle first").clicked()
                 };
-                icons::named(ui, &result, name);
-                if result
-                    .on_hover_text(tip)
-                    .on_disabled_hover_text("Open a subtitle first")
-                    .clicked()
-                {
-                    clicked = Some(cmd);
-                }
-            };
-            for cmd in TOOLS {
-                if cmd == Sync && loaded && self.session.dual_open {
-                    continue;
-                }
-                if cmd == Watch {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| draw(ui, cmd));
-                } else {
-                    draw(ui, cmd);
+                let pressed = if cmd == Watch {
+                    ui.with_layout(Layout::right_to_left(Align::Center), draw).inner
+                } else { draw(ui) };
+                if pressed { clicked = Some(cmd); }
+                if cmd == EditTools && inline {
+                    ui.separator();
+                    // Wide screens place the edit submenu immediately beside its trigger.
+                    self.edit_bar(ui, status, 775.);
+                    ui.separator();
                 }
             }
         });
@@ -561,6 +632,7 @@ impl Editor {
         };
         match tray {
             Tray::Open => {
+                navigate(ui, Icon::Options, "Import settings · encoding", Destination::ImportSettings, action);
                 navigate(
                     ui,
                     Icon::DocumentText,
@@ -672,7 +744,7 @@ impl Editor {
                     self.session.tray = Tray::Properties;
                 }
                 ui.horizontal_wrapped(|ui| {
-                    for cmd in SECONDARY {
+                    for cmd in [Fetch, Clean] {
                         let enabled = cmd != Merge || self.selected + 1 < self.cues.len();
                         if ui
                             .add_enabled(enabled, icons::button(ui, cmd.icon(), cmd.label()))
@@ -687,19 +759,6 @@ impl Editor {
                 });
                 ui.separator();
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("Insert at playhead").clicked() {
-                        self.insert_at_playhead()?;
-                        ui.close();
-                    }
-                    if ui
-                        .add_enabled(self.cues.len() > 1, egui::Button::new("Delete cue"))
-                        .clicked()
-                    {
-                        self.commit()?;
-                        self.replace_range(self.selected, 1, vec![], self.selected)?;
-                        self.cue_seek();
-                        ui.close();
-                    }
                     if !self.structural_change
                         && (self.dirty
                             || self.baseline.get(self.selected) != Some(&self.cues[self.selected]))
@@ -870,8 +929,22 @@ impl Editor {
                     }
                 });
                 if s.dual_open && self.reference.is_some() {
-                    ui.checkbox(&mut s.dual, "Include the reference as bilingual subtitles");
+                    ui.radio_value(&mut s.dual, false, "Sync only · editable track");
+                    ui.radio_value(&mut s.dual, true, "Dual · both languages in one file");
+                    if s.dual && !(s.export_format == Format::Ass && self.sdh.export_styles) {
+                        ui.horizontal(|ui| {
+                            ui.label("Top line");
+                            ui.radio_value(&mut s.reference_first, false, &self.language);
+                            ui.radio_value(&mut s.reference_first, true,
+                                &self.reference.as_ref().unwrap().0);
+                        });
+                    }
                 }
+                ui.horizontal(|ui| {
+                    ui.label("Encoding");
+                    ui.radio_value(&mut s.export_bom, false, "UTF-8");
+                    ui.radio_value(&mut s.export_bom, true, "UTF-8 with BOM");
+                });
                 if s.export_format == Format::Ass {
                     ui.checkbox(
                         &mut self.sdh.export_styles,
@@ -1426,7 +1499,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(commands.len(), 20);
+        assert_eq!(commands.len(), 21);
     }
 
     #[test]
@@ -1593,7 +1666,7 @@ mod tests {
             click(&mut editor, "Sync");
             click(&mut editor, "+100 ms");
             assert_eq!(editor.cues[0].start_ms, 100);
-            click(&mut editor, "Close panel");
+            click(&mut editor, "Sync");
             click(&mut editor, "Undo");
             assert_eq!(editor.cues[0].start_ms, 0);
             click(&mut editor, "Export");

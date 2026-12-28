@@ -22,7 +22,7 @@ Choose **Dual** or press **Ctrl+D** to reveal the track selectors, **Match**, ti
 
 ![A temporary arrow connects Warte kurz to the second Arabic row while both original timelines remain visible](images/editor.png)
 
-Drag and Ctrl-click work immediately. Turn on **Match** if you prefer to click one line on each side in succession. **Esc** cancels a pending selection. Hover over a match to see the connection. A blue dot marks a confirmed group. Green and amber hover hints estimate overlap, and a red outline indicates no overlap. Right-click a linked cue and choose **Unlink match** to remove its group. **Unlink match** removes the link and keeps the edit. Use **Undo** to restore the previous timing, wording and group in one step.
+Outside Edit, drag and Ctrl-click work immediately. In Edit, Ctrl-click (or Shift-click for a range) keeps the selection visible after releasing the keys. **Select +** works without a keyboard; choose **Link** or Enter to confirm a group, or **Merge** or **Delete** for consecutive editable cues. Reference cues remain read-only. Turn on **Match** if you prefer to click one line on each side in succession. **Esc** cancels a pending selection. Hover over a match to see the connection. A blue dot marks a confirmed group. Green and amber hover hints estimate overlap, and a red outline indicates no overlap. Right-click a linked cue and choose **Unlink match** to remove its group. **Unlink match** removes the link and keeps the edit. Use **Undo** to restore the previous timing, wording and group in one step.
 
 Click an editable text or time cell to type. **Enter** commits a draft and **Shift+Enter** adds a text line. Click a reference cue to seek. Use **Swap tracks** to exchange the editable and locked roles after saving any edits. **Preview** shows the video or captions alongside the table on wide screens and expands on smaller screens.
 
@@ -67,21 +67,22 @@ Each command below has one home. On narrow windows, the same toolbar uses icons.
 | Dual | Toolbar | Ctrl+D | Toggle the four-column editor and matching controls. Hiding the reference preserves the track and its matches. |
 | Undo | Header, right | Ctrl+Z | Reverses the latest document change, including a complete sync or cleanup. |
 | Redo | Header, right | Ctrl+Y | Restores an undone document change. |
-| Export | Header, right | Ctrl+S | Writes a new file. Choose SRT, WebVTT, ASS or SSA and optionally include the reference. |
+| Export | Header, right | Ctrl+S | Writes a new file. Choose SRT, WebVTT, ASS or SSA and optionally include the reference, choose the top language and UTF-8 with or without BOM. |
 | Open | Toolbar | Ctrl+O | Replaces the working file, manages the locked reference or attaches local audio or video. |
-| Timing | Toolbar | — | Adjust delay or speed, preview clipping at zero and inspect timing across tracks. |
-| Encoding | Toolbar | — | Choose input encodings, check an original SRT for errors or convert a source file to UTF-8. |
-| Format | Toolbar | — | Choose an output format and export the working copy. Uses the same dialog as Export. |
+| Timing | Sync submenu | — | Adjust delay or speed, preview clipping at zero and inspect timing across tracks. |
+| Encoding | Open → Import settings | — | Choose input encodings, check an original SRT for errors or convert a source file to UTF-8. |
 | Validate | Toolbar | — | Filter issues beside the grid and jump to a cue. |
-| Sync | Toolbar | — | Nudge a cue or add a reference. Dual replaces this with Smart Sync and its settings. |
+| Sync | Toolbar | — | Reveal timing and reference tools, including Smart Sync in Dual. |
+| Edit | Toolbar | — | Reveal Text, Split, Merge, Link, Unlink, Select +, Insert and Delete in a compact context toolbar. |
+| Review | Toolbar when unresolved automatic suggestions are available outside Sync | — | Open the remaining Smart Sync review. |
 | SDH | Toolbar | — | Detect sound cues, assign speaker colours and positions, transfer accessibility details and review optional cleanup. |
 | Translate | Toolbar | Ctrl+4 | Translate the current working copy. A second track enables translation-assisted timing. |
 | Preview | Toolbar | — | Show or hide the preview. Narrow windows can expand it above the transport. |
 | Find subtitles | More | — | Opens provider search. Return with Ctrl+3 and use **Open** to select a downloaded reference. |
 | Clean | More | — | Previews whitespace cleanup, duplicate removal and optional sorting, styling removal or whole bracketed lines. |
-| Split | More | — | Divides the cue at the text cursor and playhead. Without a usable position, it looks for a central word break and uses the time midpoint. |
-| Merge | More | — | Joins the selected cue and the following cue on this track. Use Export to combine languages. |
-| More | Toolbar | — | Contains cue operations, advanced file comparison and pane visibility. |
+| Split | Edit | Ctrl+Enter | Divides the cue at the text cursor and playhead. Without a usable position, it looks for a central word break and uses the time midpoint. |
+| Merge | Edit | — | Joins two or more selected consecutive editable cues; keeps the outer timing boundaries. Use Export to combine languages. |
+| More | Toolbar | — | Contains cleanup, subtitle properties, advanced comparison and pane visibility. |
 
 While typing, the text field handles its own undo and redo. **Space** toggles playback outside text fields. **Esc** dismisses an open panel, exits the expanded preview or clears the cue filter.
 
@@ -127,7 +128,7 @@ While typing, the text field handles its own undo and redo. **Space** toggles pl
 ## Other actions and safeguards
 
 - **Open** can select a downloaded reference, detach a reference, or attach and detach media. Use the two track selectors in the Dual toolbar to replace either file and the arrows between them to swap tracks. Save the editable track before swapping or replacing it.
-- **More** can insert a cue in a gap, delete a cue, or revert a changed cue to its saved version. Revert is hidden after structural edits that make row identities ambiguous. Use Undo in that case.
+- **Edit** can insert a cue at the playhead in a gap or delete selected consecutive editable cues. **More** can revert a changed cue to its saved version. Revert is hidden after structural edits that make row identities ambiguous. Use Undo in that case.
 - **Translate** opens a panel over the current editor. Check the first cue and approve the selected engine before starting. With one file, **Open translation in Dual** turns the translation into a new editable track beside the locked original. Save pending source edits first. With two files, translate the editable track into the reference language and choose **Preview translation-based sync**. SubLoader compares the translated lines to the reference and proposes new times for the original editable track. It keeps both original texts, honors manual matches and declines weak evidence. Check the preview and choose **Apply Sync** or **Discard**.
 - **Show only the cue list**, **Hide preview** and **Hide text editor** adjust the workspace. The transport remains available.
 - **Save a copy** never overwrites an existing file. A single-track SRT copy becomes the saved baseline. Other formats and bilingual exports leave any unsaved working edits open. SRT style and placement support varies by player. WebVTT and SSA exports keep dialogue and timing. ASS can also carry SDH speaker styling. ASS and SSA have centisecond precision.

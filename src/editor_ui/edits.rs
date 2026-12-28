@@ -453,6 +453,35 @@ impl Editor {
         self.replace_range(i, 2, vec![merged], i)
     }
 
+    /// One ordered, consecutive selection becomes one undoable edit.
+    pub(super) fn merge_selection(&mut self, indices: &[usize]) -> Result<(), String> {
+        self.commit()?;
+        if indices.len() < 2 || indices.last().is_some_and(|&i| i >= self.cues.len())
+            || !indices.windows(2).all(|p| p[0].checked_add(1) == Some(p[1]))
+        { return Err("Select consecutive editable cues to merge.".into()); }
+        let first = indices[0];
+        let rows = &self.cues[first..first + indices.len()];
+        let merged = Cue {
+            start_ms: rows.iter().map(|c| c.start_ms).min().unwrap(),
+            end_ms: rows.iter().map(|c| c.end_ms).max().unwrap(),
+            text: rows.iter().map(|c| c.text.as_str()).collect::<Vec<_>>().join("\n"),
+        };
+        self.replace_range(first, rows.len(), vec![merged], first)?;
+        self.grid.cancel_gesture();
+        Ok(())
+    }
+
+    pub(super) fn delete_selection(&mut self, indices: &[usize]) -> Result<(), String> {
+        self.commit()?;
+        if indices.is_empty() || indices.last().is_some_and(|&i| i >= self.cues.len())
+            || !indices.windows(2).all(|p| p[0].checked_add(1) == Some(p[1]))
+        { return Err("Select consecutive editable cues to delete.".into()); }
+        let first = indices[0];
+        self.replace_range(first, indices.len(), vec![], first.min(self.cues.len().saturating_sub(indices.len()+1)))?;
+        self.grid.cancel_gesture();
+        Ok(())
+    }
+
     pub(super) fn insert_at_playhead(&mut self) -> Result<(), String> {
         self.commit()?;
         let start_ms = self.session.play.position;

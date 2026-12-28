@@ -1,5 +1,5 @@
 //! Contextual tools for the editable file and the locked timing reference.
-use super::{session::Tray, Action, Destination, Editor};
+use super::{session::{Tray, ToolGroup}, Action, Destination, Editor};
 use crate::{
     icons::{self, Icon},
     theme,
@@ -16,6 +16,8 @@ impl Editor {
     pub(crate) fn set_dual(&mut self, open: bool) -> Result<(), String> {
         self.commit()?;
         self.session.dual_open = open;
+        self.session.tools = ToolGroup::Auto;
+        self.session.additive_selection = false;
         self.list_open = !open;
         self.session.list_only = !open;
         self.session.tray = Tray::Closed;
@@ -237,7 +239,8 @@ mod tests {
                     "Smart Sync",
                     "Match",
                     "Sync settings",
-                    "Preview subtitles",
+                    "Preview subtitles", "Edit", "Sync", "Text", "Split", "Merge",
+                    "Link", "Unlink", "Select +", "Insert", "Delete",
                 ]
                 .contains(&name)
                 {
@@ -318,6 +321,26 @@ mod tests {
             assert!(ui.editor.session.dual_open);
             assert_eq!(ui.editor.cues[0].text, "Meine Änderung");
             assert_eq!(ui.editor.links.len(), 1);
+        }
+    }
+
+    #[test]
+    fn edit_and_sync_submenus_are_reachable_across_window_sizes() {
+        for width in [295., 620., 980., 1260., 1550.] {
+            let mut t = TestUi::new(width);
+            t.load_reference();
+            t.click("Edit");
+            let controls = t.frame(vec![]);
+            for name in ["Text", "Split", "Merge", "Link", "Unlink", "Select +", "Insert", "Delete"] {
+                assert!(controls.contains_key(name), "{width}: missing {name}");
+            }
+            assert!(!controls.contains_key("Smart Sync"));
+            assert!(!controls.contains_key("Encoding") && !controls.contains_key("Format"));
+            t.click("Sync");
+            let controls = t.frame(vec![]);
+            assert!(controls.contains_key("Smart Sync") && controls.contains_key("Match"));
+            assert!(!controls.contains_key("Select +"));
+            assert!(t.editor.dual_open());
         }
     }
 

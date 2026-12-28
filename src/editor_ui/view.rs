@@ -255,7 +255,9 @@ impl Editor {
                     busy,
                 )
             });
-            if self.session.dual_open {
+            if reviewing || (self.session.tool_group() != super::session::ToolGroup::Closed
+                && !self.session.inline_edit(body.width() - 10.))
+            {
                 let bar = Rect::from_min_size(
                     pos2(body.left(), body.bottom() - 40.),
                     vec2(body.width(), 40.),
@@ -265,7 +267,7 @@ impl Editor {
                     if reviewing {
                         self.review_toolbar(ui, status);
                     } else {
-                        self.dual_bar(ui, status, &mut action);
+                        self.context_bar(ui, status, &mut action);
                     }
                 });
                 body.max.y -= 46.;
@@ -638,12 +640,13 @@ impl Editor {
                 let i = self.matches[n];
                 let cue = &self.cues[i];
                 let selected = self.selected == i;
+                let grouped = self.grid.main_group_contains(i);
                 let (r, response) = ui.allocate_exact_size(vec2(area.width(), row), Sense::click());
-                if selected || response.hovered() {
+                if selected || grouped || response.hovered() {
                     ui.painter().rect_filled(
                         r.shrink(1.),
                         2.,
-                        if selected {
+                        if selected || grouped {
                             ui.visuals().selection.bg_fill
                         } else {
                             ui.visuals().widgets.hovered.weak_bg_fill
@@ -682,14 +685,14 @@ impl Editor {
                     ui,
                     content,
                     text,
-                    if selected { blue } else { ink },
-                    selected,
+                    if selected || grouped { blue } else { ink },
+                    selected || grouped,
                 );
                 response.widget_info(|| {
                     egui::WidgetInfo::selected(
                         egui::WidgetType::Button,
                         true,
-                        selected,
+                        selected || grouped,
                         format!("Cue {} · {}", i + 1, text),
                     )
                 });
@@ -702,6 +705,14 @@ impl Editor {
         ui.painter().vline(a.left(), area.y_range(), edge);
         if let Some(i) = click {
             self.pause();
+            let (ctrl, shift) = ui.input(|i| (i.modifiers.ctrl || i.modifiers.command, i.modifiers.shift));
+            if self.session.tool_group() == super::session::ToolGroup::Edit
+                && (ctrl || shift || self.session.additive_selection)
+            {
+                self.grid.select_main_group(i, shift);
+                return;
+            }
+            self.grid.cancel_gesture();
             self.go_to(i);
             self.cue_seek();
             self.session.media.seek();

@@ -100,16 +100,33 @@ pub(crate) struct Picker {
     message: String,
     query: String,
     kind: Media,
+    list: bool,
+    year_filter: String,
+    back: bool,
     pub chosen: Option<Title>,
 }
 
 impl Picker {
     pub fn select(&mut self, title: Title) {
-        *self=Self { query:title.name.clone(), kind:title.media, chosen:Some(title), ..Default::default() };
+        self.chosen=Some(title);
+    }
+
+    pub fn take_back(&mut self) -> Option<(String,Media)> {
+        if !std::mem::take(&mut self.back) {return None;}
+        self.chosen=None;
+        Some((self.query.clone(),self.kind))
+    }
+
+    pub fn browsing(&self) -> bool {
+        self.chosen.is_none() && (self.lookup.is_some() || !self.message.is_empty())
     }
 
     pub fn reset_if_changed(&mut self, text:&str, media:Media, online:bool) {
-        if !online || text.trim()!=self.query || self.kind!=media {
+        let matches = match &self.chosen {
+            Some(t) => text.trim()==t.name && media==t.media,
+            None => text.trim()==self.query && media==self.kind,
+        };
+        if !online || !matches {
             *self=Self::default();
         }
     }
@@ -117,7 +134,7 @@ impl Picker {
     pub fn button(&mut self, ui:&mut egui::Ui, text:&str, media:Media) {
         let query=text.trim();
         let ready=(2..=160).contains(&query.chars().count()) && self.lookup.is_none();
-        if ui.add_enabled(ready,egui::Button::new("Find posters"))
+        if ui.add_enabled(ready,egui::Button::new(if self.browsing() {"Refresh titles"} else {"Find posters"}))
             .on_hover_text("Send this title to Cinemeta. Poster hosts receive image requests.")
             .clicked() {
             *self=Self { query:query.into(), kind:media, ..Default::default() };
@@ -158,12 +175,28 @@ impl Picker {
                 _=>"Choose a title to narrow your subtitle search.",
             }.into();
         }
+        if let Some((i,rx))=&self.image {
+            match rx.try_recv() {
+                Ok(Some(pixels))=>{
+                    self.cards[*i].1=Some(ui.ctx().load_texture("poster",pixels,egui::TextureOptions::LINEAR));
+                    self.image=None;
+                }
+                Err(TryRecvError::Empty)=>(),
+                _=>self.image=None,
+            }
+        }
         if let Some(chosen)=&self.chosen {
             let mut clear=false;
             ui.horizontal_wrapped(|ui|{
+                if let Some((_,Some(texture)))=self.cards.iter().find(|(t,_)|t.imdb==chosen.imdb && t.media==chosen.media) {
+                    let size=texture.size_vec2();
+                    ui.image((texture.id(),size*(58.0/size.y)));
+                }
                 ui.strong(&chosen.name);
                 ui.weak(format!("{} {} · {}",chosen.media.label(),chosen.year,chosen.imdb));
-                ui.label("Press Search for subtitles");
+                if !self.cards.is_empty() && ui.button("Back to titles").clicked() {
+                    self.back=true;
+                }
                 clear=ui.small_button("Clear selection").clicked();
             });
             if clear {*self=Self::default();}
@@ -178,23 +211,46 @@ impl Picker {
         });
         if close {*self=Self::default();return None;}
         if self.cards.is_empty(){return None;}
-        if let Some((i,rx))=&self.image {
-            match rx.try_recv() {
-                Ok(Some(pixels))=>{
-                    self.cards[*i].1=Some(ui.ctx().load_texture("poster",pixels,egui::TextureOptions::LINEAR));
-                    self.image=None;
-                }
-                Err(TryRecvError::Empty)=>(),
-                _=>self.image=None,
-            }
-        }
         let mut picked=None;
+        let mut years:Vec<_>=self.cards.iter().map(|(t,_)|t.year.as_str())
+            .filter(|s|!s.is_empty()).collect();
+        years.sort_unstable_by(|a,b|b.cmp(a));
+        years.dedup();
+        ui.horizontal_wrapped(|ui|{
+            ui.selectable_value(&mut self.list,false,"Posters");
+            ui.selectable_value(&mut self.list,true,"List");
+            if years.len()>1 {
+                let current=if self.year_filter.is_empty() {"All years".to_owned()} else {self.year_filter.clone()};
+                egui::ComboBox::from_id_salt("poster_year").selected_text(current).width(92.0).show_ui(ui,|ui|{
+                    ui.selectable_value(&mut self.year_filter,String::new(),"All years");
+                    for year in years {ui.selectable_value(&mut self.year_filter,year.to_owned(),year);}
+                });
+            }
+            let count=self.cards.iter().filter(|(t,_)|self.year_filter.is_empty()||t.year==self.year_filter).count();
+            ui.weak(format!("{count} of {} titles",self.cards.len()));
+        });
+        let year=&self.year_filter;
+        if self.list {
+            egui::ScrollArea::vertical().id_salt(("title_list",&self.query,year))
+                .max_height(190.0).show(ui,|ui|{
+                for (title,_) in &self.cards {
+                    if !year.is_empty() && &title.year!=year {continue;}
+                    let kind=if title.media==Media::Movie {"Movie"}else{"TV"};
+                    let label=format!("{kind}  ·  {}  ·  {}",if title.year.is_empty(){"Unknown year"}else{title.year.as_str()},title.name);
+                    if ui.selectable_label(false,label).on_hover_text(&title.imdb).clicked(){
+                        picked=Some(title.clone());
+                    }
+                }
+            });
+            return picked;
+        }
         let image=&mut self.image;
         let cards=&mut self.cards;
-        egui::ScrollArea::horizontal().id_salt(("posters",&self.query,self.kind.label()))
+        egui::ScrollArea::horizontal().id_salt(("posters",&self.query,self.kind.label(),year))
             .max_height(202.0).show(ui,|ui|{
             ui.horizontal_top(|ui|{
                 for (i,(title,texture)) in cards.iter_mut().enumerate() {
+                    if !year.is_empty() && &title.year!=year {continue;}
                     ui.vertical(|ui|{
                         ui.set_width(112.0);
                         let (rect,response)=ui.allocate_exact_size(egui::vec2(112.0,144.0),egui::Sense::click());
@@ -233,6 +289,23 @@ impl Picker {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn back_restores_catalog_without_a_second_request() {
+        let row=json!({"name":"Example Film","id":"tt1234567","year":2024});
+        let title=parse(&row,Media::Movie).unwrap();
+        let mut picker=Picker{query:"Example".into(),kind:Media::All,list:true,
+            year_filter:"2024".into(),cards:vec![(title.clone(),None)],..Default::default()};
+        picker.select(title);
+        picker.reset_if_changed("Example Film",Media::Movie,true);
+        assert!(picker.chosen.is_some());
+        picker.back=true;
+        assert_eq!(picker.take_back(),Some(("Example".into(),Media::All)));
+        assert!(picker.chosen.is_none() && picker.list && picker.lookup.is_none());
+        assert_eq!(picker.cards.len(),1);
+        assert_eq!(picker.year_filter,"2024");
+        assert!(picker.take_back().is_none());
+    }
 
     #[test]
     fn only_trusted_artwork_hosts() {

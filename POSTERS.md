@@ -1,6 +1,6 @@
 # Optional poster lookup
 
-Enable online mode in Settings. On Search choose All, Movies or TV series, enter a title, then choose **Find posters**. Select a card, set season and episode if appropriate and press **Search**. Clear selection to return to plain text matching. Direct Search skips Cinemeta.
+Enable online mode in Settings. On Search choose All, Movies or TV series, enter a title, then choose **Find posters**. Switch between Posters and List, or filter the returned matches by release year. Select a card or list row, set season and episode if appropriate and press **Search**. Back to titles restores the local results and year filter without repeating the catalog request. Clear selection to return to plain text matching. Direct Search skips Cinemeta.
 
 The picker uses the [Cinemeta catalog manifest](https://v3-cinemeta.strem.io/manifest.json) and movie/series search catalogs. No personal poster key, shared token, streaming endpoint or background service is used. Catalog availability and third-party rights may change. Confirm the intended distribution and artwork permissions before shipping. This prototype does not redistribute a poster collection.
 

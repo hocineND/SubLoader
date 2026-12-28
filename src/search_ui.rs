@@ -41,6 +41,7 @@ fn number_filter(ui:&mut egui::Ui,id:&str,label:&str,value:&mut String,max:u32,w
     if !valid_number(value,max){ui.colored_label(ui.visuals().error_fg_color,format!("Use 0–{max} or leave blank."));}
 }
 fn start_search(app:&mut App,ui:&egui::Ui){
+    if app.posters.browsing() {app.posters=Default::default();}
     let provider=app.search_provider;
     app.result_media = app.media;
     if matches!(app.download_feedback, crate::feedback::Feedback::Success(_)) {
@@ -174,9 +175,22 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,providers:usize){
                     requested=false;
                 }
             });
+            if let Some((query,kind))=app.posters.take_back() {
+                app.title=query;
+                app.media=kind;
+                app.season.clear();
+                app.episode.clear();
+                app.search_expanded=false;
+                app.results.clear();
+                app.results_view.reset(&[]);
+                app.search_feedback=crate::feedback::Feedback::Idle;
+                app.searched=false;
+                requested=false;
+            }
         }
         if requested&&!busy&&app.search_provider.available(subdl,os,offline)&&!app.title.trim().is_empty()&&valid_number(&app.season,100)&&valid_number(&app.episode,1000){start_search(app,ui);}
     });
+    if app.posters.browsing() {return;}
     if app.searched{
         ui.horizontal_wrapped(|ui|{
             ui.strong(&app.result_title);
@@ -209,6 +223,10 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,providers:usize){
         });
     } else {
         app.download_feedback.show(ui);
+    }
+    if !app.searched && app.posters.chosen.is_some() {
+        ui.weak("Choose your languages, then press Search to find subtitles for this title.");
+        return;
     }
     if app.results.is_empty(){
         surface(ui,|ui|{ui.vertical_centered(|ui|{

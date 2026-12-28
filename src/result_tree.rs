@@ -19,7 +19,7 @@ fn digits(b:&[u8],start:usize,max:usize)->Option<(u32,usize)>{
 }
 fn boundary(b:&[u8],i:usize)->bool{i>=b.len()||!b[i].is_ascii_alphanumeric()}
 fn separator(b:u8)->bool{matches!(b,b'.'|b' '|b'_'|b'-')}
-fn parse_name(name:&str)->Option<(u32,Group)>{
+pub(crate) fn parse_name(name:&str)->Option<(u32,Group)>{
     let b=name.as_bytes();
     for i in 0..b.len(){
         if i>0&&!boundary(b,i-1){continue;}

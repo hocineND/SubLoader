@@ -42,24 +42,24 @@ Preview changes and export to a new file without overwriting existing files. For
 
 Bundled Microsoft Fluent System Icons, collapsible navigation, responsive controls, progress indicators, System/Light/Dark themes and optional Mica Alt. Mica Alt requires Windows 11 build 22621 or later; a solid background is used when unavailable.
 
-Choose **Settings → Appearance → Control size** for Standard, Touch or Compact controls. Ctrl+1 through Ctrl+6 follow the sidebar order. Ctrl+F focuses the title field on Search. See the [interface and accessibility review](docs/ui-accessibility.md) for the ISO 9241 design references, checks and known limits.
+Choose **Settings → Appearance → Control size** for Standard, Touch or Compact controls. Ctrl+1 through Ctrl+6 retain their original shortcuts. Ctrl+7 opens Dual subtitles. Ctrl+F focuses the title field on Search. See the [interface and accessibility review](docs/ui-accessibility.md) for the ISO 9241 design references, checks and known limits.
 
 ## Getting started
 
 1. Open Settings → Providers.
 2. Enable online search and enter your personal API key from [SubDL](https://subdl.com/panel/api) or [OpenSubtitles](https://www.opensubtitles.com/). Alternatively, configure a local library.
 3. Save credentials and choose download preferences.
-4. Choose All, Movies or TV series. Enter a title and select languages. For TV series, you can narrow by season and episode. [Find posters](POSTERS.md) optionally sends your title to Cinemeta and lets you pick an exact online match.
-5. Download the desired release.
+4. Choose All, Movies or TV series. Enter a title and select languages. For TV series, you can narrow by season and episode. Online Search shows [Cinemeta posters](POSTERS.md) first. Select a title to load subtitles immediately. Turn off posters in Search options for direct searches.
+5. Download the desired release. Episodes go in `Series (Year)/Season 02/S02E03/`, with all languages together. Movies use `Movie (Year)/`. The catalog year is omitted when unavailable. Season packs split into episode folders when filenames identify a single episode in that season. Other entries stay at season level. Existing files are left in place.
 
 For each language and online media type, SubDL requests up to 30 results and OpenSubtitles requests up to five pages. All queries both types. The offline limit is 2,000 results per language. Groups reflect available matches.
 
 ### From Search to bilingual subtitles
 
-1. Download your first and second SRT. For ZIP downloads, enable extraction first. Choose **Merge downloads** or open **Tools → Bilingual merge**.
-2. Check both filenames. The picker remembers the last six downloads containing SRTs for this session. Two consecutive single-file downloads in different languages from the same search and folder can be suggested together. For a season pack, select each episode explicitly. **Clear list** forgets recent paths without deleting any files.
-3. Put your timing reference on top. At 150 ms, eligible bottom cue edges snap to nearby overlapping top cue edges. Set the tolerance to zero to keep exact times.
-4. Choose **Generate preview** and check the dialogue. **SRT** and **WebVTT** stack lines. **ASS → Separate top and bottom positions** writes independent events for each language. The preview shows reading order. Playback placement depends on player support.
+1. Download your first and second SRT. For ZIP downloads, enable extraction first. Choose **Open in Dual subtitles** when a pair is suggested. For manual pairing, use **Dual subtitles** in the sidebar.
+2. Check both filenames. The picker remembers the last six downloads containing SRTs for this session. The latest single-file download can pair with a unique different-language SRT from the same search and folder. German goes above Arabic by default. For a season pack, select each episode explicitly. **Timing, encoding and downloads → Clear recent list** forgets recent paths without deleting any files.
+3. Put your timing reference on top. At 200 ms, eligible bottom cue edges snap to nearby overlapping top cue edges. Set the tolerance to zero to keep exact times.
+4. Compare both tracks side by side or switch to **Playback preview** for the stacked text. **One track only** filters the preview to intervals with missing dialogue. After manual timing or encoding changes choose **Generate preview**. **SRT** and **WebVTT** stack lines. **ASS → Separate top and bottom positions** writes independent events for each language. The preview shows reading order. Playback placement depends on player support.
 5. Save to a new filename. Unmatched text remains available. Arabic previews use a shaping renderer. Editing cursor behavior for mixed-direction text still needs Windows testing.
 
 ## Offline library

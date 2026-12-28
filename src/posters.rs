@@ -134,12 +134,9 @@ impl Picker {
         }
     }
 
-    pub fn button(&mut self, ui:&mut egui::Ui, text:&str, media:Media) {
+    pub fn lookup(&mut self, ui:&egui::Ui, text:&str, media:Media) {
         let query=text.trim();
-        let ready=(2..=160).contains(&query.chars().count()) && self.lookup.is_none();
-        if ui.add_enabled(ready,icons::button(ui,Icon::Image,if self.browsing() {"Refresh titles"} else {"Find posters"}))
-            .on_hover_text("Send this title to Cinemeta. Poster hosts receive image requests.")
-            .clicked() {
+        if self.lookup.is_none() {
             *self=Self { query:query.into(), kind:media, ..Default::default() };
             let query=query.to_owned();
             self.lookup=Some(worker(ui.ctx(),move || {
@@ -172,10 +169,10 @@ impl Picker {
             self.lookup=None;
             self.cards=rows.into_iter().map(|t|(t,None)).collect();
             self.message=match (self.cards.is_empty(),limited) {
-                (true,true)=>"Catalog unavailable. Search by title instead.",
-                (true,false)=>"No catalog matches. Try searching by title.",
+                (true,true)=>"Catalog unavailable. Searching by text…",
+                (true,false)=>"No catalog matches. Searching by text…",
                 (false,true)=>"Some catalog results are unavailable.",
-                _=>"Choose a title to narrow your subtitle search.",
+                _=>"Select a title to see subtitles.",
             }.into();
         }
         if let Some((i,rx))=&self.image {
@@ -189,20 +186,22 @@ impl Picker {
             }
         }
         if let Some(chosen)=&self.chosen {
-            let mut clear=false;
+
             ui.horizontal_wrapped(|ui|{
                 if let Some((_,Some(texture)))=self.cards.iter().find(|(t,_)|t.imdb==chosen.imdb && t.media==chosen.media) {
                     let size=texture.size_vec2();
-                    ui.image((texture.id(),size*(58.0/size.y).min(48.0/size.x)));
+                    ui.image((texture.id(),size*(116.0/size.y).min(84.0/size.x)));
                 }
-                ui.strong(&chosen.name);
-                ui.weak(format!("{} {} · {}",chosen.media.label(),chosen.year,chosen.imdb));
-                if !self.cards.is_empty() && ui.button("Back to titles").clicked() {
+                ui.vertical(|ui|{
+                    ui.set_max_width(ui.available_width().min(440.));
+                    ui.heading(&chosen.name);
+                    ui.weak(format!("{}  {}",chosen.media.label(),chosen.year));
+                });
+                if !self.cards.is_empty() && ui.add(icons::button(ui,Icon::ChevronLeft,"Titles")).clicked() {
                     self.back=true;
                 }
-                clear=ui.button("Clear selection").clicked();
             });
-            if clear {*self=Self::default();}
+
             return None;
         }
         if self.message.is_empty() {return None;}
@@ -210,10 +209,9 @@ impl Picker {
         ui.horizontal_wrapped(|ui|{
             ui.hyperlink_to("Cinemeta","https://www.stremio.com/");
             ui.label(&self.message);
-            close=ui.button("Close").clicked();
+            close=ui.link("Search subtitles by text").clicked();
         });
-        if close {*self=Self::default();return None;}
-        if self.cards.is_empty(){return None;}
+        if close || self.cards.is_empty() {*self=Self::default();return None;}
         let mut picked=None;
         let mut years:Vec<_>=self.cards.iter().map(|(t,_)|t.year.as_str())
             .filter(|s|!s.is_empty()).collect();
@@ -250,15 +248,19 @@ impl Picker {
         }
         let image=&mut self.image;
         let cards=&mut self.cards;
-        egui::ScrollArea::horizontal().id_salt(("posters",&self.query,self.kind.label(),year))
-            .max_height(202.0).show(ui,|ui|{
-            ui.horizontal_top(|ui|{
+        let gap=ui.spacing().item_spacing.x;
+        let width=ui.available_width();
+        let columns=(((width+gap)/(136.+gap)).floor() as usize).max(1);
+        let card=((width+gap)/columns as f32-gap).clamp(96.,164.);
+        let mut shown=0;
+        egui::Grid::new(("posters",&self.query,self.kind.label(),year,columns))
+            .spacing(egui::vec2(gap,16.)).show(ui,|ui|{
                 for (i,(title,texture)) in cards.iter_mut().enumerate() {
                     if !year.is_empty() && &title.year!=year {continue;}
                     ui.vertical(|ui|{
-                        ui.set_width(112.0);
-                        let (rect,response)=ui.allocate_exact_size(egui::vec2(112.0,144.0),egui::Sense::click());
-                        let label=format!("{} {}",title.name,title.year);
+                        ui.set_width(card);
+                        let (rect,response)=ui.allocate_exact_size(egui::vec2(card,card*1.5),egui::Sense::click());
+                        let label=format!("{} · {} {}",title.name,title.media.label(),title.year);
                         response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,ui.is_enabled(),label.as_str()));
                         let fill=ui.visuals().widgets.inactive.bg_fill;
                         ui.painter().rect_filled(rect,6,fill);
@@ -282,9 +284,10 @@ impl Picker {
                         ui.add(egui::Label::new(egui::RichText::new(&title.name).strong()).truncate()).on_hover_text(&title.name);
                         ui.weak(format!("{}  {}",if title.media==Media::Movie {"Movie"}else{"TV"},title.year));
                     });
+                    shown+=1;
+                    if shown%columns==0 {ui.end_row();}
                 }
             });
-        });
         picked
     }
 }

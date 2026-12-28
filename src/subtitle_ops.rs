@@ -121,6 +121,12 @@ pub(crate) fn merge(top:&[Cue],bottom:&[Cue])->Result<Vec<Cue>,String>{
     #[test]fn shifts_and_clips(){assert_eq!(shift(&[c(100,300,"a"),c(0,20,"b")],-200).unwrap(),vec![c(0,100,"a")]);assert_eq!(shift(&[c(0,100,"a")],500).unwrap(),vec![c(500,600,"a")]);}
     #[test]fn merge_preserves_unmatched_and_overlap(){assert_eq!(merge(&[c(0,200,"Hallo")],&[c(100,300,"مرحبا")]).unwrap(),vec![c(0,100,"Hallo"),c(100,200,"Hallo\nمرحبا"),c(200,300,"مرحبا")]);}
     #[test]fn tolerance_eliminates_micro_fragments(){assert_eq!(merge_with_tolerance(&[c(18060,20062,"Hallo")],&[c(17976,20144,"مرحبا")],150).unwrap(),vec![c(18060,20062,"Hallo\nمرحبا")]);}
+    #[test]fn short_tail_is_absorbed_without_losing_dialogue(){
+        let a=[c(42376,45169,"Top")];
+        let b=[c(42376,45003,"Bottom")];
+        assert_eq!(merge_with_tolerance(&a,&b,200).unwrap(),vec![c(42376,45169,"Top\nBottom")]);
+        assert_eq!(merge_with_tolerance(&a,&b,0).unwrap().len(),2);
+    }
     #[test]fn tolerance_can_be_disabled(){let a=[c(100,300,"a")];let b=[c(90,310,"b")];assert_eq!(merge_with_tolerance(&a,&b,0),merge(&a,&b));}
     #[test]fn preserves_unmatched_short_cue(){assert_eq!(merge_with_tolerance(&[c(1000,2000,"a")],&[c(900,950,"b")],150).unwrap(),vec![c(900,950,"b"),c(1000,2000,"a")]);}
     #[test]fn one_to_many_keeps_internal_boundary(){assert_eq!(merge_with_tolerance(&[c(1000,3000,"a")],&[c(950,2000,"b"),c(2000,3050,"c")],150).unwrap(),vec![c(1000,2000,"a\nb"),c(2000,3000,"a\nc")]);}

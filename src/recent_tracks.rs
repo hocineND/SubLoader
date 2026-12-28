@@ -24,26 +24,37 @@ impl RecentTracks {
         self.batches.iter().map(|b|b.files.len()).sum()
     }
 
+    pub fn has_pair(&self,generation:u64)->bool {
+        self.batches.first().is_some_and(|b|b.generation==generation) && self.suggestion().1.is_some()
+    }
+
     pub fn clear(&mut self) {
         self.batches.clear();
     }
 
-    // Only suggest a pair from consecutive single-SRT downloads in the same
-    // search and folder. The user still reviews both names before generating.
+    pub fn language(&self, file:&PathBuf) -> Option<&str> {
+        self.batches.iter().find(|b| b.files.contains(file))
+            .map(|b| b.language.as_str()).filter(|s| !s.is_empty())
+    }
+
+    // Ignore intervening episodes. Never guess between competing releases or packs.
     pub fn suggestion(&self) -> (Option<PathBuf>,Option<PathBuf>) {
-        let Some(latest)=self.batches.first() else { return (None,None); };
-        let [second]=latest.files.as_slice() else { return (None,None); };
-        if let Some(previous)=self.batches.get(1) {
-            if let [first]=previous.files.as_slice() {
-                if previous.generation==latest.generation && first!=second
-                    && first.parent()==second.parent() && !latest.language.is_empty()
-                    && !previous.language.is_empty() && latest.language!=previous.language
-                {
-                    return (Some(first.clone()),Some(second.clone()));
+        let Some((latest,older))=self.batches.split_first() else {return (None,None)};
+        let [file]=latest.files.as_slice() else {return (None,None)};
+        let mut matches=older.iter().filter(|b| b.generation==latest.generation
+            && !b.language.is_empty() && !latest.language.is_empty()
+            && !b.language.eq_ignore_ascii_case(&latest.language)
+            && b.files.iter().any(|p| p!=file && p.parent()==file.parent()));
+        if let Some(other)=matches.next() {
+            if let [first]=other.files.as_slice() {
+                if matches.next().is_none() {
+                    let swap=other.language.eq_ignore_ascii_case("AR") && latest.language.eq_ignore_ascii_case("DE");
+                    let (top,bottom)=if swap {(file,first)}else{(first,file)};
+                    return (Some(top.clone()),Some(bottom.clone()));
                 }
             }
         }
-        (Some(second.clone()),None)
+        (Some(file.clone()),None)
     }
 
     pub fn picker(&self,ui:&mut egui::Ui,top:bool,path:&mut Option<PathBuf>) -> bool {
@@ -75,6 +86,17 @@ impl RecentTracks {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pairs_across_intervening_episodes_and_avoids_ambiguous_editions() {
+        let mut recent=RecentTracks::default();
+        for (lang,path) in [("AR","E1/ar.srt"),("DE","E2/de.srt"),("DE","E1/de.srt")] {
+            recent.remember(1,lang.into(),vec![path.into()]);
+        }
+        assert_eq!(recent.suggestion(),(Some("E1/de.srt".into()),Some("E1/ar.srt".into())));
+        recent.remember(1,"DE".into(),vec!["E1/de2.srt".into()]);
+        recent.remember(1,"AR".into(),vec!["E1/ar2.srt".into()]);
+        assert!(recent.suggestion().1.is_none());
+    }
     #[test]
     fn suggests_in_download_order_and_skips_archives() {
         let mut recent=RecentTracks::default();

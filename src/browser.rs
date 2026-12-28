@@ -204,7 +204,7 @@ pub(crate) fn timing_review(
     let mut js = String::new();
     for (exports, source) in [
         ("parse,maxBytes", include_str!("../browser/captions.mjs")),
-        ("readSubtitle", include_str!("../browser/formats.mjs")),
+        ("readSubtitle,encodings", include_str!("../browser/formats.mjs")),
         ("align", include_str!("../browser/align.mjs")),
         (
             "retime,toSrt,moveBoundary,joinNext,separate",
@@ -238,6 +238,21 @@ pub(crate) fn timing_review(
 #[cfg(test)]
 mod timing_tests {
     use crate::subtitle_text::Cue;
+    #[test]
+    fn offline_review_binds_all_sync_imports() {
+        let cue = [Cue { start_ms: 0, end_ms: 1200, text: "Hello".into() }];
+        let html = String::from_utf8(super::timing_review(&cue, &cue, &[]).unwrap()).unwrap();
+        for line in include_str!("../browser/sync.mjs").lines().filter(|l| l.starts_with("import ")) {
+            let names = line.split_once('{').unwrap().1.split_once('}').unwrap().0;
+            for name in names.split(',').map(str::trim) {
+                assert!(html.lines().filter_map(|l| l.strip_prefix("const {"))
+                    .filter_map(|l| l.split_once("} = (()=>{"))
+                    .any(|(bindings, _)| bindings.split(',').any(|b| b.trim() == name)),
+                    "Missing binding for {name}");
+            }
+        }
+    }
+
     #[test]
     fn offline_review_contains_data_only_as_escaped_json() {
         let pair = [Cue {

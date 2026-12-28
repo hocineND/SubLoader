@@ -57,7 +57,8 @@ impl Renderer {
         let shown = &text[..cutoff];
         if let Some(i) = self.textures.iter().position(|e| e.text == shown && e.width == width && e.scale == scale_bits && e.color == color && e.centered == centered && (e.truncated || cutoff == text.len())) {
             let entry = self.textures.remove(i).unwrap();
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(width as f32 / scale, entry.height as f32 / scale), egui::Sense::hover());
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(width as f32 / scale, entry.height as f32 / scale), egui::Sense::hover());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, response.enabled(), text));
             if ui.is_rect_visible(rect) {
                 paint(ui, rect, &entry.texture);
             }
@@ -74,7 +75,8 @@ impl Renderer {
         let lines = buffer.layout_runs().count();
         let truncated = lines > 20 || cutoff < text.len();
         let height = (lines.clamp(1, 20) as f32 * line_height).ceil() as usize;
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(width as f32 / scale, height as f32 / scale), egui::Sense::hover());
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(width as f32 / scale, height as f32 / scale), egui::Sense::hover());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, response.enabled(), text));
         if ui.is_rect_visible(rect) {
             let mut pixels = vec![egui::Color32::TRANSPARENT; width * height];
             buffer.draw(&mut self.fonts, &mut self.swash, Color::rgb(color.r(), color.g(), color.b()), |x, y, w, h, rgba| {

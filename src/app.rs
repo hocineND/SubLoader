@@ -1,3 +1,4 @@
+use crate::icons::Icon;
 use crate::{preferences, settings_ui, icons::navigation_button, model::Subtitle, workers::{SearchResult,DownloadResult},feedback::Feedback, theme::apply_theme};
 use eframe::egui;
 use std::{sync::mpsc::{self,Receiver},time::{Duration,Instant}};
@@ -62,15 +63,29 @@ impl eframe::App for App {
     fn ui(&mut self, root: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx=&root.ctx().clone();
         if ctx.input(|i|i.viewport().close_requested())&&self.translation.active(){self.translation.cancel();ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);self.settings=false;self.page=4;}
+        let opening=!self.close_confirm && ctx.input(|i|i.viewport().close_requested()) && self.tools.has_unsaved_edits();
         if ctx.input(|i|i.viewport().close_requested())&&self.tools.has_unsaved_edits(){ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);self.close_confirm=true;}
-        if self.close_confirm{
-            egui::Window::new("Unsaved subtitle edits").collapsible(false).resizable(false).show(ctx,|ui|{
-                ui.label("Your subtitle has unsaved changes.");
-                ui.horizontal(|ui|{
-                    if ui.button("Return to editor").clicked(){self.close_confirm=false;self.settings=false;self.page=3;}
-                    if ui.button("Discard and exit").clicked(){self.tools.discard_edits();self.close_confirm=false;ctx.send_viewport_cmd(egui::ViewportCommand::Close);}
+        if self.close_confirm {
+            let dialog=egui::Modal::new(egui::Id::new("unsaved_edits")).show(ctx,|ui|{
+                ui.set_max_width(340.);
+                ui.heading("Unsaved subtitle edits");
+                ui.label("Closing now will discard your changes.");
+                ui.horizontal_wrapped(|ui|{
+                    let resume=ui.button("Return to editor");
+                    if opening {resume.request_focus();}
+                    if resume.clicked() {ui.close();}
+                    if ui.button("Discard and exit").clicked() {
+                        self.tools.discard_edits();
+                        self.close_confirm=false;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
                 });
             });
+            if self.close_confirm && dialog.should_close() {
+                self.close_confirm=false;
+                self.settings=false;
+                self.page=3;
+            }
         }
         let system_dark=ctx.system_theme().map(|t|t==egui::Theme::Dark).unwrap_or(true);
         let desired_dark=match self.prefs.theme.as_str(){"Light"=>false,"Dark"=>true,_=>system_dark};
@@ -122,7 +137,7 @@ impl eframe::App for App {
             self.backdrop_state=Some(requested);self.styled=false;
         }
         if !self.styled {
-            apply_theme(ctx,self.dark,self.prefs.compact);
+            apply_theme(ctx,self.dark,self.prefs.compact,self.prefs.touch);
             self.styled=true;
         }
         let theme=if self.dark {egui::Theme::Dark} else {egui::Theme::Light};
@@ -131,23 +146,44 @@ impl eframe::App for App {
         let providers=usize::from(self.prefs.online&&!self.key.trim().is_empty())+usize::from(self.prefs.online&&!self.os_key.trim().is_empty())+usize::from(self.index.is_some());
         let narrow=root.available_width()<640.0;
         let compact_sidebar=narrow || self.sidebar_collapsed;
-        let sidebar_width=if compact_sidebar{56.0}else{166.0};
+        let sidebar_width=if compact_sidebar{68.0}else{184.0};
         egui::Panel::left("sidebar").resizable(false).default_size(sidebar_width).size_range(sidebar_width..=sidebar_width).frame(egui::Frame::default().fill(if self.mica_active{egui::Color32::TRANSPARENT}else{ctx.style_of(theme).visuals.panel_fill}).inner_margin(egui::Margin::same(10))).show(root,|ui|{
-            if !narrow && navigation_button(ui,"menu",None,false,38.0,"Toggle navigation").clicked(){self.sidebar_collapsed=!self.sidebar_collapsed;}
-            ui.add_space(8.0);
-            for (i,label,icon) in [(0,"Search","search"),(1,"Library","library"),(3,"Tools","tools"),(4,"Translate","globe"),(5,"Extensions","cpu"),(2,"Settings","settings")]{
-                let selected=if self.settings {i==2}else{self.page==i};
-                let label_text=if compact_sidebar{None}else{Some(label)};
-                if navigation_button(ui,icon,label_text,selected,ui.available_width(),label).clicked(){
-                    if self.settings && i!=2 {self.persist_keys();}
-                    self.settings=i==2;if i!=2{self.page=i;}
+            egui::ScrollArea::vertical().id_salt("navigation").auto_shrink([false,false]).show(ui,|ui|{
+                if !narrow {
+                    let tip=if compact_sidebar {"Expand navigation"}else{"Collapse navigation"};
+                    if navigation_button(ui,Icon::Navigation,None,false,ui.available_width().min(48.),tip).clicked(){
+                        self.sidebar_collapsed=!self.sidebar_collapsed;
+                    }
+                    ui.add_space(6.);
                 }
-            }
-            ui.add_space(14.0);ui.separator();
-            if !compact_sidebar{ui.label(egui::RichText::new(if self.prefs.online {"Local + online"}else{"Local only"}).weak().size(12.0));}
-
+                for (i,label,icon,key,number) in [
+                    (0,"Search",Icon::Search,egui::Key::Num1,1),
+                    (1,"Library",Icon::Library,egui::Key::Num2,2),
+                    (3,"Tools",Icon::Toolbox,egui::Key::Num3,3),
+                    (4,"Translate",Icon::Translate,egui::Key::Num4,4),
+                    (5,"Extensions",Icon::PuzzlePiece,egui::Key::Num5,5),
+                    (2,"Settings",Icon::Settings,egui::Key::Num6,6),
+                ] {
+                    if i==2 {ui.separator();}
+                    let selected=if self.settings {i==2}else{self.page==i};
+                    let text=if compact_sidebar{None}else{Some(label)};
+                    let tip=format!("{label} (Ctrl+{number})");
+                    let response=navigation_button(ui,icon,text,selected,ui.available_width(),&tip);
+                    let shortcut=!self.close_confirm && ui.input_mut(|input|input.consume_key(egui::Modifiers::COMMAND,key));
+                    if shortcut || response.clicked() {
+                        if self.settings && i!=2 {self.persist_keys();}
+                        self.settings=i==2;
+                        if i!=2 {self.page=i;}
+                        if shortcut {response.request_focus();response.scroll_to_me(None);}
+                    }
+                }
+                if !compact_sidebar {
+                    ui.add_space(12.);
+                    ui.weak(if self.prefs.online {"Local + online"}else{"Local only"});
+                }
+            });
         });
-        egui::CentralPanel::default().frame(egui::Frame::default().fill(if self.mica_active{egui::Color32::TRANSPARENT}else{ctx.style_of(theme).visuals.extreme_bg_color}).inner_margin(egui::Margin::same(22))).show(root, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::default().fill(if self.mica_active{egui::Color32::TRANSPARENT}else{ctx.style_of(theme).visuals.extreme_bg_color}).inner_margin(egui::Margin::same(if narrow{12}else{22}))).show(root, |ui| {
             if !self.prefs.online { self.posters=Default::default(); }
             self.preference_feedback.show(ui);
             if (self.page!=0||self.settings)&&!matches!(self.download_feedback,Feedback::Success(_)){self.download_feedback.show(ui);}

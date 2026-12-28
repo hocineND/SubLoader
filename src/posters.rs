@@ -1,6 +1,7 @@
 //! Optional Cinemeta metadata only. Never share subtitle credentials or fetch streams.
 use crate::model::Media;
 use eframe::egui;
+use crate::icons::{self,Icon};
 use reqwest::{blocking::Client, Url};
 use serde_json::Value;
 use std::{io::{Cursor, Read}, sync::mpsc::{self, Receiver}, time::Duration};
@@ -136,7 +137,7 @@ impl Picker {
     pub fn button(&mut self, ui:&mut egui::Ui, text:&str, media:Media) {
         let query=text.trim();
         let ready=(2..=160).contains(&query.chars().count()) && self.lookup.is_none();
-        if ui.add_enabled(ready,egui::Button::new(if self.browsing() {"Refresh titles"} else {"Find posters"}))
+        if ui.add_enabled(ready,icons::button(ui,Icon::Image,if self.browsing() {"Refresh titles"} else {"Find posters"}))
             .on_hover_text("Send this title to Cinemeta. Poster hosts receive image requests.")
             .clicked() {
             *self=Self { query:query.into(), kind:media, ..Default::default() };
@@ -199,7 +200,7 @@ impl Picker {
                 if !self.cards.is_empty() && ui.button("Back to titles").clicked() {
                     self.back=true;
                 }
-                clear=ui.small_button("Clear selection").clicked();
+                clear=ui.button("Clear selection").clicked();
             });
             if clear {*self=Self::default();}
             return None;
@@ -209,7 +210,7 @@ impl Picker {
         ui.horizontal_wrapped(|ui|{
             ui.hyperlink_to("Cinemeta","https://www.stremio.com/");
             ui.label(&self.message);
-            close=ui.small_button("Close").clicked();
+            close=ui.button("Close").clicked();
         });
         if close {*self=Self::default();return None;}
         if self.cards.is_empty(){return None;}
@@ -219,14 +220,15 @@ impl Picker {
         years.sort_unstable_by(|a,b|b.cmp(a));
         years.dedup();
         ui.horizontal_wrapped(|ui|{
-            ui.selectable_value(&mut self.list,false,"Posters");
-            ui.selectable_value(&mut self.list,true,"List");
+            if icons::choice(ui,Icon::Grid,"Posters",!self.list).clicked(){self.list=false;}
+            if icons::choice(ui,Icon::List,"List",self.list).clicked(){self.list=true;}
             if years.len()>1 {
                 let current=if self.year_filter.is_empty() {"All years".to_owned()} else {self.year_filter.clone()};
-                egui::ComboBox::from_id_salt("poster_year").selected_text(current).width(92.0).show_ui(ui,|ui|{
+                let years_menu=egui::ComboBox::from_id_salt("poster_year").selected_text(current).width(92.0).show_ui(ui,|ui|{
                     ui.selectable_value(&mut self.year_filter,String::new(),"All years");
                     for year in years {ui.selectable_value(&mut self.year_filter,year.to_owned(),year);}
                 });
+                icons::named(ui,&years_menu.response,"Filter titles by year");
             }
             let count=self.cards.iter().filter(|(t,_)|self.year_filter.is_empty()||t.year==self.year_filter).count();
             ui.weak(format!("{count} of {} titles",self.cards.len()));

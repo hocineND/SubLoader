@@ -50,7 +50,7 @@ impl RecentTracks {
         if self.batches.is_empty() {return false;}
         let mut changed=false;
         let width=(ui.available_width()-20.0).clamp(90.0,480.0);
-        egui::ComboBox::from_id_salt(("recent_srt",top))
+        let recent=egui::ComboBox::from_id_salt(("recent_srt",top))
             .width(width).selected_text("Choose from downloads").show_ui(ui,|ui|{
             for batch in &self.batches {
                 let folder=batch.files[0].parent().and_then(|p|p.file_name())
@@ -67,6 +67,7 @@ impl RecentTracks {
                 }
             }
         });
+        crate::icons::named(ui,&recent.response,if top {"Choose top track from downloads"}else{"Choose bottom track from downloads"});
         changed
     }
 }

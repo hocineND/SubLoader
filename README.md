@@ -40,7 +40,9 @@ Preview changes and export to a new file without overwriting existing files. For
 
 ### Interface
 
-Native vector icons, collapsible navigation, responsive controls, consistent cards and progress indicators, System/Light/Dark themes and optional Mica Alt. Mica Alt requires Windows 11 build 22621 or later; a solid background is used when unavailable.
+Bundled Microsoft Fluent System Icons, collapsible navigation, responsive controls, progress indicators, System/Light/Dark themes and optional Mica Alt. Mica Alt requires Windows 11 build 22621 or later; a solid background is used when unavailable.
+
+Choose **Settings → Appearance → Control size** for Standard, Touch or Compact controls. Ctrl+1 through Ctrl+6 follow the sidebar order. Ctrl+F focuses the title field on Search. See the [interface and accessibility review](docs/ui-accessibility.md) for the ISO 9241 design references, checks and known limits.
 
 ## Getting started
 
@@ -124,3 +126,5 @@ GPL-3.0-only. Inspired by [SubHunter](https://github.com/Hyzokaaa/SubHunter) by 
 
 
 The Arabic preview uses cosmic-text and the bundled Noto Sans Arabic font. See the [SIL Open Font License](assets/fonts/OFL-NotoSansArabic.txt).
+
+[Microsoft Fluent System Icons](assets/fluent/README.md) are distributed under the [MIT license](assets/fluent/LICENSE.txt).

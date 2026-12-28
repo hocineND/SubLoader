@@ -1,3 +1,4 @@
+use crate::icons::{self,Icon};
 use eframe::egui;
 use std::{path::PathBuf,io::{Read,Write},sync::mpsc::{self,Receiver}};
 use crate::{subtitle_text::{Cue,parse_srt,write_srt},subtitle_ops,subtitle_encoding::{self,Encoding},theme::surface};
@@ -31,15 +32,23 @@ fn read(path:&PathBuf,encoding:Encoding)->Result<Vec<Cue>,String>{
 }
 fn encoding_picker(ui:&mut egui::Ui,id:&str,value:&mut Encoding)->bool{
     let old=*value;
-    ui.horizontal_wrapped(|ui|{ui.label("Source encoding");egui::ComboBox::from_id_salt(id).selected_text(value.label()).show_ui(ui,|ui|{for mode in Encoding::ALL{ui.selectable_value(value,mode,mode.label());}});});
+    ui.horizontal_wrapped(|ui|{
+        let label=ui.label("Source encoding");
+        let choices=egui::ComboBox::from_id_salt(id).selected_text(value.label()).show_ui(ui,|ui|{
+            for mode in Encoding::ALL{ui.selectable_value(value,mode,mode.label());}
+        });
+        choices.response.labelled_by(label.id);
+    });
     old!=*value
 }
 fn picker(ui:&mut egui::Ui,label:&str,path:&mut Option<PathBuf>,all_formats:bool)->bool{
     let mut changed=false;
     ui.strong(label);
     ui.horizontal_wrapped(|ui|{
-        if ui.button("Browse…").clicked(){if let Some(p)=rfd::FileDialog::new().add_filter("Subtitles",if all_formats{&["srt","vtt","ass","ssa"][..]}else{&["srt"][..]}).pick_file(){*path=Some(p);changed=true;}}
-        if path.is_some()&&ui.button("Clear").clicked(){*path=None;changed=true;}
+        let browse=ui.add(icons::button(ui,Icon::FolderOpen,"Browse…"));
+        icons::named(ui,&browse,&format!("Browse for {label}"));
+        if browse.clicked(){if let Some(p)=rfd::FileDialog::new().add_filter("Subtitles",if all_formats{&["srt","vtt","ass","ssa"][..]}else{&["srt"][..]}).pick_file(){*path=Some(p);changed=true;}}
+        if path.is_some()&&icons::action(ui,Icon::Dismiss,None,&format!("Clear {label}"),crate::theme::height(ui).max(38.),true).clicked(){*path=None;changed=true;}
         if let Some(file)=path.as_ref() {
             let name=file.file_name().unwrap_or_default().to_string_lossy();
             ui.add(egui::Label::new(name.as_ref()).truncate()).on_hover_text(file.display().to_string());
@@ -97,6 +106,7 @@ impl Tools{
             }
         }
         crate::theme::page_heading(ui,"Subtitle tools");
+        let valid_srt=|p:&PathBuf|crate::subtitle_formats::Format::from_path(p)==Ok(crate::subtitle_formats::Format::Srt);
         let busy=self.pending.is_some();
         let mut changed=false;
         let editing=self.page==3&&self.editor.has_edits();
@@ -106,14 +116,17 @@ impl Tools{
             .max_height(control_height).auto_shrink([false,true]).show(ui,|ui|{
         ui.add_enabled_ui(!busy&&!editing,|ui|{
             ui.horizontal_wrapped(|ui|{
-                changed|=ui.selectable_value(&mut self.page,0,"Timing").changed();
-                changed|=ui.selectable_value(&mut self.page,1,"Bilingual merge").changed();
-                changed|=ui.selectable_value(&mut self.page,2,"Encoding").changed();
-                changed|=ui.selectable_value(&mut self.page,3,"Editor").changed();
-                changed|=ui.selectable_value(&mut self.page,4,"Format").changed();
-                changed|=ui.selectable_value(&mut self.page,5,"Cleaning").changed();
-                changed|=ui.selectable_value(&mut self.page,6,"Validation").changed();
-                changed|=ui.selectable_value(&mut self.page,7,"Sync").changed();
+                for (i,label,icon) in [
+                    (0,"Timing",Icon::Clock),(1,"Bilingual merge",Icon::Merge),
+                    (2,"Encoding",Icon::TextFont),(3,"Editor",Icon::Edit),
+                    (4,"Format",Icon::DocumentText),(5,"Cleaning",Icon::Broom),
+                    (6,"Validation",Icon::ShieldCheckmark),(7,"Sync",Icon::ArrowSync),
+                ] {
+                    if icons::choice(ui,icon,label,self.page==i).clicked() && self.page!=i {
+                        self.page=i;
+                        changed=true;
+                    }
+                }
             });
             surface(ui,|ui|{
                 if self.page==1 {
@@ -147,18 +160,23 @@ impl Tools{
                         track(ui,false);
                     }
                     ui.horizontal_wrapped(|ui| {
-                        if ui.button("Swap tracks").clicked() {
+                        if ui.add_enabled(self.primary.is_some()||self.secondary.is_some(),icons::button(ui,Icon::ArrowSwap,"Swap tracks")).clicked() {
                             std::mem::swap(&mut self.primary,&mut self.secondary);
                             std::mem::swap(&mut self.encoding,&mut self.secondary_encoding);
                             changed=true;
                         }
-                        ui.label("Timing tolerance (ms)");
-                        changed |= ui.add(egui::DragValue::new(self.merge_tolerance.get_or_insert(150)).range(0..=1000)).changed();
+                        let tolerance_label=ui.label("Timing tolerance (ms)");
+                        changed |= ui.add(egui::DragValue::new(self.merge_tolerance.get_or_insert(150)).range(0..=1000)).labelled_by(tolerance_label.id).changed();
                         ui.weak("Top track sets timing. Use 0 for exact timing.");
                     });
+                    if self.primary.is_none() || self.secondary.is_none() {
+                        ui.weak("Choose a top and a bottom SRT file to preview the merge.");
+                    }
                     if let (Some(a),Some(b))=(&self.primary,&self.secondary) {
                         if a==b {
                             ui.colored_label(ui.visuals().error_fg_color,"Choose two different files.");
+                        } else if !valid_srt(a)||!valid_srt(b) {
+                            ui.colored_label(ui.visuals().error_fg_color,"Choose two SRT files.");
                         } else if a.parent()!=b.parent() {
                             ui.colored_label(ui.visuals().warn_fg_color,"Different folders. Check the title and episode.");
                         }
@@ -180,12 +198,12 @@ impl Tools{
                 if self.page==7{
                     changed|=picker(ui,"Correctly timed reference (same language)",&mut self.secondary,false);
                     changed|=encoding_picker(ui,"reference_encoding",&mut self.secondary_encoding);
-                    changed|=crate::theme::toggle(ui,&mut self.sync_drift).changed();
+                    changed|=crate::theme::toggle(ui,&mut self.sync_drift,"Correct gradual timing drift").changed();
                     ui.label("Correct gradual timing drift (optional; otherwise offset only)");
                     ui.label("Matches unique dialogue across both SRT files. Requires the same dialogue and edition; inconsistent matches are rejected. No audio analysis.");
                 }
                 else if self.page==0{
-                    ui.horizontal_wrapped(|ui|{ui.label("Offset (ms)");changed|=ui.add(egui::DragValue::new(&mut self.offset).speed(10.0)).changed();if ui.button("−500").clicked(){self.offset=self.offset.saturating_sub(500);changed=true;}if ui.button("+500").clicked(){self.offset=self.offset.saturating_add(500);changed=true;}});
+                    ui.horizontal_wrapped(|ui|{let offset_label=ui.label("Offset (ms)");changed|=ui.add(egui::DragValue::new(&mut self.offset).speed(10.0)).labelled_by(offset_label.id).changed();if ui.button("−500").clicked(){self.offset=self.offset.saturating_sub(500);changed=true;}if ui.button("+500").clicked(){self.offset=self.offset.saturating_add(500);changed=true;}});
                     ui.label("Positive delays subtitles; negative advances them. Cues before zero are clipped or removed.");
                 }else if self.page==2{ui.label("Convert to UTF-8 without changing timestamps, cue numbering or line endings. Choose the source encoding manually if Auto fails.");}else if self.page==4{
                     ui.label("Converts dialogue and timing only. Styles, positioning, effects and metadata are discarded. ASS/SSA uses centisecond timestamps.");
@@ -194,24 +212,30 @@ impl Tools{
                     });
                 }else if self.page==5{
                     ui.label("Clean an SRT without guessing which dialogue should be removed. Cue numbers are regenerated on export.");
-                    ui.horizontal(|ui|{changed|=crate::theme::toggle(ui,&mut self.clean_options.trim).changed();ui.label("Trim trailing spaces and tabs");});
-                    ui.horizontal(|ui|{changed|=crate::theme::toggle(ui,&mut self.clean_options.duplicates).changed();ui.label("Remove exact duplicate cues");});
-                    ui.horizontal(|ui|{changed|=crate::theme::toggle(ui,&mut self.clean_options.sort).changed();ui.label("Sort by start time (optional)");});
+                    ui.horizontal(|ui|{changed|=crate::theme::toggle(ui,&mut self.clean_options.trim,"Trim trailing spaces and tabs").changed();ui.label("Trim trailing spaces and tabs");});
+                    ui.horizontal(|ui|{changed|=crate::theme::toggle(ui,&mut self.clean_options.duplicates,"Remove exact duplicate cues").changed();ui.label("Remove exact duplicate cues");});
+                    ui.horizontal(|ui|{changed|=crate::theme::toggle(ui,&mut self.clean_options.sort,"Sort by start time (optional)").changed();ui.label("Sort by start time (optional)");});
                     ui.label("Repeated dialogue with different timing is retained. Accessibility captions and formatting are preserved.");
                 }else if self.page==6{ui.weak("Check timing, formatting and readability without changing the file."); ui.collapsing("Readability limits",|ui|{ui.label("Warnings flag cues outside 0.5–7 seconds or above 20 characters per second, including markup.");});}else if self.page==3{ui.label("Load an SRT and select a cue to edit its text and timestamps.");}
             });
         });
         });
         if changed{self.clear_preview();}
-        let valid_srt=|p:&PathBuf|crate::subtitle_formats::Format::from_path(p)==Ok(crate::subtitle_formats::Format::Srt);
+        egui::ScrollArea::vertical().id_salt(("tool_output",self.page))
+            .auto_shrink([false,false]).show(ui,|ui|{
         let ready=(self.page!=1 || self.primary!=self.secondary) && self.primary.as_ref().is_some_and(|p|if self.page==4{crate::subtitle_formats::Format::from_path(p).is_ok()}else{valid_srt(p)})&&(![1,7].contains(&self.page)||self.secondary.as_ref().is_some_and(valid_srt));
         if self.primary.is_some()&&!ready&&!busy&&self.page!=1{ui.label("Select supported source files for this tool.");}
         if editing&&ui.button("Discard edits…").clicked(){self.discard_confirm=true;}
-        if self.discard_confirm{ui.group(|ui|{ui.label("Discard all unsaved changes?");ui.horizontal(|ui|{
+        if self.discard_confirm{ui.group(|ui|{ui.label("Discard all unsaved changes?");ui.horizontal_wrapped(|ui|{
             if ui.button("Keep editing").clicked(){self.discard_confirm=false;}
             if ui.button("Discard changes").clicked(){self.discard_edits();}
         });});}
-        if ui.add_enabled(ready&&!busy&&!editing,crate::icons::primary(ui,if self.page==3{"Load subtitle"}else if self.page==6{"Validate subtitle"}else{"Generate preview"})).clicked(){
+        let (icon,action)=match self.page {
+            3=>(Icon::FolderOpen,"Load subtitle"),
+            6=>(Icon::ShieldCheckmark,"Validate subtitle"),
+            _=>(Icon::DocumentSearch,"Generate preview"),
+        };
+        if icons::primary(ui,icon,action,ready&&!busy&&!editing,0.).clicked(){
             self.clear_preview();
             self.status="Processing…".into();
             let tolerance=self.merge_tolerance.unwrap_or(150);
@@ -240,7 +264,7 @@ impl Tools{
             if let Some(report)=&self.validation{
                 if report.errors==0&&report.warnings==0{ui.label("No issues detected by the implemented checks.");}
                 if report.errors+report.warnings>report.issues.len(){ui.label("Showing first 2,000 findings; summary counts include all detected findings.");}
-                egui::ScrollArea::vertical().auto_shrink([false,false]).show(ui,|ui|{
+                ui.scope(|ui|{
                     for issue in &report.issues{
                         let error=issue.severity==crate::subtitle_validate::Severity::Error;
                         ui.horizontal_wrapped(|ui|{
@@ -257,7 +281,7 @@ impl Tools{
             if positioned {
                 ui.weak("Preview shows reading order. ASS players place the two tracks at opposite edges.");
             }
-            if ui.add_enabled(!busy&&(self.page!=3||self.editor.can_export()),egui::Button::new(if self.page==4||self.page==1{"Save subtitle…"}else{"Save as SRT…"})).clicked(){
+            if ui.add_enabled(!busy&&(self.page!=3||self.editor.can_export()),icons::button(ui,Icon::Save,if self.page==4||self.page==1{"Save subtitle…"}else{"Save as SRT…"})).clicked(){
                 let ext=if self.page==4{self.format.ext()}else if self.page==1{self.merge_format.ext()}else{"srt"};
                 let filename=if self.page==4{format!("converted.{ext}")}else if self.page==1{format!("bilingual.{ext}")}else{match self.page{0=>"shifted.srt",3=>"edited.srt",5=>"cleaned.srt",7=>"synchronized.srt",_=>"converted-utf8.srt"}.to_owned()};
                 if let Some(path)=rfd::FileDialog::new().add_filter("Subtitle",&[ext]).set_file_name(filename).save_file(){
@@ -276,12 +300,13 @@ impl Tools{
             if self.page==3{self.editor.show(ui,&mut self.output);return;}
             ui.heading("Preview");
             if self.output.len()>200{ui.label("Showing first 200 cues. Export includes all cues.");}
-            egui::ScrollArea::vertical().auto_shrink([false,false]).show(ui,|ui|{
+            ui.scope(|ui|{
                 for c in self.output.iter().take(200){ui.label(egui::RichText::new(format!("{:.3} – {:.3} s",c.start_ms as f64/1000.0,c.end_ms as f64/1000.0)).weak());
                     crate::subtitle_display::show(ui,&c.text,self.page==1);ui.separator();
                 }
             });
         }
+        });
     }
 }
 

@@ -18,7 +18,14 @@ impl Feedback{
             Self::Error(message)=>("Error",message,ui.visuals().error_fg_color),
         };
         ui.horizontal_wrapped(|ui|{
-            if matches!(self,Self::Running(_)){ui.spinner();}
+            use crate::icons::Icon;
+            match self {
+                Self::Running(_)=>{ui.spinner();}
+                Self::Success(_)=>Icon::CheckmarkCircle.mark(ui,color),
+                Self::Partial(_)=>Icon::Warning.mark(ui,color),
+                Self::Error(_)=>Icon::DismissCircle.mark(ui,color),
+                Self::Idle=>return,
+            }
             ui.label(egui::RichText::new(prefix).strong().color(color));
             ui.label(message);
         });

@@ -70,7 +70,7 @@ impl ResultsView{
         }
         ui.label(format!("{} of {} subtitles",self.visible,subs.len()));
         if self.visible==0{ui.label("No subtitles match these filters.");return None;}
-        let row_height=if compact{36.0}else{48.0};
+        let row_height=if crate::theme::height(ui)>=44.0{56.0}else if compact{40.0}else{48.0};
         let mut toggle=None;
         let mut selected=None;
         egui::ScrollArea::vertical().id_salt("unified_results").auto_shrink([false,false]).show_rows(ui,row_height,self.rows.len(),|ui,range|{
@@ -88,8 +88,8 @@ impl ResultsView{
                                 let sub=&subs[*i];
                                 ui.add_space(*depth as f32*12.0);
                                 let wide=ui.available_width()>=520.0;
-                                let action_width=if wide{92.0}else{34.0};
-                                let text_width=(ui.available_width()-action_width-ui.spacing().item_spacing.x).max(24.0);
+                                let action_width=if wide{96.0}else{crate::theme::height(ui).max(38.)};
+                                let text_width=(ui.available_width()-action_width-2.*ui.spacing().item_spacing.x).max(24.0);
                                 let media = match sub.media { crate::model::Media::Movie=>"Movie",crate::model::Media::Series=>"TV",_=>"Local" };
                                 let mut meta=format!("{media} · {} · {}",if sub.language.is_empty(){"Unknown language"}else{language_name(&sub.language)},provider(sub));
                                 if let Some((s,e))=result_tree::conflict(sub) {
@@ -100,10 +100,12 @@ impl ResultsView{
                                     ui.set_width(text_width);
                                     ui.spacing_mut().item_spacing.y=0.0;
                                     ui.add(egui::Label::new(name(sub)).truncate().selectable(true)).on_hover_text(&hint);
-                                    ui.add(egui::Label::new(egui::RichText::new(meta).size(12.0).weak()).truncate()).on_hover_text(&hint);
+                                    ui.add(egui::Label::new(egui::RichText::new(&meta).size(12.0).weak()).truncate()).on_hover_text(&hint);
                                 });
                                 let ready=download_ready(sub);
-                                let response=if wide{ui.add_enabled_ui(ready,|ui|crate::icons::icon_button(ui,"download",Some("Save"),false,action_width,"Download subtitle")).inner}else{ui.add_enabled_ui(ready,|ui|crate::icons::icon_button(ui,"download",None,false,34.0,"Download subtitle")).inner};
+                                let description=format!("Download {} · {}",name(sub),meta);
+                                let response=crate::icons::action(ui,crate::icons::Icon::ArrowDownload,
+                                    if wide{Some("Save")}else{None},&description,action_width,ready);
                                 if response.clicked(){selected=Some(*i);}
                             }
                         }

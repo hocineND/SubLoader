@@ -119,6 +119,9 @@ test("Edge DOM smoke: local video, bilingual overlay and native TextTrack lifecy
 function syncSmoke() {
   const check=(ok,step)=>{if (!ok) throw Error(step)};
   try {
+    for (const id of ["enc0","enc1"]) {
+      check(el(id).options.length===Object.keys(encodings).length && el(id).value==="auto","Encoding picker "+id);
+    }
     el("demo").click();
     check(!el("workspace").hidden && !el("download").disabled,"Try example");
     const text=toSrt(output.cues);
@@ -145,11 +148,15 @@ function syncSmoke() {
 
 test("Edge DOM smoke: timing review, grouping, undo and realignment",t=>{
   const read=name=>readFileSync(new URL("../browser/"+name,import.meta.url),"utf8");
-  const scripts=[["captions","parse,maxBytes"],["formats","readSubtitle"],["align","align"],
-    ["transfer","retime,toSrt,moveBoundary,joinNext,separate"],["sync",""]].map(([name,names])=>{
+  // Keep the inline fixture's bindings in sync with the real page imports.
+  const sync=read("sync.mjs");
+  const imports=[...sync.matchAll(/^import \{([^}]+)\} from "\.\/(\w+)\.mjs";$/gm)];
+  assert.equal(imports.length,sync.match(/^import /gm)?.length,"Unsupported sync import");
+  const modules=[["captions","parse,maxBytes"],...imports.map(([,names,name])=>[name,names])];
+  const scripts=modules.map(([name,names])=>{
     const js=read(name+".mjs").replace(/^import .*$/gm,"").replace(/^export /gm,"");
-    return names ? `const {${names}}=(()=>{\n${js}\nreturn {${names}};})();` : js;
-  }).join("\n");
+    return "const {"+names+"}=(()=>{\n"+js+"\nreturn {"+names+"};})();";
+  }).join("\n")+"\n"+sync.replace(/^import .*$/gm,"");
   const html=read("sync.html").replace('<link rel="stylesheet" href="sync.css">',
     `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
     <style>${read("sync.css")}</style>`).replace('<script type="module" src="sync.mjs"></script>',

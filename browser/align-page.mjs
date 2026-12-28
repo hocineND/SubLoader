@@ -1,12 +1,11 @@
 import {preferSecond} from './library.mjs';
 import {grantLocal} from './fallback.mjs';
 import {stamp} from './smart-align.mjs';
-import {readSubtitle} from './formats.mjs';
+import {readSubtitle,encodings} from './formats.mjs';
 import {modeFor,preview,exportText} from './smart-sync.mjs';
 const $=id=>document.getElementById(id);
 let result, page=0, revision=0, pending, reference, source, cache;
-const encodings={auto:'Auto','utf-8':'UTF-8','windows-1256':'Arabic 1256','windows-1252':'Western 1252',
-  'windows-1250':'Central 1250','windows-1251':'Cyrillic 1251','utf-16le':'UTF-16 LE','utf-16be':'UTF-16 BE'};
+
 for(const id of ['ea','eb']) for(const [v,k] of Object.entries(encodings)) $(id).add(new Option(k,v));
 
 function controls(){

@@ -1,5 +1,5 @@
 import "./preferences.js";
-import {readSubtitle} from "./formats.mjs";
+import {readSubtitle,encodings} from "./formats.mjs";
 import {findLibrary,preferSecond} from "./library.mjs";
 
 const prefs = globalThis.__subloaderPreferences;
@@ -7,9 +7,7 @@ const el = id => document.getElementById(id);
 const switches = ["learn","pause","skipSilence","skipMusic","shortcuts","native"];
 const lanes = [0,1];
 const fileInput = i=>el(i ? "second" : "first");
-const encodings = {"auto":"Auto","utf-8":"UTF-8","windows-1256":"Arabic 1256",
-  "windows-1252":"Western 1252","windows-1250":"Central 1250","windows-1251":"Cyrillic 1251",
-  "utf-16le":"UTF-16 LE","utf-16be":"UTF-16 BE"};
+
 const styleKeys = ["font","size","color","bg"];
 const ms = v => (v>0?"+":"")+v+" ms";
 

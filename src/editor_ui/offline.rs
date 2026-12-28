@@ -390,7 +390,7 @@ fn guard_boundaries(rows: &mut [ReviewRow], a: &[Cue], b: &[Cue]) {
 // turn two short captions into a hard-to-read block. Keep those as options.
 fn check_parts(parts: &[Cue], reference: &[Cue]) -> Option<Concern> {
     let turns = |c: &Cue| {
-        c.text
+        super::formatting::plain(&c.text)
             .lines()
             .filter(|line| {
                 line.trim_start_matches(|c: char| {
@@ -410,19 +410,20 @@ fn check_parts(parts: &[Cue], reference: &[Cue]) -> Option<Concern> {
         if question(x) != question(y) {
             return Some(Concern::Question);
         }
-        if x.text.lines().count() > 2 {
+        let visible = super::formatting::plain(&x.text);
+        if visible.lines().count() > 2 {
             return Some(Concern::Lines);
         }
-        let length = x.text.chars().filter(|ch| !ch.is_control()).count();
+        let length = visible.chars().filter(|ch| !ch.is_control()).count();
         let cps = length as f64 * 1000. / (x.end_ms - x.start_ms).max(1) as f64;
         fastest = fastest.max(cps);
         slowest = slowest.min(cps);
     }
     for (x, y) in parts.windows(2).zip(reference.windows(2)) {
         let repeated = |p: &[Cue]| {
-            p[0].text
+            super::formatting::plain(&p[0].text)
                 .split_whitespace()
-                .eq(p[1].text.split_whitespace())
+                .eq(super::formatting::plain(&p[1].text).split_whitespace())
         };
         if repeated(x) != repeated(y) {
             return Some(Concern::Repeated);
@@ -434,7 +435,7 @@ fn check_parts(parts: &[Cue], reference: &[Cue]) -> Option<Concern> {
 }
 
 fn question(c: &Cue) -> bool {
-    c.text.contains(['?', '؟', '？'])
+    super::formatting::plain(&c.text).contains(['?', '؟', '？'])
 }
 
 struct Builder<'a> {

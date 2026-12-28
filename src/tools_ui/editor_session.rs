@@ -8,7 +8,7 @@ use crate::{
     subtitle_encoding::Encoding,
     subtitle_formats::{self, Format},
     subtitle_text::{write_srt, Cue},
-    tools_ui::{read, read_text, save_new, Preview, Tools},
+    tools_ui::{read_text_with_language, save_new, Preview, Tools},
 };
 use eframe::egui;
 use std::{
@@ -17,15 +17,21 @@ use std::{
 };
 
 pub(super) fn read_track(path: &PathBuf, encoding: Encoding) -> Result<Vec<Cue>, String> {
+    read_track_language(path, encoding, None)
+}
+pub(super) fn read_track_language(
+    path: &PathBuf,
+    encoding: Encoding,
+    language: Option<&str>,
+) -> Result<Vec<Cue>, String> {
     let format = Format::from_path(path)?;
     if !path.is_file() {
         return Err("Choose an existing subtitle file.".into());
     }
-    // Preserve the existing SRT path, including any editable style tags.
+    let (text, _) = read_text_with_language(path, encoding, language)?;
     if format == Format::Srt {
-        return read(path, encoding);
+        return crate::subtitle_text::parse_srt(&text);
     }
-    let (text, _) = read_text(path, encoding)?;
     let mut cues = subtitle_formats::parse(&text, format)?;
     if matches!(format, Format::Ass | Format::Ssa) {
         ass::enrich(&text, &mut cues);
@@ -60,7 +66,7 @@ pub(super) fn load(
     reference: Option<(PathBuf, String)>,
     cue: usize,
 ) -> Result<Preview, String> {
-    let cues = read_track(source, encoding)?;
+    let cues = read_track_language(source, encoding, Some(&language))?;
     let mut warning = match Format::from_path(source)? {
         Format::Srt => String::new(),
         Format::Vtt => "Imported text and timing. WebVTT styling and positioning are omitted.".into(),
@@ -70,7 +76,7 @@ pub(super) fn load(
         if same_file(&path, source) {
             return None;
         }
-        match read_track(&path, Encoding::Auto) {
+        match read_track_language(&path, Encoding::Auto, Some(&lang)) {
             Ok(cues) if !cues.is_empty() => Some((lang, cues)),
             Ok(_) => {
                 warning = "The reference file has no cues.".into();
@@ -345,7 +351,7 @@ impl Tools {
         if self.primary.as_ref().is_some_and(|p| same_file(p, &path)) {
             return Err("Choose a different file for the locked reference.".into());
         }
-        let cues = read_track(&path, self.secondary_encoding)?;
+        let cues = read_track_language(&path, self.secondary_encoding, Some(&language))?;
         if cues.is_empty() {
             return Err("The reference file has no cues.".into());
         }

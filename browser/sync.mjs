@@ -1,4 +1,4 @@
-import {readSubtitle} from "./formats.mjs";
+import {readSubtitle,encodings} from "./formats.mjs";
 import {align} from "./align.mjs";
 import {retime,toSrt,moveBoundary,joinNext,separate} from "./transfer.mjs";
 
@@ -114,7 +114,7 @@ async function loadFile(i,raw,choice) {
 }
 for (const i of sides) {
   const slot=el("slot"+i), picker=el("file"+i), encoding=el("enc"+i);
-  for (const [v,name] of [["auto","Auto"],["utf-8","UTF-8"],["windows-1256","Arabic 1256"],["windows-1252","Western 1252"],["utf-16le","UTF-16 LE"],["utf-16be","UTF-16 BE"]]) encoding.add(new Option(name,v));
+  for (const [v,name] of Object.entries(encodings)) encoding.add(new Option(name,v));
   el("choose"+i).onclick=()=>picker.click();
   picker.onchange=()=>{
     const raw=picker.files[0]; picker.value="";

@@ -63,7 +63,11 @@ pub struct Downloads {
     preview: Option<Preview>,
 }
 fn history_path() -> Option<PathBuf> {
-    Some(crate::preferences::path().ok()?.with_file_name("downloads.json"))
+    Some(
+        crate::preferences::path()
+            .ok()?
+            .with_file_name("downloads.json"),
+    )
 }
 impl Downloads {
     pub fn load() -> Self {
@@ -91,15 +95,19 @@ impl Downloads {
         }
     }
     pub(crate) fn library_hints(&self) -> Vec<crate::collection::Hint> {
-        self.history.iter().flat_map(|record| {
-            record.files.iter().map(|path| crate::collection::Hint {
-                path: path.clone(),
-                title: record.title.clone(),
-                source: record.source.clone(),
-                language: record.language.clone(),
-                ..Default::default()
+        self.history
+            .iter()
+            .flat_map(|record| {
+                record.files.iter().map(|path| crate::collection::Hint {
+                    path: path.clone(),
+                    title: record.title.clone(),
+                    source: record.source.clone(),
+                    language: record.language.clone(),
+                    ..Default::default()
+                })
             })
-        }).take(10_000).collect()
+            .take(10_000)
+            .collect()
     }
     pub fn clear_history(&mut self) -> Result<(), String> {
         self.history.clear();
@@ -146,7 +154,8 @@ impl Downloads {
     }
     pub fn modal(&mut self, ui: &mut egui::Ui) {
         if let Some(view) = &mut self.preview {
-            let modal = egui::Modal::new("download-preview".into()).show(ui.ctx(), |ui| view.show(ui));
+            let modal =
+                egui::Modal::new("download-preview".into()).show(ui.ctx(), |ui| view.show(ui));
             if modal.should_close() {
                 self.preview = None;
             }
@@ -168,7 +177,9 @@ pub fn advance(app: &mut App, ctx: &egui::Context) {
             job.subtitle.language
         ));
         let wake = ctx.clone();
-        app.download_pending = Some(crate::workers::save(job.clone(), move || wake.request_repaint()));
+        app.download_pending = Some(crate::workers::save(job.clone(), move || {
+            wake.request_repaint()
+        }));
         return;
     }
     if let Some(pair) = d.pair.take() {
@@ -188,18 +199,23 @@ pub fn advance(app: &mut App, ctx: &egui::Context) {
                 crate::video_match::consistent_file(video, &first[0], &a)
                     && crate::video_match::consistent_file(video, &second[0], &b)
             });
-            app.recent
-                .select_pair(app.search_generation, (a, first.remove(0)), (b, second.remove(0)));
+            app.recent.select_pair(
+                app.search_generation,
+                (a, first.remove(0)),
+                (b, second.remove(0)),
+            );
             if pair.video.is_some() && !auto {
                 d.errors.push("Check the saved filenames against the video before merging. Automatic alignment skipped.".into());
             }
             if app.page == 0 && !app.settings {
                 match app.tools.open_recent_pair(&app.recent) {
-                    Ok(())=>{
-                        app.page=3;
-                        if auto { app.tools.preview_video_pair(ctx); }
+                    Ok(()) => {
+                        app.page = 3;
+                        if auto {
+                            app.tools.preview_video_pair(ctx);
+                        }
                     }
-                    Err(e)=>d.errors.push(e),
+                    Err(e) => d.errors.push(e),
                 }
             }
         } else if d.errors.is_empty() {
@@ -208,12 +224,19 @@ pub fn advance(app: &mut App, ctx: &egui::Context) {
         }
     }
     if !d.errors.is_empty() {
-        let summary = d.errors.iter().take(3).cloned().collect::<Vec<_>>().join("\n");
-        app.download_feedback = if d.total == 1 && matches!(app.download_feedback, Feedback::Error(_)) {
-            Feedback::Error(summary)
-        } else {
-            Feedback::Partial(summary)
-        };
+        let summary = d
+            .errors
+            .iter()
+            .take(3)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n");
+        app.download_feedback =
+            if d.total == 1 && matches!(app.download_feedback, Feedback::Error(_)) {
+                Feedback::Error(summary)
+            } else {
+                Feedback::Partial(summary)
+            };
     } else if d.total > 1 {
         app.download_feedback = Feedback::Success(format!("Saved {} downloads", d.total));
     }
@@ -267,6 +290,8 @@ struct Preview {
     paths: Vec<PathBuf>,
     index: usize,
     text: Result<Vec<String>, String>,
+    encoding: crate::subtitle_encoding::Encoding,
+    detected: Option<crate::subtitle_encoding::Encoding>,
     page: usize,
 }
 impl Preview {
@@ -275,6 +300,8 @@ impl Preview {
             paths,
             index: 0,
             text: Ok(vec![]),
+            encoding: Default::default(),
+            detected: None,
             page: 0,
         };
         view.read();
@@ -282,13 +309,18 @@ impl Preview {
     }
     fn read(&mut self) {
         self.page = 0;
+        self.detected = None;
         let path = &self.paths[self.index];
-        self.text = if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("zip")) {
+        self.text = if path
+            .extension()
+            .is_some_and(|x| x.eq_ignore_ascii_case("zip"))
+        {
             Ok(vec![
                 "Saved archive. Extract the subtitles to preview the dialogue.".into(),
             ])
         } else {
-            crate::tools_ui::read_text(path, crate::subtitle_encoding::Encoding::Auto).map(|(text, _)| {
+            crate::tools_ui::read_text(path, self.encoding).map(|(text, encoding)| {
+                self.detected = Some(encoding);
                 text.lines()
                     .take(400)
                     .map(|l| l.chars().take(512).collect::<String>())
@@ -320,7 +352,41 @@ impl Preview {
                 });
         }
         if old != self.index {
+            self.encoding = Default::default();
             self.read();
+        }
+        if !self.paths[self.index]
+            .extension()
+            .is_some_and(|x| x.eq_ignore_ascii_case("zip"))
+        {
+            ui.horizontal_wrapped(|ui| {
+                let old = self.encoding;
+                egui::ComboBox::from_id_salt("preview-encoding")
+                    .selected_text(self.encoding.label())
+                    .show_ui(ui, |ui| {
+                        for mode in crate::subtitle_encoding::Encoding::ALL {
+                            ui.selectable_value(&mut self.encoding, mode, mode.label());
+                        }
+                    });
+                if old != self.encoding {
+                    if self.encoding == crate::subtitle_encoding::Encoding::Auto {
+                        let _ = crate::inventory::forget_encoding(&self.paths[self.index]);
+                    }
+                    self.read();
+                }
+                if ui
+                    .button("Redetect")
+                    .on_hover_text("Forget a saved manual encoding and detect again")
+                    .clicked()
+                {
+                    self.encoding = crate::subtitle_encoding::Encoding::Auto;
+                    let _ = crate::inventory::forget_encoding(&self.paths[self.index]);
+                    self.read();
+                }
+                if let Some(e) = self.detected {
+                    ui.weak(format!("Decoded as {}", e.label()));
+                }
+            });
         }
         let path = self.paths[self.index].display().to_string();
         ui.add(egui::Label::new(path.clone()).truncate())
@@ -340,7 +406,10 @@ impl Preview {
                         }
                         ui.label(format!("{}/{}", self.page + 1, text.len().div_ceil(32)));
                         if ui
-                            .add_enabled((self.page + 1) * 32 < text.len(), egui::Button::new("Next"))
+                            .add_enabled(
+                                (self.page + 1) * 32 < text.len(),
+                                egui::Button::new("Next"),
+                            )
                             .clicked()
                         {
                             self.page += 1;
@@ -390,7 +459,10 @@ mod tests {
         std::fs::write(&de, "1\n00:00:01,000 --> 00:00:02,000\nHallo").unwrap();
         std::fs::write(&ar, "1\n00:00:01,000 --> 00:00:02,000\nمرحبا").unwrap();
         app.downloads.record("a".into(), vec![de.clone()]);
-        app.downloads.pair = Some(PendingPair { tracks: pair.clone(), video: None });
+        app.downloads.pair = Some(PendingPair {
+            tracks: pair.clone(),
+            video: None,
+        });
         advance(&mut app, &ctx);
         assert_eq!(app.page, 0);
         app.downloads.errors.clear();
@@ -405,10 +477,13 @@ mod tests {
             .unwrap()
             .iter()
             .any(|line| line == "مرحبا"));
-        app.downloads.pair = Some(PendingPair { tracks: pair, video: None });
+        app.downloads.pair = Some(PendingPair {
+            tracks: pair,
+            video: None,
+        });
         advance(&mut app, &ctx);
         assert_eq!(app.page, 3);
-        assert_eq!(app.tools.editor_tracks(),(Some(&de),Some(&ar)));
+        assert_eq!(app.tools.editor_tracks(), (Some(&de), Some(&ar)));
         assert_eq!(app.recent.suggestion(), (Some(de), Some(ar)));
         std::fs::remove_dir_all(folder).unwrap();
     }
@@ -416,7 +491,8 @@ mod tests {
     fn history_round_trip_and_deleted_file() {
         let mut d = Downloads::default();
         let id = key(&row("AR", 1));
-        let path = std::env::temp_dir().join(format!("subloader-history-{}.srt", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("subloader-history-{}.srt", std::process::id()));
         std::fs::File::create_new(&path).unwrap();
         d.record(id.clone(), vec![path.clone()]);
         let json = serde_json::to_string(&d.history).unwrap();
@@ -494,7 +570,11 @@ pub(crate) fn page(app: &mut App, ui: &mut egui::Ui) {
             ui.horizontal_wrapped(|ui| {
                 crate::language_ui::badge(ui, &job.subtitle.language, 28.);
                 ui.label(&job.title);
-                ui.weak(if i == 0 && running { "Saving" } else { "Queued" });
+                ui.weak(if i == 0 && running {
+                    "Saving"
+                } else {
+                    "Queued"
+                });
                 if i == 0 && running && ui.button("Cancel").clicked() {
                     job.cancel.store(true, Ordering::Release);
                 }
@@ -532,7 +612,9 @@ pub(crate) fn page(app: &mut App, ui: &mut egui::Ui) {
         }
         pair = pack_picker(ui, &d.history);
         for r in &d.history {
-            let Some(first) = r.files.first() else { continue };
+            let Some(first) = r.files.first() else {
+                continue;
+            };
             ui.separator();
             ui.horizontal_wrapped(|ui| {
                 if !r.language.is_empty() {
@@ -551,7 +633,9 @@ pub(crate) fn page(app: &mut App, ui: &mut egui::Ui) {
                 if let Some(folder) = first.parent().filter(|p| p.is_absolute() && p.is_dir()) {
                     if ui.button("Open folder").clicked() {
                         #[cfg(windows)]
-                        let opened = std::process::Command::new("explorer.exe").arg(folder).spawn();
+                        let opened = std::process::Command::new("explorer.exe")
+                            .arg(folder)
+                            .spawn();
                         #[cfg(not(windows))]
                         let opened = std::process::Command::new("xdg-open").arg(folder).spawn();
                         if opened.is_err() {
@@ -567,8 +651,8 @@ pub(crate) fn page(app: &mut App, ui: &mut egui::Ui) {
     if let Some([a, b]) = pair {
         app.recent.select_pair(app.search_generation, a, b);
         match app.tools.open_recent_pair(&app.recent) {
-            Ok(())=>app.page=3,
-            Err(e)=>app.download_feedback=Feedback::Error(e),
+            Ok(()) => app.page = 3,
+            Err(e) => app.download_feedback = Feedback::Error(e),
         }
     }
     if let Some(id) = preview {
@@ -609,7 +693,10 @@ fn episodes(history: &History) -> Episodes {
             continue;
         }
         for file in &record.files {
-            if file.extension().is_none_or(|x| !x.eq_ignore_ascii_case("srt")) {
+            if file
+                .extension()
+                .is_none_or(|x| !x.eq_ignore_ascii_case("srt"))
+            {
                 continue;
             }
             let Some(name) = file.file_name().and_then(|n| n.to_str()) else {
@@ -629,7 +716,10 @@ fn episodes(history: &History) -> Episodes {
     groups.retain(|_, files| {
         files.sort();
         files.dedup();
-        files.first().zip(files.last()).is_some_and(|(a, b)| a.0 != b.0)
+        files
+            .first()
+            .zip(files.last())
+            .is_some_and(|(a, b)| a.0 != b.0)
     });
     groups
 }
@@ -722,7 +812,11 @@ fn shuffled_packs_preserve_choices_and_skip_unmatched_files() {
         record(
             "North (2025)",
             "DE",
-            &["North.S02E01.alt.de.srt", "North.S02E01.de.srt", "North.de.srt"],
+            &[
+                "North.S02E01.alt.de.srt",
+                "North.S02E01.de.srt",
+                "North.de.srt",
+            ],
         ),
     ]);
     let groups = episodes(&history);

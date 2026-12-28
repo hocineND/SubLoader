@@ -1,7 +1,7 @@
 use crate::icons::{self,Icon};
 use eframe::egui;
 use std::{path::PathBuf,io::{Read,Write},sync::mpsc::{self,Receiver}};
-use crate::{subtitle_text::{Cue,parse_srt},subtitle_encoding::{self,Encoding}};
+use crate::{subtitle_text::{Cue,parse_srt},subtitle_encoding::Encoding};
 mod dual;
 mod sync_panel;
 mod editor_session;
@@ -49,14 +49,20 @@ pub(crate) fn save_new(path:&std::path::Path,bytes:&[u8])->std::io::Result<()>{
     let result=file.write_all(bytes).and_then(|_|file.sync_all());
     drop(file);
     if result.is_err(){let _=std::fs::remove_file(path);}
+    else if crate::subtitle_formats::Format::from_path(path).is_ok() {
+        let _=crate::inventory::decode_subtitle(path,bytes,Encoding::Auto,None);
+    }
     result
 }
 enum Preview{Timing(Box<sync_panel::Inspection>),Transferred(String),Editor(Box<crate::editor_ui::Editor>,String),Semantic(PathBuf,Encoding,Box<crate::dual_subtitles::Review>),Compared(Option<PathBuf>,Vec<(PathBuf,usize,String)>),Merged(Box<crate::dual_subtitles::Review>,PairRequest),Synced(Vec<Cue>,crate::subtitle_sync::Estimate)}
 pub(crate) fn read_text(path:&PathBuf,encoding:Encoding)->Result<(String,Encoding),String>{
+    read_text_with_language(path,encoding,None)
+}
+pub(crate) fn read_text_with_language(path:&PathBuf,encoding:Encoding,lang:Option<&str>)->Result<(String,Encoding),String>{
     let mut bytes=Vec::new();
     std::fs::File::open(path).map_err(|e|e.to_string())?.take(4*1024*1024+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
     if bytes.len()>4*1024*1024{return Err("Subtitle exceeds 4 MiB".into());}
-    subtitle_encoding::decode(&bytes,encoding)
+    crate::inventory::decode_subtitle(path,&bytes,encoding,lang).map(|(text,info)|(text,info.encoding))
 }
 fn read(path:&PathBuf,encoding:Encoding)->Result<Vec<Cue>,String>{
     if crate::subtitle_formats::Format::from_path(path)?!=crate::subtitle_formats::Format::Srt{return Err("This tool requires an SRT file.".into());}

@@ -64,10 +64,19 @@ impl Source {
         }
     }
 
+    #[cfg(test)]
     fn cues(self, encoding: Encoding) -> Result<Arc<[Cue]>, String> {
+        self.cues_language(encoding, None)
+    }
+    fn cues_language(
+        self,
+        encoding: Encoding,
+        language: Option<&str>,
+    ) -> Result<Arc<[Cue]>, String> {
         let cues = match self {
             Self::File(path) => {
-                let (text, _) = crate::tools_ui::read_text(&path, encoding)?;
+                let (text, _) =
+                    crate::tools_ui::read_text_with_language(&path, encoding, language)?;
                 Arc::from(parse_srt(&text)?)
             }
             Self::Editor { cues, .. } => cues,
@@ -616,11 +625,12 @@ impl Translation {
                     let engine = engine.unwrap();
                     let bilingual = self.bilingual;
                     let encoding = self.encoding;
+                    let lang = SOURCES.get(self.from).copied();
                     let (tx, rx) = mpsc::channel();
                     self.pending = Some(rx);
                     let ctx = ui.ctx().clone();
                     std::thread::spawn(move || {
-                        let result = source.cues(encoding).and_then(|original| {
+                        let result = source.cues_language(encoding, lang).and_then(|original| {
                             let output =
                                 run(original.clone(), engine, bilingual, cancel, progress)?;
                             Ok((original, output))

@@ -22,7 +22,7 @@ test("SRT UTF-8/16 LE and BE BOMs preserve German and Arabic text", async () => 
     });
   }
   const bytes = Buffer.from(mixed,"utf16le").swap16();
-  await assert.rejects(readSubtitle(file("track.srt",bytes)),/UTF-16/);
+  assert.equal((await readSubtitle(file("track.srt",bytes))).encoding,"utf-16be");
   assert.equal((await readSubtitle(file("track.srt",bytes),"utf-16be")).cues[0][2],"Grüße, مرحبا");
 });
 
@@ -37,6 +37,7 @@ test("legacy Arabic and Western encodings use word evidence and allow a manual o
   });
   assert.equal((await readSubtitle(arabic,"windows-1252")).encoding,"windows-1252");
   assert.equal((await readSubtitle(file("pl.srt",raw([0xa3,0xf3,0x64,0x9f])),"windows-1250")).cues[0][2],"Łódź");
+  assert.equal((await readSubtitle(file("Film__pol.srt",raw([0xa3,0xf3,0x64,0x9f])))).cues[0][2],"Łódź");
   await assert.rejects(readSubtitle(arabic,"utf-8"),/Invalid utf-8/);
   await assert.rejects(readSubtitle(arabic,"not-a-codepage"),/Unsupported/);
 });

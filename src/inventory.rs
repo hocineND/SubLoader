@@ -68,6 +68,10 @@ struct Entry {
     derived_from: String,
     timing_reference: String,
     sync_history: Vec<String>,
+    encoding: Option<crate::subtitle_encoding::Detected>,
+    encoding_issue: String,
+    encoding_version: u8,
+    source_encoding: Option<crate::subtitle_encoding::Detected>,
 }
 type Store = HashMap<PathBuf, Entry>;
 static LOCK: Mutex<()> = Mutex::new(());
@@ -291,18 +295,68 @@ fn inspect(entry: &mut Entry, path: &Path) {
         && entry.modified == modified
         && entry.size == m.len()
         && !entry.hash.is_empty()
+        && entry.encoding_version == 1
     {
         return;
     }
     let Some(data) = read(path, 8 * 1024 * 1024) else {
         entry.hash.clear();
         entry.facts.clear();
+        entry.encoding = None;
+        entry.encoding_version = 0;
+        entry.encoding_issue.clear();
         return;
     };
-    entry.hash = format!("{:x}", Sha256::digest(&data));
-    entry.size = m.len();
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let hint = language_hint(entry, &name, None);
+    let hash = format!("{:x}", Sha256::digest(&data));
+    let mode = remembered_mode(entry, &hash, crate::subtitle_encoding::Encoding::Auto);
+    let decoded = crate::subtitle_encoding::detect(&data, mode, hint.as_deref());
+    update_decoding(entry, path, hash, m.len(), modified, &decoded);
+}
+fn language_hint(entry: &Entry, name: &str, explicit: Option<&str>) -> Option<String> {
+    [
+        entry.overrides.get("Language").map(String::as_str),
+        explicit,
+        (!entry.language.is_empty()).then_some(entry.language.as_str()),
+        language::code(&entry.origin.note.lang),
+        member_language(&entry.origin.member),
+        member_language(name),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(language::code)
+    .map(str::to_owned)
+}
+fn remembered_mode(
+    entry: &Entry,
+    hash: &str,
+    mode: crate::subtitle_encoding::Encoding,
+) -> crate::subtitle_encoding::Encoding {
+    use crate::subtitle_encoding::{Encoding, Method};
+    if mode == Encoding::Auto && entry.hash == hash {
+        if let Some(info) = entry.encoding.filter(|e| e.method == Method::Manual) {
+            return info.encoding;
+        }
+    }
+    mode
+}
+fn update_decoding(
+    entry: &mut Entry,
+    path: &Path,
+    hash: String,
+    size: u64,
+    modified: u64,
+    decoded: &Result<(String, crate::subtitle_encoding::Detected), String>,
+) {
+    entry.hash = hash;
+    entry.size = size;
     entry.modified = modified;
-    let text = String::from_utf8_lossy(&data);
+    entry.encoding_version = 1;
+    entry.encoding = decoded.as_ref().ok().map(|(_, i)| *i);
+    entry.encoding_issue = decoded.as_ref().err().cloned().unwrap_or_default();
+    entry.facts.clear();
+    let Ok((text, _)) = decoded else { return };
     let mut flags = Vec::new();
     if text.contains("{\\an") {
         flags.push("Positioned".to_owned())
@@ -366,6 +420,69 @@ fn inspect(entry: &mut Entry, path: &Path) {
         }
     }
     entry.facts = flags.join(" · ");
+}
+/// Decode exactly the bytes opened by the caller, using the existing per-file
+/// record. A manual selection is reusable only for the same SHA-256; editing
+/// or replacing the file causes a fresh detection.
+pub(crate) fn decode_subtitle(
+    path: &Path,
+    bytes: &[u8],
+    mode: crate::subtitle_encoding::Encoding,
+    hint: Option<&str>,
+) -> Result<(String, crate::subtitle_encoding::Detected), String> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let hash = format!("{:x}", Sha256::digest(bytes));
+    let decode = |r: &Entry| {
+        let lang = language_hint(r, &name, hint);
+        crate::subtitle_encoding::detect(bytes, remembered_mode(r, &hash, mode), lang.as_deref())
+    };
+    let Ok(_guard) = LOCK.lock() else {
+        return decode(&Entry::default());
+    };
+    let Ok(mut db) = load() else {
+        return decode(&Entry::default());
+    };
+    let mut r = db.get(path).cloned().unwrap_or_default();
+    let result = decode(&r);
+    // Keep an existing valid selection if an attempted alternate fails.
+    if result.is_err() && mode != crate::subtitle_encoding::Encoding::Auto {
+        return result;
+    }
+    let next = result.as_ref().ok().map(|(_, i)| *i);
+    let issue = result
+        .as_ref()
+        .err()
+        .map(String::as_str)
+        .unwrap_or_default();
+    if r.hash != hash || r.encoding_version != 1 || r.encoding != next || r.encoding_issue != issue
+    {
+        let modified = path
+            .metadata()
+            .ok()
+            .filter(|m| m.len() == bytes.len() as u64)
+            .and_then(|m| m.modified().ok())
+            .map(ms)
+            .unwrap_or(0);
+        update_decoding(&mut r, path, hash, bytes.len() as u64, modified, &result);
+        if r.added == 0 {
+            r.added = ms(SystemTime::now());
+        }
+        db.insert(path.to_owned(), r);
+        // Reading must still work when config is unavailable/read-only.
+        let _ = store(&db);
+    }
+    result
+}
+pub(crate) fn forget_encoding(path: &Path) -> Result<(), String> {
+    let _guard = LOCK.lock().map_err(|_| "Index busy")?;
+    let mut db = load()?;
+    if let Some(r) = db.get_mut(path) {
+        r.encoding = None;
+        r.encoding_version = 0;
+        r.encoding_issue.clear();
+        store(&db)?;
+    }
+    Ok(())
 }
 pub fn capture(
     title: &str,
@@ -573,6 +690,21 @@ fn properties_from(p: &Path, r: &Entry) -> crate::metadata::Properties {
     {
         m.add("Language", v, Content);
     }
+    if let Some(info) = r.encoding {
+        let evidence = if info.method == crate::subtitle_encoding::Method::Manual {
+            User
+        } else {
+            Content
+        };
+        m.add("Encoding", info.encoding.label(), evidence);
+        m.add("Encoding evidence", info.method.label(), evidence);
+    } else if !r.encoding_issue.is_empty() {
+        m.add("Encoding", "Needs selection", Content);
+        m.add("Encoding issue", &r.encoding_issue, Content);
+    }
+    if let Some(info) = r.source_encoding {
+        m.add("Original encoding", info.encoding.label(), Content);
+    }
     m.add("Content analysis", &r.facts, Content);
     m.add("SHA-256", &r.hash, Content);
     m.add("Derived from", &r.derived_from, Content);
@@ -587,9 +719,6 @@ fn properties_from(p: &Path, r: &Entry) -> crate::metadata::Properties {
     m
 }
 fn prepare_record(p: &Path, mut r: Entry) -> Entry {
-    if crate::extension_registry::ordinary(p, false).is_ok() {
-        inspect(&mut r, p);
-    }
     if r.origin.note.file.is_empty() {
         let mut notes = Vec::new();
         if let Some(dir) = p.parent() {
@@ -613,6 +742,9 @@ fn prepare_record(p: &Path, mut r: Entry) -> Entry {
             r.origin.note = n;
         }
     }
+    if crate::extension_registry::ordinary(p, false).is_ok() {
+        inspect(&mut r, p);
+    }
     r
 }
 pub fn properties(p: &Path) -> crate::metadata::Properties {
@@ -625,7 +757,13 @@ pub fn properties(p: &Path) -> crate::metadata::Properties {
     };
     let existing = db.get(p).cloned().unwrap_or_default();
     let mut r = prepare_record(p, existing.clone());
-    if !r.hash.is_empty() && (existing.hash != r.hash || existing.added == 0) {
+    if !r.hash.is_empty()
+        && (existing.hash != r.hash
+            || existing.added == 0
+            || existing.encoding_version != r.encoding_version
+            || existing.encoding != r.encoding
+            || existing.encoding_issue != r.encoding_issue)
+    {
         if r.added == 0 {
             r.added = ms(SystemTime::now());
         }
@@ -670,6 +808,9 @@ pub fn correct(p: &Path, mut values: BTreeMap<String, String>) -> Result<(), Str
     let mut r = prepare_record(p, db.remove(p).unwrap_or_default());
     if r.added == 0 {
         r.added = ms(SystemTime::now());
+    }
+    if r.overrides.get("Language") != values.get("Language") {
+        r.encoding_version = 0;
     }
     r.overrides = values;
     db.insert(p.into(), r);
@@ -721,6 +862,10 @@ pub fn inherit(
     if r.sync_history.len() > 32 {
         r.sync_history.drain(..r.sync_history.len() - 32);
     }
+    r.source_encoding = r.source_encoding.or(r.encoding);
+    r.encoding = None;
+    r.encoding_version = 0;
+    r.encoding_issue.clear();
     r.hash.clear();
     r.modified = 0;
     r.alias.clear();
@@ -785,9 +930,25 @@ impl Index {
             }
         }
         for (p, r) in self.updates {
-            if db.get(&p).map(|r| (r.added, &r.overrides, &r.hash))
-                == self.data.get(&p).map(|r| (r.added, &r.overrides, &r.hash))
-            {
+            if db.get(&p).map(|r| {
+                (
+                    r.added,
+                    &r.overrides,
+                    &r.hash,
+                    r.encoding,
+                    r.encoding_version,
+                    &r.encoding_issue,
+                )
+            }) == self.data.get(&p).map(|r| {
+                (
+                    r.added,
+                    &r.overrides,
+                    &r.hash,
+                    r.encoding,
+                    r.encoding_version,
+                    &r.encoding_issue,
+                )
+            }) {
                 db.insert(p, r);
             }
         }
@@ -803,6 +964,15 @@ impl Index {
         seen: &mut HashMap<String, PathBuf>,
     ) -> SystemTime {
         let mut r = self.data.get(p).cloned().unwrap_or_default();
+        let name = p.file_name().unwrap_or_default().to_string_lossy();
+        if let Some(n) = matching_note(notes, &name) {
+            r.origin.note = n;
+        }
+        if r.language.is_empty() && !h.language.is_empty() {
+            r.language = language::code(&h.language)
+                .unwrap_or(&h.language)
+                .to_owned();
+        }
         inspect(&mut r, p);
         if let Some(lost) = self
             .lost
@@ -1101,6 +1271,9 @@ impl Index {
                     .collect::<Vec<_>>()
             })
             .collect();
+        if let Some(enc) = properties.get("Encoding") {
+            info.insert(0, format!("Encoding · {enc}"));
+        }
         if let Some(fps) = properties.fps() {
             info.insert(0, format!("FPS · {fps}"));
         }
@@ -1123,6 +1296,75 @@ impl Index {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn encoding_metadata_retains_manual_choice_only_for_identical_bytes() {
+        use crate::subtitle_encoding::{Detected, Encoding, Method};
+        let path = Path::new("Film__ger.srt");
+        let text = b"1\n00:00:01,000 --> 00:00:02,000\nGr\xfc\xdfe!\n";
+        let hash = format!("{:x}", Sha256::digest(text));
+        let detected = crate::subtitle_encoding::detect(text, Encoding::Windows1252, Some("DE"));
+        let mut r = Entry::default();
+        update_decoding(&mut r, path, hash.clone(), text.len() as u64, 1, &detected);
+        let record = r.encoding.unwrap();
+        assert_eq!(
+            record,
+            Detected {
+                encoding: Encoding::Windows1252,
+                method: Method::Manual
+            }
+        );
+        let p = properties_from(path, &r);
+        assert_eq!(p.get("Encoding"), Some("Windows-1252 (Western Europe)"));
+        assert_eq!(p.get("Encoding evidence"), Some("Manually selected"));
+        assert_eq!(
+            remembered_mode(&r, &hash, Encoding::Auto),
+            Encoding::Windows1252
+        );
+        assert_eq!(
+            remembered_mode(&r, "new content", Encoding::Auto),
+            Encoding::Auto
+        );
+        let utf8 = b"1\n00:00:01,000 --> 00:00:02,000\nHello!\n";
+        let result = crate::subtitle_encoding::detect(utf8, Encoding::Auto, None);
+        r.source_encoding = r.encoding;
+        update_decoding(
+            &mut r,
+            path,
+            format!("{:x}", Sha256::digest(utf8)),
+            utf8.len() as u64,
+            2,
+            &result,
+        );
+        let p = properties_from(path, &r);
+        assert_eq!(p.get("Encoding"), Some("UTF-8"));
+        assert_eq!(
+            p.get("Original encoding"),
+            Some("Windows-1252 (Western Europe)")
+        );
+        assert_eq!(
+            serde_json::from_str::<Entry>(&serde_json::to_string(&r).unwrap())
+                .unwrap()
+                .encoding,
+            r.encoding
+        );
+    }
+    #[test]
+    fn actual_user_fixture_uses_shared_path_and_records_encoding_if_supplied() {
+        let Some(p) = std::env::var_os("SUBLOADER_ENCODING_TEST_FILE").map(PathBuf::from) else {
+            return;
+        };
+        let bytes = fs::read(&p).unwrap();
+        let (text, encoding) =
+            crate::tools_ui::read_text(&p, crate::subtitle_encoding::Encoding::Auto).unwrap();
+        assert_eq!(encoding, crate::subtitle_encoding::Encoding::Windows1252);
+        assert_eq!(crate::subtitle_text::parse_srt(&text).unwrap().len(), 1112);
+        let metadata = properties(&p);
+        assert_eq!(
+            metadata.get("Encoding"),
+            Some("Windows-1252 (Western Europe)")
+        );
+        assert_eq!(fs::read(&p).unwrap(), bytes);
+    }
     #[test]
     fn properties_merge_zip_provider_filename_and_corrections() {
         let p = Path::new("renamed.srt");

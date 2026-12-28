@@ -87,13 +87,33 @@ fn tag(raw: &str) -> Option<(usize, Option<[u8; 3]>, bool)> {
         "i" => 1,
         "u" => 2,
         "font" if s.starts_with('/') => 3,
+        "font/" => return Some((3, None, true)),
         _ => {
-            let arg = s.strip_prefix("font ")?;
-            let (field, value) = arg.split_once('=')?;
-            if field.trim() != "color" {
+            let mut args = s.strip_prefix("font ")?.trim();
+            let mut found = false;
+            while !args.is_empty() {
+                let (field, rest) = args.split_once('=')?;
+                let rest = rest.trim_start();
+                let (value, remain) = if rest.starts_with(['"', '\'']) {
+                    let quote = rest.chars().next()?;
+                    let end = rest[1..].find(quote)? + 1;
+                    (&rest[1..end], rest[end + 1..].trim_start())
+                } else {
+                    let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+                    (&rest[..end], rest[end..].trim_start())
+                };
+                match field.trim() {
+                    "color" => color = Some(rgb(value)?),
+                    "face" if !value.is_empty() => {}
+                    "size" if value.parse::<i32>().is_ok() => {}
+                    _ => return None,
+                }
+                found = true;
+                args = remain;
+            }
+            if !found {
                 return None;
             }
-            color = Some(rgb(value)?);
             3
         }
     };
@@ -234,7 +254,7 @@ impl Cue {
                             if close {
                                 colors.pop().is_some()
                             } else {
-                                colors.push(rgb.unwrap());
+                                colors.push(rgb.or_else(|| colors.last().copied().flatten()));
                                 true
                             }
                         } else if close && depth[key] == 0 {
@@ -262,7 +282,7 @@ impl Cue {
                     bold: depth[0] > 0,
                     italic: depth[1] > 0,
                     underline: depth[2] > 0,
-                    color: colors.last().copied(),
+                    color: colors.last().copied().flatten(),
                 },
             });
             i += 1;
@@ -776,6 +796,20 @@ mod tests {
         assert_eq!(plain(&b), input);
         assert_eq!(plain("<B>Hallo</B> <3"), "Hallo <3");
         assert_eq!(plain("2 < 5 > 1"), "2 < 5 > 1");
+        assert_eq!(plain(r#"<font face="Arial">مرحبا</font>"#), "مرحبا");
+        assert_eq!(
+            plain(r#"<font face="Arial" size="20">Hallo<font/>"#),
+            "Hallo"
+        );
+        assert_eq!(
+            plain(r#"<font unknown="x">Hallo</font>"#),
+            r#"<font unknown="x">Hallo</font>"#
+        );
+        assert!(
+            speaker_style(r##"<font color="#ff0000"><font face="Arial">Hi</font></font>"##)
+                .0
+                .is_some()
+        );
     }
 
     #[test]

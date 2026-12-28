@@ -359,6 +359,12 @@ impl Properties {
     }
     pub fn correction_form(&mut self, ui: &mut eframe::egui::Ui) -> bool {
         let mut changed = false;
+        if self.path.is_file() && ui.button("Redetect file encoding").on_hover_text("Forget a manually saved encoding for this file. Reopen or preview it to change the decoded dialogue.").clicked() {
+            match crate::inventory::forget_encoding(&self.path) {
+                Ok(()) => { *self=crate::inventory::properties(&self.path); changed=true; }
+                Err(e) => { ui.label(e); }
+            }
+        }
         ui.collapsing("Correct metadata", |ui| {
             let error_id = ui.id().with(("metadata-error",&self.path));
             let mut draft = ui.data_mut(|d| d.get_temp::<BTreeMap<String,String>>(ui.id().with(&self.path))).unwrap_or_else(|| self.overrides.clone());

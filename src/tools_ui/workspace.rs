@@ -1,7 +1,7 @@
 //! All local files enter the same workspace. Validate both halves of a drop
 //! before changing either track or releasing a running transport.
 use super::{
-    editor_session::{filename, read_track, same_file},
+    editor_session::{filename, read_track_language, same_file},
     read_text, save_new, Tools,
 };
 use crate::{editor_ui::Editor, recent_tracks::RecentTracks, subtitle_formats::Format};
@@ -49,8 +49,9 @@ impl Tools {
         }
         let code = |p: &PathBuf| recent.language(p).unwrap_or_default().to_owned();
         // Keep explicit track order. Only unordered OS drops infer German/Arabic roles.
-        let first = read_track(&a, self.encoding).map_err(|e| format!("{} · {e}", filename(&a)))?;
-        let second = read_track(&b, self.secondary_encoding)
+        let first = read_track_language(&a, self.encoding, Some(&code(&a)))
+            .map_err(|e| format!("{} · {e}", filename(&a)))?;
+        let second = read_track_language(&b, self.secondary_encoding, Some(&code(&b)))
             .map_err(|e| format!("{} · {e}", filename(&b)))?;
         if second.is_empty() {
             return Err("The reference file has no cues.".into());
@@ -165,7 +166,15 @@ impl Tools {
             return Err("Keep the original file extension.".into());
         }
         save_new(&out, text.as_bytes()).map_err(|e| e.to_string())?;
-        Ok(format!("{} → UTF-8 · {}", encoding.label(), filename(&out)))
+        let notice = crate::inventory::inherit(path, &out, None, &[], false, None)
+            .err()
+            .map(|e| format!(" · Metadata unavailable: {e}"))
+            .unwrap_or_default();
+        Ok(format!(
+            "{} → UTF-8 · {}",
+            encoding.label(),
+            format!("{}{notice}", filename(&out))
+        ))
     }
     fn import_body(&mut self, ui: &mut egui::Ui) {
         ui.weak("These settings apply when you open a file. The current dialogue stays unchanged.");

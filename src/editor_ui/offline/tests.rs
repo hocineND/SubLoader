@@ -596,3 +596,14 @@ fn reviewed_music_classification_is_undoable_without_changing_text() {
     assert_eq!(e.sdh_kind(true, 0), before);
     assert_eq!(e.cues, a);
 }
+
+#[test]
+fn formatting_tags_do_not_inflate_reading_speed_or_speaker_count() {
+    let source = [
+        c(1000, 2000, r#"<font face="Arial">- Hallo.</font>"#),
+        c(2000, 3000, "Danke."),
+    ];
+    let other = [c(1000, 2000, "- مرحبا."), c(2000, 3000, "شكرا.")];
+    assert_eq!(check_parts(&source, &other), None);
+    assert_eq!(source[0].text, r#"<font face="Arial">- Hallo.</font>"#);
+}

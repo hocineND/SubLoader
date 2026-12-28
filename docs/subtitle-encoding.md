@@ -1,0 +1,15 @@
+# Subtitle encoding detection and local metadata
+
+The desktop now uses a single decoding service for Downloads preview, Library inspection, Editor (both tracks), timing and validation utilities, Smart Sync, translation and file conversion. The browser companion uses the same Unicode-first policy and a comparable legacy-text scoring method in its shared importer; it does not share the desktop inventory.
+
+1. Recognize Unicode BOMs, check valid UTF-8, and recognize UTF-16 LE/BE without a BOM from the NUL-byte pattern in subtitle timestamps.
+2. If the bytes are not valid UTF-8, evaluate strict candidate code pages: Windows-1252, Windows-1250, ISO-8859-2, Windows-1256, Windows-1251, Windows-1253 and Windows-1255. Script and word evidence, explicit subtitle language, and known filename suffixes guide selection. More legacy and East Asian encodings are available manually in the encoding menu. No replacement bytes are introduced. A Unicode BOM cannot be overridden by a conflicting code page.
+3. Identical decoded text from multiple code pages is compatible, not proof of the exact historical code page. A close contest with different text or a file without enough evidence is left for manual selection. Unsupported binary/UTF-32 files are not treated as text.
+4. Save the detected encoding and method (BOM, valid UTF-8, UTF-16 pattern, probable/compatible legacy, or manual) in the existing local subtitle metadata index. Old entries are analyzed again on access. A manual selection is reused in Auto for the same file hash, never assumed for replaced bytes. Use Redetect in Downloads preview or Subtitle properties to clear that decision. Preview exposes the actual decoded encoding.
+5. The source file and all timestamps are untouched. New editor/utility/translation exports are UTF-8; their own encoding is recorded in the index. Derived editor copies can retain their original encoding as provenance. Browser imports report the actual encoding for the current import; they do not persist filenames in the browser's folder-link database.
+
+This is a local heuristic, not a universal language/encoding identifier; it cannot recover bytes already corrupted upstream. Existing text containing literal replacement glyphs remains source text. The German Dune user fixture was verified locally, including all parsed cues, without committing its contents. Synthetic fixtures cover Unicode, Western European, Arabic and Polish encodings and conflicting BOMs.
+
+## Smart Sync review
+
+Display font-face/size tags as formatting, rather than visible words. Reading-speed and speaker/turn checks ignore those tags, while stored subtitle text remains intact. The contextual review panel shows the actual proposed cue, even before accepting it, rather than relabeling the unchanged fitted baseline as the proposal. This does not relax semantic matching thresholds or force uncertain splits/merges. The exact two files from the reported 283-review screenshot are needed to measure and safely tune that count.

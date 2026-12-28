@@ -1356,16 +1356,31 @@ impl Editor {
                     ui.label(class.label());
                 }
                 ui.label(&p.summary);
+                let changed=review.rows.iter().filter(|r| r.output(&self.cues)!=&self.cues[r.main.clone()]).count();
+                let pending=review.rows.iter().filter(|r|r.state==super::offline::Status::Review&&!r.decided).count();
+                ui.weak(format!("{changed} timing/text changes selected · {pending} uncertain matches to review"));
                 for (name, cues) in [
                     ("Editable", &self.cues[row.main.clone()]),
                     (
                         "Reference",
                         &self.reference.as_ref().unwrap().1[row.other.clone()],
                     ),
-                    ("Proposed", row.output(&self.cues)),
+                    (
+                        "Proposed",
+                        if row.after.is_empty() {
+                            row.output(&self.cues)
+                        } else {
+                            &row.after
+                        },
+                    ),
                 ] {
                     ui.separator();
                     ui.strong(name);
+                    if name == "Proposed" && !row.accept && !row.after.is_empty() {
+                        ui.weak("Not applied — Accept to use this proposal.");
+                    } else if name == "Proposed" && row.after.is_empty() {
+                        ui.weak("No safe automatic change. The fitted timing is kept.");
+                    }
                     if cues.is_empty() {
                         ui.weak("—");
                     }
@@ -1375,7 +1390,11 @@ impl Editor {
                             format_time(c.start_ms),
                             format_time(c.end_ms)
                         ));
-                        crate::subtitle_display::show(ui, &c.text, false);
+                        crate::subtitle_display::show(
+                            ui,
+                            &super::formatting::plain(&c.text),
+                            false,
+                        );
                     }
                 }
             });

@@ -25,7 +25,33 @@ jobs:
       - run: cargo generate-lockfile
       - name: Audit resolved dependencies
         run: cargo install cargo-audit --locked
-      - run: cargo audit --file Cargo.lock
+      - name: Audit the complete lockfile
+        id: audit
+        run: cargo audit --file Cargo.lock
+      - name: Trace zbus dependencies after an audit failure
+        if: failure() && steps.audit.outcome == 'failure'
+        shell: pwsh
+        run: |
+          $target = (rustc -vV | Select-String '^host: ').Line -replace '^host: ', ''
+          if ($target -notmatch 'windows') { throw 'Cannot identify Windows host' }
+          $metadata = cargo metadata --format-version 1 --locked --filter-platform $target
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve host dependency graph' }
+          $graph = ($metadata -join "`n") | ConvertFrom-Json -AsHashtable -Depth 100
+          if (!$graph.resolve.nodes.Count) { throw 'Missing resolved packages' }
+          $resolved = $graph.resolve.nodes | ForEach-Object { $_.id }
+          $matchesForHost = @($graph.packages | Where-Object {
+            $_.name -eq 'zbus' -and $_.id -in $resolved
+          })
+          if ($matchesForHost.Count) {
+            foreach ($package in $matchesForHost) {
+              cargo tree --locked --target $target --invert "zbus@$($package.version)"
+            }
+          } else {
+            Write-Host "No zbus in the resolved $target graph. The full audit still applies."
+          }
+          if (Select-String -Quiet -Path Cargo.lock -Pattern '^name = "zbus"$') {
+            cargo tree --locked --target all --invert zbus
+          }
       - run: cargo check --locked --all-targets
       - run: cargo test --locked
       - if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.executable) || (github.event_name == 'push' && (github.ref == 'refs/heads/feature/v0.9.0-extensions' || contains(github.event.head_commit.message, '[test-exe]')))

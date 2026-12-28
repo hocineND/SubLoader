@@ -27,12 +27,16 @@ Publication remains on hold pending the [Defender investigation and security rev
 
 ## 1.0.2 — Automatic bilingual pairing and smarter synchronization
 
-On the development branch, [Save both](user-flows.md#combine-two-tracks) can suggest a unique release match from filenames. **Dual subtitles** can align nearby cue boundaries and show intervals missing one track. Release names alone cannot confirm synchronization. Extend this workflow to larger selections and releases with timing differences.
+On `dev`, [Save both](user-flows.md#combine-two-tracks) suggests a unique release match from filenames. **Dual subtitles** checks the downloaded files locally. The checked items below describe implementation on this branch. Windows playback verification remains open.
 
+- [x] Align nearby cue boundaries, measure timing overlap across the whole file and let users browse intervals with only one track.
+- [x] Preview and undo a consistent timing offset supported across the beginning, middle and end. Keep unmatched dialogue and original files intact.
+- [x] Reverse separate ASS positions without changing the timing reference.
 - [ ] Match the chosen languages by title and edition. Use the movie year or the series season and episode when available. Handle downloads in any order and files extracted from season packs.
-- [ ] Flag ambiguous matches and conflicting episode numbers. Let the user pick a different pair, swap tracks or leave a file unmatched.
-- [ ] Preview suggested timing corrections, including constant offsets and gradual drift. Keep changes optional and preserve unmatched dialogue and original files.
-- [ ] Allow users to swap ASS placement while keeping the timing reference fixed. Test multiline dialogue, unmatched cues and split lines using the [German and Arabic samples](acceptance-tests.md) and [Bazarr+ edge cases](audits/bazarr-plus.md#reproduced-edge-cases).
+- [x] Warn when two local filenames identify different episodes and withhold shift suggestions for that pair.
+- [ ] Resolve ambiguous matches across season packs. Let the user pick a different pair or leave a file unmatched.
+- [ ] Distinguish gradual drift from an inserted scene and preview optional drift correction for bilingual pairs.
+- [ ] Verify playback of multiline dialogue, unmatched cues and split lines in compatible players using the [German and Arabic samples](acceptance-tests.md) and [Bazarr+ edge cases](audits/bazarr-plus.md#reproduced-edge-cases).
 
 **Acceptance test.** Shuffle German and Arabic files for two episodes, omit one translation and add a same-title film. Suggest only the complete episode pair. Preview the correction against known timestamps, then compare the export with the source files.
 

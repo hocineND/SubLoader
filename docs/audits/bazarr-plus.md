@@ -4,7 +4,7 @@ This [historical review](https://github.com/hocineND/SubLoader/blob/6e02959c6145
 
 ## What has changed in SubLoader
 
-[Dual subtitles](../user-flows.md#combine-two-tracks) now offers a comparison view, a filter for intervals with only one track, a default tolerance of 200 ms and separate ASS positions. Swapping the two tracks also changes the timing reference. The option to change placement independently remains a design proposal.
+On `dev`, [Dual subtitles](../user-flows.md#combine-two-tracks) compares both timelines across the full file, flags intervals with just one track and offers a reversible shift when the same delay is supported throughout. The default boundary tolerance is 200 ms. **Swap tracks** changes the timing reference. **ASS · reversed** changes placement alone.
 
 **Save both** uses release metadata. Dialogue comparison and drift estimation for bilingual pairs remain on the [roadmap](../roadmap.md). Use the [German and Arabic example](../acceptance-tests.md) to check that a timing correction keeps unmatched text.
 

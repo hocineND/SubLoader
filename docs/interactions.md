@@ -14,6 +14,17 @@
 | Filter releases | Narrows the current list locally. | Clear the field. Check the source, language and episode filters too. |
 | Save or Save both | Uses the default destination or prompts for a folder. A pair shares one destination. | Check the status for the failed language before retrying. Completed files stay on disk. |
 
+## Dual subtitles
+
+Open [Dual subtitles](user-flows.md#combine-two-tracks) with Ctrl+7. Once both SRTs are selected, the preview starts automatically.
+
+| Action | What changes | How to recover |
+| --- | --- | --- |
+| One track only | Shows every interval with just one track, 32 per page. Exports still include both tracks in full. | Select the filter again. |
+| Preview shift | Applies the suggested delay or advance to the bottom track in the preview and subsequent exports. | Choose **Undo shift** before exporting to restore the previous timing. |
+| Swap tracks | Changes the timing reference and regenerates the preview. | Swap again. To change only the screen positions, choose **ASS · reversed**. |
+| Options | Changes tolerance or encoding. | Choose **Generate preview** to apply the new settings. Use zero tolerance and leave shifts off for original timing. |
+
 ## Subtitle tools
 
 Open **Tools** with Ctrl+3. Use **Dual subtitles** with Ctrl+7 for a two-language merge.

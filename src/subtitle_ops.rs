@@ -76,45 +76,113 @@ fn nearby_boundary(sorted: &[&Cue], cue: &Cue, start: bool, tolerance: u64) -> O
     if ambiguous { None } else { best.map(|(_, value)| value) }
 }
 
+#[cfg(test)]
+fn merge(top: &[Cue], bottom: &[Cue]) -> Result<Vec<Cue>, String> {
+    Ok(merge_tracks(top, bottom)?.cues)
+}
+
+// Keep the exact UTF-8 boundary of the top track in each combined cue.
+// Either source can itself contain line breaks. Avoid duplicating all text for comparison.
+#[derive(Debug)]
+pub(crate) struct Merged {
+    pub cues: Vec<Cue>,
+    top_bytes: Vec<usize>,
+}
+
+impl Merged {
+    pub fn lines(&self, index: usize) -> (&str, &str) {
+        let (top, rest) = self.cues[index].text.split_at(self.top_bytes[index]);
+        let bottom = if top.is_empty() {
+            rest
+        } else {
+            rest.strip_prefix('\n').unwrap_or(rest)
+        };
+        (top, bottom)
+    }
+}
+
 // Sweep cue boundaries: preserve both tracks, including unmatched intervals.
-pub(crate) fn merge(top:&[Cue],bottom:&[Cue])->Result<Vec<Cue>,String>{
-    const MAX_OUTPUT_BYTES:usize=16*1024*1024;
-    let mut output_bytes=0usize;
-    let mut work=0usize;
-    let mut events:BTreeMap<u64,Vec<(bool,bool,usize)>>=BTreeMap::new();
-    for (second,track) in [(false,top),(true,bottom)]{
-        for (i,c) in track.iter().enumerate(){
-            if c.end_ms<=c.start_ms{return Err("Merge requires positive-duration cues.".into());}
-            events.entry(c.start_ms).or_default().push((second,true,i));
-            events.entry(c.end_ms).or_default().push((second,false,i));
+pub(crate) fn merge_tracks(top: &[Cue], bottom: &[Cue]) -> Result<Merged, String> {
+    const MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
+    let mut output_bytes = 0usize;
+    let mut work = 0usize;
+    let mut events: BTreeMap<u64, Vec<(bool, bool, usize)>> = BTreeMap::new();
+    for (second, track) in [(false, top), (true, bottom)] {
+        for (i, c) in track.iter().enumerate() {
+            if c.end_ms <= c.start_ms {
+                return Err("Merge requires positive-duration cues.".into());
+            }
+            events.entry(c.start_ms).or_default().push((second, true, i));
+            events.entry(c.end_ms).or_default().push((second, false, i));
         }
     }
-    let mut active=[BTreeSet::<usize>::new(),BTreeSet::<usize>::new()];
-    let mut previous=None;
-    let mut out:Vec<Cue>=Vec::new();
-    for (time,changes) in events{
-        if let Some(start)=previous{
-            if start<time&&(!active[0].is_empty()||!active[1].is_empty()){
-                let count=active[0].len()+active[1].len();
-                work=work.saturating_add(count);
-                if count>256||work>2_000_000{return Err("Too many overlapping cues for a safe merge.".into());}
-                let bytes=active[0].iter().map(|&i|top[i].text.len()).chain(active[1].iter().map(|&i|bottom[i].text.len())).fold(count.saturating_sub(1),usize::saturating_add);
-                if bytes>MAX_OUTPUT_BYTES.saturating_sub(output_bytes){return Err("Merged subtitle exceeds the 16 MiB text limit.".into());}
-                if bytes>64*1024{return Err("Merged cue exceeds 64 KiB.".into());}
-                let text=active[0].iter().map(|&i|top[i].text.as_str()).chain(active[1].iter().map(|&i|bottom[i].text.as_str())).collect::<Vec<_>>().join("\n");
-                if let Some(last)=out.last_mut(){
-                    if last.end_ms==start&&last.text==text{last.end_ms=time;}else{output_bytes+=bytes;out.push(Cue{start_ms:start,end_ms:time,text});}
-                }else{output_bytes+=bytes;out.push(Cue{start_ms:start,end_ms:time,text});}
+    let mut active = [BTreeSet::<usize>::new(), BTreeSet::<usize>::new()];
+    let mut previous = None;
+    let mut out: Vec<Cue> = Vec::new();
+    let mut top_bytes = Vec::new();
+    for (time, changes) in events {
+        if let Some(start) = previous {
+            if start < time && (!active[0].is_empty() || !active[1].is_empty()) {
+                let count = active[0].len() + active[1].len();
+                work = work.saturating_add(count);
+                if count > 256 || work > 2_000_000 {
+                    return Err("Too many overlapping cues for a safe merge.".into());
+                }
+                let bytes = active[0]
+                    .iter()
+                    .map(|&i| top[i].text.len())
+                    .chain(active[1].iter().map(|&i| bottom[i].text.len()))
+                    .fold(count.saturating_sub(1), usize::saturating_add);
+                if bytes > MAX_OUTPUT_BYTES.saturating_sub(output_bytes) {
+                    return Err("Merged subtitle exceeds the 16 MiB text limit.".into());
+                }
+                if bytes > 64 * 1024 {
+                    return Err("Merged cue exceeds 64 KiB.".into());
+                }
+                let mut text = String::with_capacity(bytes);
+                for &i in &active[0] {
+                    if !text.is_empty() {
+                        text.push('\n');
+                    }
+                    text.push_str(&top[i].text);
+                }
+                let split = text.len();
+                for &i in &active[1] {
+                    if !text.is_empty() {
+                        text.push('\n');
+                    }
+                    text.push_str(&bottom[i].text);
+                }
+                // Identical adjacent dialogue can switch speakers or tracks.
+                if let Some(last) = out
+                    .last_mut()
+                    .filter(|c| c.end_ms == start && c.text == text && top_bytes.last() == Some(&split))
+                {
+                    last.end_ms = time;
+                } else {
+                    output_bytes += bytes;
+                    top_bytes.push(split);
+                    out.push(Cue {
+                        start_ms: start,
+                        end_ms: time,
+                        text,
+                    });
+                }
             }
         }
-        for (second,add,i) in changes{
-            let set=&mut active[usize::from(second)];
-            if add{set.insert(i);}else{set.remove(&i);}
+        for (second, add, i) in changes {
+            let set = &mut active[usize::from(second)];
+            if add {
+                set.insert(i);
+            } else {
+                set.remove(&i);
+            }
         }
-        previous=Some(time);
+        previous = Some(time);
     }
-    Ok(out)
+    Ok(Merged { cues: out, top_bytes })
 }
+
 #[cfg(test)]mod tests{
     use super::*;
     fn c(a:u64,b:u64,t:&str)->Cue{Cue{start_ms:a,end_ms:b,text:t.into()}}

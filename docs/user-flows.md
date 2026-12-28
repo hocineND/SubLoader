@@ -46,18 +46,28 @@ flowchart TD
     Manual --> Check
     Check -->|Missing dialogue| Gaps["One track only"]
     Gaps --> Check
-    Check -->|Timing or encoding issue| Adjust["Change settings and generate preview"]
+    Check -->|Shift suggested| Shift["Preview shift or undo"]
+    Shift --> Check
+    Check -->|Tolerance or encoding| Adjust["Options → Generate preview"]
     Adjust --> Check
     Check -->|Ready| Format{"Desired layout?"}
-    Format -->|Stacked lines| Stacked["SRT or WebVTT"]
-    Format -->|Separate edges| Positioned["ASS with separate positions"]
+    Format -->|Stacked lines| Stacked["SRT, WebVTT or stacked ASS"]
+    Format -->|Separate edges| Positioned["Separate or reversed ASS"]
     Stacked --> Export["Export to a new file"]
     Positioned --> Export
 ```
 
 1. For a downloaded pair, turn on **Settings → Downloads → Extract archives** before downloading ZIPs. If one download fails, keep the successful file and use **Save** for the missing language. For season packs, check that both files belong to the same episode.
-2. Choose **Open in Dual subtitles** when offered. For local files use **Ctrl+7** and browse for two different SRTs. The top track sets the timing reference. A German and Arabic download pair normally opens with German on top.
-3. Review **Compare** and **Playback preview**. **Swap tracks** changes the reference as well as line order. Under **Timing, encoding and downloads**, set tolerance to zero to keep both original timelines. After a manual timing or encoding change, choose **Generate preview**. The preview covers the first 200 merged intervals. **One track only** filters that preview and leaves the exported dialogue intact.
-4. Choose SRT, WebVTT or ASS. For opposite screen edges, choose **ASS → Separate top and bottom positions**. Export to an unused filename and test in the intended player. The preview shows reading order. Actual placement depends on player support.
+2. Choose **Open in Dual subtitles** when offered. For local files use **Ctrl+7** and browse for two different SRTs. The top track sets the timing reference. A German and Arabic download pair normally opens with German on top. If the filenames identify different episodes, SubLoader warns you and withholds shift suggestions. Check both files before exporting manually.
+3. Once both files load, **Compare** shows each track separately. **Playback preview** shows the reading order. Browse 32 intervals per page using the arrows or enter a page number. **One track only** finds intervals with dialogue on just one track across the entire file. Select it again to see all intervals.
+4. Check **timing overlap**. This is the percentage of subtitled time when both tracks are visible, after timing adjustments. Silence between lines is excluded. Even a perfect overlap cannot confirm that the lines mean the same thing.
+5. If the bottom track is consistently early or late, try **Preview shift** when offered. Check the beginning, middle and end. **Undo shift** restores the preview with the same tolerance. Neither action modifies the source files.
+6. Choose a format and **Export…** to an unused filename. Every page and all unmatched dialogue are included, even with the filter on. Test the result in your intended player.
+
+### Timing and placement
+
+- **Options → Timing tolerance (ms)** adjusts nearby edges of overlapping bottom cues against the top track. The default is 200 ms. After changing tolerance or encoding, choose **Generate preview**. For original timing, use zero tolerance and leave any shift off.
+- **Preview shift** moves the whole bottom track before applying tolerance. SubLoader looks locally for a consistent offset of 350 ms to 30 seconds across all thirds of both tracks. It requires at least eight matching cue times spanning a minute or more. The suggested change must bring overlap to at least 60% and improve it by at least 10 percentage points. Short samples, competing matches and changing delays may yield no suggestion.
+- **Swap tracks** changes the timing reference and reading order. **SRT**, **WebVTT** and **ASS · stacked** put the top text first. In compatible players, **ASS · separate** places the tracks on opposite screen edges. **ASS · reversed** places the bottom track above the top track while keeping the timing reference fixed.
 
 For a concrete example of short flashes and missing dialogue, [try the two sample tracks](acceptance-tests.md).

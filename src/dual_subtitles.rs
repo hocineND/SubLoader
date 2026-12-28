@@ -1,0 +1,288 @@
+//! Full-file timing review. Every export uses the exact variant the user sees.
+use crate::{
+    offset_hint::{self, Suggestion},
+    subtitle_formats::{self, Format},
+    subtitle_ops::{self, Merged},
+    subtitle_text::Cue,
+};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Export {
+    #[default]
+    Srt,
+    Vtt,
+    Ass,
+    Separate,
+    Reversed,
+}
+
+impl Export {
+    pub const ALL: [Self; 5] = [Self::Srt, Self::Vtt, Self::Ass, Self::Separate, Self::Reversed];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Srt => "SRT",
+            Self::Vtt => "WebVTT",
+            Self::Ass => "ASS · stacked",
+            Self::Separate => "ASS · separate",
+            Self::Reversed => "ASS · reversed",
+        }
+    }
+
+    pub fn format(self) -> Format {
+        match self {
+            Self::Srt => Format::Srt,
+            Self::Vtt => Format::Vtt,
+            _ => Format::Ass,
+        }
+    }
+}
+
+pub(crate) struct Review {
+    pub top: Vec<Cue>,
+    pub baseline: Variant,
+    pub alternative: Option<(Suggestion, Variant)>,
+}
+
+pub(crate) struct Variant {
+    pub bottom: Vec<Cue>,
+    pub merged: Merged,
+    pub adjusted: usize,
+    /// Indices into merged.cues (including intervals after the initial preview page).
+    pub gaps: Vec<usize>,
+    pub shared_ms: u64,
+    pub active_ms: u64,
+}
+
+impl Variant {
+    fn build(top: &[Cue], input: &[Cue], tolerance: u64, shift: i64) -> Result<Self, String> {
+        // Never clip or drop an opening line to make a suggestion work.
+        let mut bottom = input.to_vec();
+        for cue in &mut bottom {
+            cue.start_ms = cue
+                .start_ms
+                .checked_add_signed(shift)
+                .ok_or("Shift outside timeline")?;
+            cue.end_ms = cue
+                .end_ms
+                .checked_add_signed(shift)
+                .ok_or("Shift outside timeline")?;
+        }
+        subtitle_ops::align_bottom(top, &mut bottom, tolerance)?;
+        let adjusted = bottom
+            .iter()
+            .zip(input)
+            .filter(|(new, old)| {
+                Some(new.start_ms) != old.start_ms.checked_add_signed(shift)
+                    || Some(new.end_ms) != old.end_ms.checked_add_signed(shift)
+            })
+            .count();
+        let merged = subtitle_ops::merge_tracks(top, &bottom)?;
+        let mut gaps = Vec::new();
+        // Sweep output is disjoint. A split line or a second speaker never double counts time.
+        let (mut shared_ms, mut active_ms) = (0, 0);
+        for (i, cue) in merged.cues.iter().enumerate() {
+            let duration = cue.end_ms - cue.start_ms;
+            active_ms += duration;
+            let (a, b) = merged.lines(i);
+            if a.is_empty() || b.is_empty() {
+                gaps.push(i);
+            } else {
+                shared_ms += duration;
+            }
+        }
+        Ok(Self {
+            bottom,
+            merged,
+            adjusted,
+            gaps,
+            shared_ms,
+            active_ms,
+        })
+    }
+
+    pub fn overlap(&self) -> f64 {
+        100. * self.shared_ms as f64 / self.active_ms.max(1) as f64
+    }
+
+    pub fn count(&self, gaps_only: bool) -> usize {
+        if gaps_only {
+            self.gaps.len()
+        } else {
+            self.merged.cues.len()
+        }
+    }
+
+    pub fn index(&self, visible: usize, gaps_only: bool) -> usize {
+        if gaps_only {
+            self.gaps[visible]
+        } else {
+            visible
+        }
+    }
+}
+
+impl Review {
+    pub fn build(top: Vec<Cue>, bottom: Vec<Cue>, tolerance: u64) -> Result<Self, String> {
+        if top.is_empty() || bottom.is_empty() {
+            return Err("Both SRT files must contain dialogue.".into());
+        }
+        let baseline = Variant::build(&top, &bottom, tolerance, 0)?;
+        // A weak or unexportable alternative must never invalidate the working baseline.
+        let alternative = if baseline.overlap() <= 90. {
+            offset_hint::suggest(&top, &bottom).and_then(|hint| {
+                let shifted = Variant::build(&top, &bottom, tolerance, hint.shift_ms).ok()?;
+                (shifted.overlap() >= 60. && shifted.overlap() >= baseline.overlap() + 10.)
+                    .then_some((hint, shifted))
+            })
+        } else {
+            None
+        };
+        Ok(Self {
+            top,
+            baseline,
+            alternative,
+        })
+    }
+
+    pub fn current(&self, shifted: bool) -> &Variant {
+        match (shifted, &self.alternative) {
+            (true, Some((_, alternative))) => alternative,
+            _ => &self.baseline,
+        }
+    }
+
+    pub fn export(&self, kind: Export, shifted: bool) -> Result<String, String> {
+        let view = self.current(shifted);
+        match kind {
+            // Merging two valid inputs can exceed the conversion tool's 50,000-cue cap.
+            // The sweep already enforces the merged text and individual cue limits.
+            Export::Srt => Ok(crate::subtitle_text::write_srt(&view.merged.cues)),
+            Export::Separate => subtitle_formats::positioned_ass(&self.top, &view.bottom),
+            Export::Reversed => subtitle_formats::positioned_ass(&view.bottom, &self.top),
+            _ => subtitle_formats::write(&view.merged.cues, kind.format()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn cue(start_ms: u64, end_ms: u64, text: &str) -> Cue {
+        Cue {
+            start_ms,
+            end_ms,
+            text: text.into(),
+        }
+    }
+
+    #[test]
+    fn coverage_excludes_silence_and_overlapping_speakers_count_once() {
+        let top = vec![cue(100, 300, "Eins\nZwei"), cue(150, 200, "Drei")];
+        let bottom = vec![cue(100, 300, "واحد\nاثنان"), cue(10_000, 10_100, "ثلاثة")];
+        let review = Review::build(top, bottom, 0).unwrap();
+        let view = review.current(false);
+        assert_eq!((view.active_ms, view.shared_ms), (300, 200));
+        assert_eq!(view.merged.lines(1), ("Eins\nZwei\nDrei", "واحد\nاثنان"));
+        assert_eq!(view.gaps, vec![3]);
+        assert!(review.alternative.is_none());
+    }
+
+    #[test]
+    fn identical_adjacent_text_switching_track_does_not_invent_a_pair() {
+        let review = Review::build(vec![cue(0, 100, "OK")], vec![cue(100, 200, "OK")], 0).unwrap();
+        let v = review.current(false);
+        assert_eq!(v.merged.lines(0), ("OK", ""));
+        assert_eq!(v.merged.lines(1), ("", "OK"));
+        assert_eq!(v.overlap(), 0.);
+        assert_eq!(v.count(true), 2);
+    }
+
+    #[test]
+    fn late_unmatched_dialogue_is_visible_and_exported() {
+        let top: Vec<_> = (0..603)
+            .map(|i| cue(i * 5000, i * 5000 + 1000, "Hallo"))
+            .collect();
+        let mut bottom = top.clone();
+        bottom.remove(579);
+        let review = Review::build(top, bottom, 200).unwrap();
+        let v = review.current(false);
+        assert_eq!(v.count(true), 1);
+        assert_eq!(v.index(0, true), 579);
+        assert_eq!(v.merged.lines(579), ("Hallo", ""));
+        assert_eq!(
+            crate::subtitle_text::parse_srt(&review.export(Export::Srt, false).unwrap())
+                .unwrap()
+                .len(),
+            603
+        );
+    }
+
+    #[test]
+    fn combined_srt_can_exceed_the_single_file_cue_limit() {
+        let top = (0..25_001).map(|i| cue(i * 10, i * 10 + 4, "A")).collect();
+        let bottom = (0..25_001).map(|i| cue(i * 10 + 5, i * 10 + 9, "B")).collect();
+        let review = Review::build(top, bottom, 0).unwrap();
+        let output = review.export(Export::Srt, false).unwrap();
+        assert_eq!(output.matches(" --> ").count(), 50_002);
+    }
+
+    #[test]
+    fn handbook_samples_preserve_the_unmatched_farewell_and_placement() {
+        let load = |t: &str| crate::subtitle_text::parse_srt(t).unwrap();
+        let top = load(include_str!("../docs/samples/morning.de.srt"));
+        let bottom = load(include_str!("../docs/samples/morning.ar.srt"));
+        let exact = Review::build(top.clone(), bottom.clone(), 0).unwrap();
+        assert_eq!(exact.baseline.count(true), 3);
+        let review = Review::build(top, bottom, 200).unwrap();
+        let v = review.current(false);
+        assert_eq!((v.count(false), v.count(true), v.adjusted), (2, 1, 1));
+        assert_eq!(v.merged.lines(v.gaps[0]), ("", "إلى اللقاء."));
+        let normal = review.export(Export::Separate, false).unwrap();
+        let reversed = review.export(Export::Reversed, false).unwrap();
+        assert!(normal.contains("0:00:01.10,0:00:03.10,Top,,0,0,0,,Guten Morgen!"));
+        assert!(reversed.contains("0:00:01.10,0:00:03.10,Bottom,,0,0,0,,Guten Morgen!"));
+        assert!(reversed.contains(",Top,,0,0,0,,إلى اللقاء."));
+        for kind in [Export::Srt, Export::Vtt] {
+            assert!(review
+                .export(kind, false)
+                .unwrap()
+                .contains("Guten Morgen!\nصباح الخير!"));
+        }
+    }
+
+    #[test]
+    fn preview_shift_is_reversible_and_all_exporters_follow_it() {
+        let mut start = 6500;
+        let mut top = Vec::new();
+        let mut bottom = Vec::new();
+        for k in 0..40 {
+            let end = start + 950 + (k * 751 + k * k * 17 + k * k * k * 5) % 1470;
+            top.push(cue(start, end, "Guten Tag!"));
+            bottom.push(cue(start + 2500, end + 2500, "مرحبًا"));
+            start += 4020 + (k * 659 + k * k * 141 + k * k * k * 13) % 1710;
+        }
+        let review = Review::build(top, bottom, 200).unwrap();
+        let (hint, shifted) = review.alternative.as_ref().unwrap();
+        assert_eq!(hint.shift_ms, -2500);
+        assert_eq!(shifted.overlap(), 100.);
+        assert_eq!(shifted.adjusted, 0);
+        for kind in Export::ALL {
+            let original = review.export(kind, false).unwrap();
+            let changed = review.export(kind, true).unwrap();
+            assert_ne!(original, changed);
+            assert_eq!(original, review.export(kind, false).unwrap());
+            let cues = subtitle_formats::parse(&changed, kind.format()).unwrap();
+            assert!(cues
+                .iter()
+                .any(|c| c.start_ms == 6500 && c.text.contains("مرحبًا")));
+        }
+    }
+
+    #[test]
+    fn no_shift_may_discard_a_cue_or_wrap_a_timestamp() {
+        assert!(Variant::build(&[], &[cue(1, 2, "A")], 0, -2).is_err());
+        assert!(Variant::build(&[], &[cue(u64::MAX - 2, u64::MAX, "B")], 0, 1).is_err());
+        assert!(Review::build(vec![], vec![cue(1, 2, "B")], 0).is_err());
+    }
+}

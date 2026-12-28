@@ -33,6 +33,8 @@ mod extension_packages;
 mod translation_ui;
 mod extensions_ui;
 mod subtitle_ops;
+mod dual_subtitles;
+mod offset_hint;
 mod subtitle_encoding;
 mod tools_ui;
 mod editor_ui;

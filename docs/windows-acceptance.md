@@ -16,7 +16,8 @@ Record the executable commit, Windows version, display scaling and results. Do n
 - [ ] Search the same title as Movies and TV series in German, English and Arabic. Check poster and list views, filters, adaptive result rows and optional episode grouping. Confirm film folders have no S00 suffix.
 - [ ] Select an episode, then a different season. Check the episode resets. Use **Find another episode** to request a missing episode and clear the request to return to the whole series.
 - [ ] Try a movie with a unique matched release in German and Arabic. **Save both** should ask for one destination. Verify the two saved SRTs are handed to Dual subtitles. Test an error on one download and confirm an earlier SRT is never substituted. Check that ambiguous releases have only single-file actions.
-- [ ] Run the [German and Arabic sample check](acceptance-tests.md) with 0 and 200 ms tolerance. Check the preview and exported SRT, WebVTT and ASS in compatible players. Check right-to-left text, punctuation, timing and separate ASS positions.
+- [ ] Run the [German and Arabic sample check](acceptance-tests.md) with 0 and 200 ms tolerance. Check the preview and exported SRT, WebVTT and ASS in compatible players. Check right-to-left text, punctuation, timing and both separate and reversed ASS positions.
+- [ ] On builds with the [full-file timing review](acceptance-tests.md#check-a-longer-pair), try the late gap and 2.5-second delay. Check **Preview shift**, **Undo shift** and full export with **One track only** active. At narrow widths, verify the page controls and Arabic text are fully visible with Touch controls.
 - [ ] Test live SubDL and OpenSubtitles search/download with personal credentials; confirm provider warnings and pagination.
 - [ ] Confirm language and layout preferences persist, credentials persist securely.
 - [ ] Scan a folder for known compatible index/archive files; search and extract a subtitle offline.

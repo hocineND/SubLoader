@@ -176,10 +176,6 @@ impl eframe::App for App {
                         if shortcut {response.request_focus();response.scroll_to_me(None);}
                     }
                 }
-                if !compact_sidebar {
-                    ui.add_space(12.);
-                    ui.weak(if self.prefs.online {"Local + online"}else{"Local only"});
-                }
             });
         });
         egui::CentralPanel::default().frame(egui::Frame::default().fill(if self.mica_active{egui::Color32::TRANSPARENT}else{ctx.style_of(theme).visuals.extreme_bg_color}).inner_margin(egui::Margin::same(if narrow{12}else{22}))).show(root, |ui| {

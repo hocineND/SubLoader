@@ -7,11 +7,11 @@ Record the executable commit, Windows version, display scaling and results. Do n
 - [ ] Launch standalone executable on Windows; close and reopen.
 - [ ] Install as a standard user without administrator access; verify Start menu and optional desktop shortcuts, launch and version.
 - [ ] Upgrade over the same installation, then uninstall; confirm preferences, credentials, databases, extensions and downloaded subtitles remain untouched.
-- [ ] Verify both executable hashes and review antivirus assessment for exact release artifacts.
+- [ ] Verify installed and installer executable hashes and review antivirus assessment for exact release artifacts.
 - [ ] In Settings → About, verify a legacy-only feed offers no download. Check channel changes and newer approved Stable and Development releases with an older client.
-- [ ] In Development, check two Windows packages with the same version and different commits. The earlier package should link to the later successful `dev` run. The later one should suppress its own alert. Check an expired artifact and a failed run. A test package alone must never expose the release download buttons.
+- [ ] In Development, check two Windows packages with the same version and different commits. The earlier package should offer **Download update** for the later successful `dev` run without GitHub login. The later one should suppress its own alert. Check an expired artifact and a failed run. A package missing its GitHub digest must never offer installation. Inspect the anonymous download step separately from the overall CI result.
 - [ ] Verify a fresh install and existing settings start without contacting GitHub for updates. Enable **Check GitHub at startup**, restart and verify a single check. **Review** opens About. **Dismiss** leaves work intact. Switch to Stable to clear the test build.
-- [ ] Download both variants to a fresh NTFS folder. Compare their hashes with the approved manifest and check the Internet zone. Confirm nothing runs automatically.
+- [ ] Download the installer, compare its hash with the reviewed manifest and check the Windows Internet zone. Cancel confirmation and verify SubLoader stays open. Confirm installation, finish Setup and verify the restarted app reports the new commit.
 - [ ] Check cancellation, closing during a transfer with unsaved edits, an interrupted connection, a wrong digest and an existing destination. No partial executable or overwritten file should result.
 - [ ] Check System, Light, Dark and optional Mica Alt (solid fallback).
 - [ ] Resize from minimum to maximized; toggle sidebar; confirm controls remain visible.
@@ -34,3 +34,5 @@ Record the executable commit, Windows version, display scaling and results. Do n
 A test worker is not evidence of neural translation quality. Do not publish a release claiming bundled AI models.
 - [ ] Verify secondary Settings navigation has no separate background or separator in all themes and Mica states; verify collapsed primary navigation has no idle button boxes, and keyboard focus is visible.
 - [ ] Check accessible names and keyboard navigation with Windows Narrator; test contrast and scaling against docs/ui-design-system.md.
+
+The dev CI setup check installs the locally built package, replaces a placeholder in the same folder and verifies uninstall on a disposable runner. It does not cover the interactive Windows prompts, credentials, or upgrading from a different version.

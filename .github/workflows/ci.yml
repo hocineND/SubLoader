@@ -52,6 +52,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Release build failed' }
           ./installer/build.ps1
           python .github/scripts/distribution.py package
+      - name: Check Windows install, replacement and uninstall
+        if: env.PACKAGE == 'true' && github.ref == 'refs/heads/dev'
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: python .github/scripts/windows_setup_check.py
       - uses: actions/upload-artifact@v4
         if: env.PACKAGE == 'true'
         with:

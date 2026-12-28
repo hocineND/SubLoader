@@ -352,3 +352,151 @@ fn one_manual_pin_uses_reference_end_even_without_rhythm() {
     assert!(e.links.is_empty());
     assert_eq!(e.cues[0].text, "Hallo.");
 }
+
+#[test]
+fn mixed_choices_check_the_boundary_across_a_reference_only_gap() {
+    let a = vec![c(1000, 1900, "Hallo."), c(2100, 3200, "Danke.")];
+    let b = vec![
+        c(1000, 2350, "مرحبا."),
+        c(2351, 2420, "آه!"),
+        c(2421, 3150, "شكرا."),
+    ];
+    let mut rows = vec![
+        ReviewRow {
+            main: 0..1,
+            other: 0..1,
+            after: vec![c(1000, 2350, "Hallo.")],
+            state: Status::High,
+            accept: true,
+            concern: None,
+        },
+        ReviewRow {
+            main: 1..1,
+            other: 1..2,
+            after: vec![],
+            state: Status::Unmatched,
+            accept: true,
+            concern: None,
+        },
+        ReviewRow {
+            main: 1..2,
+            other: 2..3,
+            after: vec![c(2421, 3150, "Danke.")],
+            state: Status::Review,
+            accept: false,
+            concern: None,
+        },
+    ];
+    guard_boundaries(&mut rows, &a, &b);
+    assert_eq!(rows[0].state, Status::Review);
+    assert!(rows[0].concern == Some(Concern::Overlap) && !rows[0].accept);
+    assert_eq!(new_overlap(&rows, &a, &b), None);
+    rows[0].accept = true;
+    assert_eq!(new_overlap(&rows, &a, &b), Some((0, 1)));
+    let mut e = fixture(a.clone(), b.clone());
+    let mut p = preview(&mut e).unwrap();
+    p.offline = Some(Review { rows });
+    e.session.proposal = Some(p);
+    assert!(e.apply_proposal().unwrap_err().contains("overlap"));
+    assert_eq!(e.cues, a);
+    let review = e
+        .session
+        .proposal
+        .as_mut()
+        .unwrap()
+        .offline
+        .as_mut()
+        .unwrap();
+    review.rows[2].accept = true;
+    assert_eq!(new_overlap(&review.rows, &a, &b), None);
+    e.apply_proposal().unwrap();
+    assert_eq!(time(&e.cues[0]), time(&b[0]));
+    assert_eq!(time(&e.cues[1]), time(&b[2]));
+    e.undo();
+    assert_eq!(e.cues, a);
+}
+
+#[test]
+fn simultaneous_dialogue_in_the_reference_is_allowed() {
+    let mut e = fixture(
+        vec![c(1000, 2090, "Hallo."), c(2100, 3200, "Danke.")],
+        vec![c(1000, 2210, "مرحبا."), c(2110, 3150, "شكرا.")],
+    );
+    let p = preview(&mut e).unwrap();
+    assert!(p
+        .offline
+        .as_ref()
+        .unwrap()
+        .rows
+        .iter()
+        .all(|r| r.state == Status::High));
+    e.session.proposal = Some(p);
+    e.apply_proposal().unwrap();
+    assert_eq!(time(&e.cues[0]), (1000, 2210));
+    assert_eq!(time(&e.cues[1]), (2110, 3150));
+}
+
+#[test]
+fn two_short_replies_can_share_a_shorter_reference_interval() {
+    let mut e = fixture(
+        vec![c(0, 1376, "Nein!"), c(1543, 2919, "Nein!")],
+        vec![c(0, 2377, "\u{202b}لا! لا!\u{202c}")],
+    );
+    let p = preview(&mut e).unwrap();
+    assert_eq!(p.cues, [c(0, 2377, "Nein!\nNein!")]);
+    assert_eq!(p.offline.unwrap().rows[0].state, Status::High);
+}
+
+#[test]
+fn split_with_a_different_speaker_count_or_question_needs_review() {
+    for line in [
+        "\u{202b}- أهلاً.\u{202c}\n\u{202b}- نعم.\u{202c}",
+        "\u{202b}مرحبا؟\u{202c}",
+    ] {
+        let mut e = fixture(
+            vec![c(0, 3300, "Hallo. Geh!")],
+            vec![c(0, 1600, line), c(1601, 3300, "اذهب!")],
+        );
+        let p = preview(&mut e).unwrap();
+        assert_eq!(p.cues, e.cues);
+        let row = &p.offline.unwrap().rows[0];
+        assert_eq!(row.state, Status::Review);
+        assert_eq!(row.after.len(), 2);
+        assert!(!row.accept);
+    }
+}
+
+#[test]
+fn repetition_and_readability_are_checked_after_reflow() {
+    let b = [c(0, 1000, "قف!"), c(1001, 3500, "اهدأ!")];
+    let repeated = [c(0, 1000, "Halt!"), c(1001, 3500, "Halt!")];
+    assert_eq!(check_parts(&repeated, &b), Some(Concern::Repeated));
+    assert_eq!(check_parts(&repeated, &repeated), None);
+    let rushed = [
+        c(0, 1000, "Du musst jetzt unbedingt gehen."),
+        c(1001, 3500, "Los!"),
+    ];
+    assert_eq!(check_parts(&rushed, &b), Some(Concern::Pace));
+    let crowded = [c(0, 3500, "Auf\ndie Plätze,\nfertig!")];
+    assert_eq!(check_parts(&crowded, &b[..1]), Some(Concern::Lines));
+}
+
+#[test]
+fn a_question_that_moves_to_the_next_cue_is_a_suggestion() {
+    let mut e = fixture(
+        vec![
+            c(1150, 3528, "Sie kommt. Wo bist du?"),
+            c(3695, 5572, "Ich bin hier."),
+        ],
+        vec![
+            c(1025, 2526, "إنها قادمة."),
+            c(2527, 4946, "- أين أنت؟\n- أنا هنا."),
+        ],
+    );
+    let p = preview(&mut e).unwrap();
+    let row = &p.offline.as_ref().unwrap().rows[0];
+    assert_eq!(row.state, Status::Review);
+    assert_eq!(p.cues, e.cues);
+    assert_eq!(row.after[0].text, "Sie kommt.");
+    assert_eq!(row.after[1].text, "Wo bist du?\nIch bin hier.");
+}

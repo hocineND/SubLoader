@@ -16,12 +16,23 @@ pub(super) enum Status {
     Unmatched,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Concern {
+    Overlap,
+    Speakers,
+    Question,
+    Repeated,
+    Lines,
+    Pace,
+}
+
 pub(super) struct ReviewRow {
     pub main: Range<usize>,
     pub other: Range<usize>,
     pub after: Vec<Cue>,
     pub state: Status,
     pub accept: bool,
+    pub concern: Option<Concern>,
 }
 
 pub(super) struct Review {
@@ -158,6 +169,14 @@ impl Editor {
     }
 
     pub(super) fn apply_offline(&mut self, review: &Review) -> Result<(), String> {
+        let reference = &self
+            .reference
+            .as_ref()
+            .ok_or("Choose a reference first.")?
+            .1;
+        if let Some((l, r)) = new_overlap(&review.rows, &self.cues, reference) {
+            return Err(format!("These choices overlap at editable cues {} and {}. Review the adjacent groups together.",l+1,r+1));
+        }
         let mut output = Vec::new();
         let mut origins = Vec::new();
         let mut links = self.links.clone();
@@ -214,6 +233,128 @@ impl ReviewRow {
     }
 }
 
+// Full reference intervals and original, unchecked times are independently
+// valid. Mixing them can introduce an overlap that neither file contained.
+// Check the boundary on the editable axis, skipping reference-only gaps.
+// Existing overlapping dialogue on either track is intentional.
+fn collides(l: &ReviewRow, r: &ReviewRow, a: &[Cue], b: &[Cue]) -> bool {
+    let old_left = l.main.end - 1;
+    let old_right = r.main.start;
+    if a[old_left].end_ms > a[old_right].start_ms {
+        return false;
+    }
+    let left = l.output(a).last().unwrap();
+    let right = &r.output(a)[0];
+    if left.end_ms <= right.start_ms {
+        return false;
+    }
+    if !l.other.is_empty()
+        && !r.other.is_empty()
+        && left.end_ms == b[l.other.end - 1].end_ms
+        && right.start_ms == b[r.other.start].start_ms
+    {
+        return false;
+    }
+    true
+}
+
+fn new_overlap(rows: &[ReviewRow], a: &[Cue], b: &[Cue]) -> Option<(usize, usize)> {
+    let mut active = rows.iter().filter(|r| !r.main.is_empty());
+    let mut left = active.next()?;
+    for right in active {
+        if collides(left, right, a, b) {
+            return Some((left.main.end - 1, right.main.start));
+        }
+        left = right;
+    }
+    None
+}
+
+fn guard_boundaries(rows: &mut [ReviewRow], a: &[Cue], b: &[Cue]) {
+    let visible: Vec<_> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| !r.main.is_empty())
+        .map(|(i, _)| i)
+        .collect();
+    let mut j = 1;
+    while j < visible.len() {
+        let (left, right) = (visible[j - 1], visible[j]);
+        if collides(&rows[left], &rows[right], a, b) {
+            // Prefer a confirmed pair. Never trim a matched interval to fit.
+            // Backtrack once per demotion, so long chains stay linear.
+            let mut changed = false;
+            for i in [left, right] {
+                let row = &mut rows[i];
+                if matches!(row.state, Status::High | Status::Unmatched)
+                    && row.output(a) != &a[row.main.clone()]
+                {
+                    row.state = Status::Review;
+                    row.accept = false;
+                    row.concern = Some(Concern::Overlap);
+                    changed = true;
+                }
+            }
+            if changed {
+                j = j.saturating_sub(1).max(1);
+                continue;
+            }
+        }
+        j += 1;
+    }
+}
+
+// A good timing fit can still move a question to the wrong speaker or
+// turn two short captions into a hard-to-read block. Keep those as options.
+fn check_parts(parts: &[Cue], reference: &[Cue]) -> Option<Concern> {
+    let turns = |c: &Cue| {
+        c.text
+            .lines()
+            .filter(|line| {
+                line.trim_start_matches(|c: char| {
+                    c.is_whitespace() || matches!(c, '\u{202b}' | '\u{200f}' | '\u{2067}')
+                })
+                .starts_with(['-', '–', '—'])
+            })
+            .count()
+            .max(1)
+    };
+    let mut fastest = 0_f64;
+    let mut slowest = f64::INFINITY;
+    for (x, y) in parts.iter().zip(reference) {
+        if turns(x) != turns(y) {
+            return Some(Concern::Speakers);
+        }
+        if question(x) != question(y) {
+            return Some(Concern::Question);
+        }
+        if x.text.lines().count() > 2 {
+            return Some(Concern::Lines);
+        }
+        let length = x.text.chars().filter(|ch| !ch.is_control()).count();
+        let cps = length as f64 * 1000. / (x.end_ms - x.start_ms).max(1) as f64;
+        fastest = fastest.max(cps);
+        slowest = slowest.min(cps);
+    }
+    for (x, y) in parts.windows(2).zip(reference.windows(2)) {
+        let repeated = |p: &[Cue]| {
+            p[0].text
+                .split_whitespace()
+                .eq(p[1].text.split_whitespace())
+        };
+        if repeated(x) != repeated(y) {
+            return Some(Concern::Repeated);
+        }
+    }
+    // Use the validator's reading-speed warning only in combination with
+    // a large difference between parts, not as a hard limit on speech.
+    (fastest > 20. && fastest > 2. * slowest).then_some(Concern::Pace)
+}
+
+fn question(c: &Cue) -> bool {
+    c.text.contains(['?', '؟', '？'])
+}
+
 struct Builder<'a> {
     a: &'a [Cue],
     b: &'a [Cue],
@@ -231,7 +372,13 @@ impl Builder<'_> {
             let (i, j) = (self.i, self.j);
             let mut after = Vec::new();
             if j == other || (i < end && self.projected[i].start_ms <= self.b[j].start_ms) {
-                after.push(self.projected[i].clone());
+                // A few frames of fitting jitter are not evidence for moving a
+                // stand-alone title, music cue or unpaired line.
+                let old = &self.a[i];
+                let projected = &self.projected[i];
+                let jitter = old.start_ms.abs_diff(projected.start_ms) < 120
+                    && old.end_ms.abs_diff(projected.end_ms) < 120;
+                after.push(if jitter { old } else { projected }.clone());
                 self.i += 1;
             } else {
                 self.j += 1;
@@ -242,6 +389,7 @@ impl Builder<'_> {
                 after,
                 state: Status::Unmatched,
                 accept: true,
+                concern: None,
             });
         }
     }
@@ -265,6 +413,22 @@ impl Builder<'_> {
         if after.is_none() {
             state = Status::Review;
         }
+        let concern = if state == Status::Manual {
+            None
+        } else if a.len() != b.len() {
+            after.as_deref().and_then(|parts| check_parts(parts, b))
+        } else if a.len() == 1
+            && question(&a[0]) != question(&b[0])
+            && (self.projected[main.start].start_ms.abs_diff(b[0].start_ms) > 500
+                || self.projected[main.start].end_ms.abs_diff(b[0].end_ms) > 500)
+        {
+            Some(Concern::Question)
+        } else {
+            None
+        };
+        if concern.is_some() {
+            state = Status::Review;
+        }
         self.i = main.end;
         self.j = other.end;
         self.rows.push(ReviewRow {
@@ -273,6 +437,7 @@ impl Builder<'_> {
             after: after.unwrap_or_default(),
             state,
             accept: state != Status::Review,
+            concern,
         });
     }
 
@@ -330,7 +495,8 @@ pub(super) fn propose(
         builder.pair(main, other, Status::Manual);
     }
     builder.gap(a.len(), b.len());
-    let rows = builder.rows;
+    let mut rows = builder.rows;
+    guard_boundaries(&mut rows, a, b);
     let cues: Vec<_> = rows.iter().flat_map(|r| r.output(a)).cloned().collect();
     let changed = rows
         .iter()

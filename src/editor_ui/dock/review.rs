@@ -2,7 +2,7 @@
 //! separate from the virtual list of individual cue intervals.
 use super::super::{
     format_time,
-    offline::{ReviewRow, Status},
+    offline::{Concern, ReviewRow, Status},
     Cue,
 };
 use crate::{
@@ -76,6 +76,7 @@ fn heading(ui: &mut Ui, row: &mut ReviewRow, part: usize) {
             },
         ),
         Status::Manual => ("Manual", theme::accent(v.dark_mode)),
+        Status::Review if row.concern == Some(Concern::Overlap) => ("Overlap", v.warn_fg_color),
         Status::Review => ("Review", v.warn_fg_color),
         Status::Unmatched => ("Unmatched", theme::secondary(v.dark_mode)),
     };
@@ -102,7 +103,15 @@ fn heading(ui: &mut Ui, row: &mut ReviewRow, part: usize) {
             } else if part == 0 {
                 let check = ui.checkbox(&mut row.accept, "Include group");
                 icons::named(ui, &check, &format!("Include group at cue {}", row.main.start + 1));
-                check.on_hover_text("Use the proposed text and timing for this group. Leave unchecked to keep the original.");
+                check.on_hover_text(match row.concern {
+                    Some(Concern::Overlap) => "This change would overlap a neighbouring cue. Review the adjacent groups together.",
+                    Some(Concern::Speakers) => "The two tracks show different numbers of speakers. Check who says each line.",
+                    Some(Concern::Question) => "A question appears on only one side of this interval. Check the neighbouring lines.",
+                    Some(Concern::Repeated) => "Only one track repeats this line. Check that the next sentence belongs here.",
+                    Some(Concern::Lines) => "This change would put more than two lines on screen at once.",
+                    Some(Concern::Pace) => "One part needs over 20 characters per second and reads more than twice as fast as another. Check the break.",
+                    None => "Use the proposed text and timing for this group. Leave unchecked to keep the original.",
+                });
             } else {
                 ui.weak(if row.accept { "Included" } else { "Keep original" });
             }
@@ -258,6 +267,7 @@ mod tests {
                 other: 0..2,
                 state: Status::Review,
                 accept: false,
+                concern: None,
                 after: vec![cue(100, 1100, "Hallo!"), cue(1250, 2600, "Warte.")],
             }];
             let mut frame = |events| {

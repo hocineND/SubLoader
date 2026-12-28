@@ -20,10 +20,13 @@ Drop [intervals.de.srt](samples/intervals.de.srt) and [intervals.ar.srt](samples
 | --- | --- |
 | Manual | Confirmed matches take priority over automatic proposals. |
 | High confidence | Both timestamps come directly from the reference, even if the overall delay is zero. |
-| Review | The original stays unless you check **Include group**. Hover to read a complete line. If no safe break is available, edit the cues manually. |
+| Review | The original stays unless you check **Include group**. Hover over the checkbox for details or over a cue to read its full text. If no safe break is available, edit the cues manually. |
+| Overlap | Applying this change alone would overlap a neighbouring cue. Check adjacent groups together. You can find these suggestions under **Review**. |
 | Unmatched | No text is created on the missing side. Unpaired cues keep independent intervals and can follow the overall timing correction. |
 
 **Apply Sync** changes only the editable track. **Discard** closes this preview without reverting earlier manual changes. **Undo** reverses an applied batch in one step.
+
+Smart Sync flags splits and merges for review when the tracks disagree about repeated lines, questions or speaker turns. It also checks for more than two lines on screen or a sharp jump in reading speed between parts. If applying only some changes would cause an overlap, the preview stays open and identifies the affected cues. Overlaps already present in the original dialogue or copied from matching reference intervals are allowed.
 
 The editor compares nearby groups of up to three consecutive cues per track. A dynamic programming pass finds an ordered set of nonoverlapping matches between manual anchors. It weighs timing overlap, duration, punctuation, sentence counts and shared dictionary terms, names and numbers. A second pass looks for word boundaries using the reference durations. Very short clips can use local overlap even when there is too little evidence for a global delay. Ambiguity, competing speakers, inline styling and missing lines can require manual review.
 

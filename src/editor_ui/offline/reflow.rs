@@ -11,7 +11,9 @@ fn letters(s: &str) -> usize {
 
 fn ending(s: &str) -> Option<char> {
     match s
-        .trim_end_matches(['"', '”', '“', '’', '»', '«', '\'', '\u{200e}', '\u{200f}'])
+        .trim_end_matches([
+            '"', '”', '“', '’', '»', '«', '\'', '\u{200e}', '\u{200f}', '\u{202c}', '\u{2069}',
+        ])
         .chars()
         .next_back()?
     {

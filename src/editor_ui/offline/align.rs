@@ -102,7 +102,7 @@ fn contiguous(lines: &[Line]) -> bool {
     lines.iter().all(|l| l.kind == 0)
         && lines
             .windows(2)
-            .all(|p| p[0].end <= p[1].start && p[1].start - p[0].end <= 850)
+            .all(|p| p[0].end <= p[1].start && p[1].start - p[0].end <= 1100)
 }
 
 fn keys(lines: &[Line]) -> impl Iterator<Item = &Token> {
@@ -134,10 +134,20 @@ fn score(a: &[Line], b: &[Line]) -> Option<(f64, bool)> {
     }
     // A long block must not absorb a neighboring orphan on a sliver of overlap.
     if grouped {
+        // The last of two short replies can extend beyond a single
+        // combined translation. Use punctuation as additional evidence
+        // before allowing a shorter overlap. A sliver alone is insufficient.
+        let two_replies = a.len() == 2
+            && b.len() == 1
+            && start <= 175
+            && end <= 1000
+            && other.units >= 2
+            && coverage >= 0.72;
         let covers = |group: &[Line], lo: u64, hi: u64| {
             group.iter().all(|l| {
                 let part = l.end.min(hi).saturating_sub(l.start.max(lo));
-                part as f64 >= 0.58 * (l.end - l.start) as f64
+                let threshold = if two_replies { 0.38 } else { 0.58 };
+                part as f64 >= threshold * (l.end - l.start) as f64
             })
         };
         if !covers(a, other.start, tail.end) || !covers(b, first.start, last.end) {
@@ -175,9 +185,19 @@ fn score(a: &[Line], b: &[Line]) -> Option<(f64, bool)> {
         } else {
             &a[0]
         };
+        // A question that changes sides of the break is extra evidence
+        // for moving it. This remains an opt-in suggestion.
+        let moved_question = a[0].question != a[1].question
+            && a[0].question == b[1].question
+            && a[1].question == b[0].question;
+        let (end_limit, min_coverage) = if moved_question {
+            (700, 0.80)
+        } else {
+            (350, 0.85)
+        };
         if start > 175
-            || end > 350
-            || coverage < 0.85
+            || end > end_limit
+            || coverage < min_coverage
             || a[1].start.abs_diff(b[1].start) < 550
             || moving.units < 2
         {
@@ -187,6 +207,12 @@ fn score(a: &[Line], b: &[Line]) -> Option<(f64, bool)> {
     let reliable = if grouped {
         let boundary = close
             || (coverage >= 0.78 && start.min(end) <= 210 && start.max(end) <= 1000)
+            || (a.len() == 2
+                && b.len() == 1
+                && other.units >= 2
+                && start <= 175
+                && end <= 1000
+                && coverage >= 0.72)
             || (coverage >= 0.87 && start.max(end) <= 520);
         // A joined translation may be a single sentence. Dividing source
         // text instead requires evidence of a usable break in the source.
@@ -300,8 +326,8 @@ pub(super) fn groups(a: &[Cue], b: &[Cue], kinds_a: &[u8], kinds_b: &[u8]) -> Ve
         let Some(line) = a.get(i) else {
             break;
         };
-        let lo = b.partition_point(|l| l.start < line.start.saturating_sub(1350));
-        let hi = b.partition_point(|l| l.start <= line.start.saturating_add(1350));
+        let lo = b.partition_point(|l| l.start < line.start.saturating_sub(2000));
+        let hi = b.partition_point(|l| l.start <= line.start.saturating_add(2000));
         // Excessive simultaneous cues are ambiguous. Refuse to manufacture
         // an arbitrary order and keep work bounded on dense or corrupt tracks.
         if hi - lo > 12 {

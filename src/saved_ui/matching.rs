@@ -11,7 +11,7 @@ use std::collections::HashMap;
 impl LibraryPrefs {
     pub(crate) fn remember_title(&mut self, title: &posters::Title) {
         let item = Identity::from_catalog(title);
-        self.matches.insert(item.key(), item);
+        self.matches.entry(item.key()).or_insert(item);
     }
     pub(super) fn assign(&mut self, old: String, item: Identity) {
         // Re-matching an already assigned title also updates its original aliases.
@@ -56,6 +56,10 @@ impl LibraryPrefs {
                 grouped.push(title);
             }
         }
+        for t in &mut grouped {
+            t.files
+                .sort_by_key(|f| (f.season, f.episode, f.language.clone()));
+        }
         library.titles = grouped;
     }
 }
@@ -84,7 +88,7 @@ impl Matching {
                 title.title.clone()
             },
             year: title.year.map(|y| y.to_string()).unwrap_or_default(),
-            series: title.media == Media::Series,
+            series: title.media == Media::Series || first.is_some_and(|f| f.episode.is_some()),
             single: title.files.len() == 1 && title.media != Media::Series,
             season: first.and_then(|t| t.season).unwrap_or(1).to_string(),
             episode: first.and_then(|t| t.episode).unwrap_or(1).to_string(),

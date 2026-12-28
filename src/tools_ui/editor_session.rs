@@ -64,7 +64,7 @@ pub(super) fn load(
     let mut warning = match Format::from_path(source)? {
         Format::Srt => String::new(),
         Format::Vtt => "Imported text and timing. WebVTT styling and positioning are omitted.".into(),
-        Format::Ass | Format::Ssa => "Imported text, timing and supported static colors and alignment. Other styling and effects are omitted.".into(),
+        Format::Ass | Format::Ssa => "Imported text, timing and supported static colors, alignment and italics. Other styling and effects are omitted.".into(),
     };
     let reference = reference.and_then(|(path, lang)| {
         if same_file(&path, source) {

@@ -14,6 +14,8 @@ mod subsource;
 mod matching;
 mod library_ui;
 mod collection;
+mod inventory;
+mod compatibility;
 mod saved_ui;
 mod saved_views;
 mod database_download;

@@ -271,6 +271,42 @@ impl Editor {
         Ok(())
     }
 
+    pub(super) fn commit_transfer(
+        &mut self,
+        rows: Vec<Cue>,
+        annotations: Vec<Annotation>,
+        links: Vec<Link>,
+        focus: usize,
+    ) -> Result<(), String> {
+        self.validate_rows(0, self.cues.len(), &rows)?;
+        if annotations.len() != rows.len() {
+            return Err("Invalid transfer mapping".into());
+        }
+        super::links::check_all(
+            &links,
+            rows.len(),
+            self.reference
+                .as_ref()
+                .ok_or("Choose a reference first.")?
+                .1
+                .len(),
+        )?;
+        self.remember(Change {
+            at: 0,
+            remove: self.cues.len(),
+            insert: rows,
+            focus,
+            links: Some(links),
+            layout: Some(next_layout()),
+            annotations: Some(annotations),
+        });
+        self.session.pins.clear();
+        self.pause();
+        self.cue_seek();
+        self.session.media.seek();
+        Ok(())
+    }
+
     pub(super) fn forget_link_history(&mut self) {
         // Cue history belongs to the editable track. Link history belongs to
         // a particular pair, and must never leak into a replacement reference.

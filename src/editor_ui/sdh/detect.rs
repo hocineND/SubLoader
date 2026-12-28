@@ -77,6 +77,13 @@ fn description(raw: &str, wrapped: bool) -> Option<Kind> {
     if matches!(music, "music" | "singing" | "musik" | "hintergrundmusik" | "gesang" | "musique" | "chant") {
         return Some(Music);
     }
+    if wrapped && s.split_whitespace().count()<=6 {
+        if let Some((actor,language))=s.split_once(" speaks "){
+            if matches!(actor,"man"|"woman"|"girl"|"boy"|"announcer") && language.split_whitespace().count()==1{return Some(Sound)}
+        }
+        if s.ends_with(" musik") || s.ends_with(" music playing") || s.ends_with(" music") {return Some(Music)}
+        if [" trommeln"," pochen"," rattern"," growl"," rumbling"," knurren"," dröhnen"," rauschen"," keuchen"," schluchzen"," stöhnen"," seufzt"," keucht"," lacht"," flüstert"," thumping"," gasps"," sighs"].iter().any(|suffix|s.ends_with(suffix)){return Some(Sound)}
+    }
     if wrapped && matches!(s, "song" | "chanson" | "lied" | "sings" | "singt" | "يغني" | "تغني" | "chante") {
         return Some(Music);
     }
@@ -147,6 +154,25 @@ fn bracket(text: &str) -> Option<(&str, &str)> {
 
 // Names can be capitalized or in scripts without case. Require a clear
 // delimiter and actual dialogue, excluding common headings and sentence leads.
+pub(super) fn language_indicator(text: &str) -> Option<&str> {
+    for chunk in text.split(['[', '(']) {
+        if let Some((hint, _)) = chunk.split_once([']', ')']) {
+            if hint.len() > 80 {
+                continue;
+            }
+            let hint = hint.trim();
+            let lower = hint.to_lowercase();
+            if lower.starts_with("in ") || lower.starts_with("auf ") || lower.starts_with("باللغة ")
+            {
+                return Some(hint);
+            }
+            if let Some((_, tail)) = hint.split_once(" in ") {
+                return hint.get(hint.len() - tail.len() - 3..);
+            }
+        }
+    }
+    None
+}
 fn speaker(text: &str) -> Option<(&str, &str)> {
     let pair = bracket(text);
     let (name, tail) = if let Some((name, rest)) = pair {
@@ -160,6 +186,18 @@ fn speaker(text: &str) -> Option<(&str, &str)> {
         (&text[..n], &text[n..])
     };
     let name = name.trim_matches(edge);
+    let name = if let Some((head, _)) = name
+        .split_once(['[', '('])
+        .filter(|(_, t)| language_indicator(t).is_some())
+    {
+        head.trim()
+    } else if pair.is_some() {
+        name.split_once(" in ")
+            .or_else(|| name.split_once(" IN "))
+            .map_or(name, |(head, _)| head)
+    } else {
+        name
+    };
     let after_colon = tail.strip_prefix([':', '：']);
     let body = after_colon.unwrap_or(tail).trim_start_matches(edge);
     if name.is_empty()
@@ -172,6 +210,9 @@ fn speaker(text: &str) -> Option<(&str, &str)> {
         return None;
     }
     let lower = key(name);
+    if lower.starts_with("in ") || lower.starts_with("auf ") || lower.starts_with("باللغة ") {
+        return None;
+    }
     if lower.chars().count() == 1 && (after_colon.is_none() || lower == "i") {
         return None;
     }

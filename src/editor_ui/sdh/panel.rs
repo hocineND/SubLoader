@@ -159,6 +159,7 @@ impl Editor {
             }
         }
         let a = self.sdh.entry_mut(main, i);
+        a.embedded = false;
         a.assignment = Some(id);
         if id.is_some() && a.kind() != Kind::Dialogue {
             a.correction = Some(Kind::Dialogue);
@@ -344,6 +345,9 @@ impl Editor {
 
     pub(in crate::editor_ui) fn sdh_panel(&mut self, ui: &mut Ui, status: &mut String) {
         let (main, i) = self.sdh_selection();
+        if self.sdh.tab != Tab::Transfer {
+            self.sdh.transfer.plan = None;
+        }
         ui.spacing_mut().interact_size.y = 26.;
         ui.spacing_mut().button_padding = vec2(6., 3.);
         let width = ui.available_width();
@@ -361,6 +365,7 @@ impl Editor {
                         (Tab::Detect, "Detect"),
                         (Tab::Speakers, "Speakers"),
                         (Tab::Cleanup, "Cleanup"),
+                        (Tab::Transfer, "Transfer"),
                     ] {
                         let r = ui.selectable_value(&mut self.sdh.tab, value, label);
                         if self.sdh.tab == value {
@@ -388,6 +393,7 @@ impl Editor {
                     Tab::Speakers => self.sdh_speakers(ui, main, i, status),
                     Tab::Detect => self.sdh_detect(ui, main, i, status),
                     Tab::Cleanup => self.sdh_cleanup(ui, status),
+                    Tab::Transfer => self.transfer_panel(ui, status),
                 }
             });
     }

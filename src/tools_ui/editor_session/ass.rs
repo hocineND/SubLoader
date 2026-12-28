@@ -7,6 +7,7 @@ use std::fmt::Write;
 
 #[derive(Clone, Copy, Default)]
 struct Style {
+    italic: bool,
     rgb: Option<u32>,
     align: Option<u8>,
 }
@@ -105,6 +106,12 @@ fn styles(input: &str) -> Styles {
                 continue;
             }
             let mut style = Style {
+                italic: (if columns.is_empty() {
+                    row.get(8).copied()
+                } else {
+                    field(&columns, &row, "Italic")
+                })
+                .is_some_and(|x| matches!(x.trim(), "1" | "-1")),
                 rgb: primary.and_then(color),
                 align: position.and_then(|v| alignment(v, legacy)),
             };
@@ -130,7 +137,9 @@ fn overrides(block: &str, base: Style, styles: &Styles, active: &mut Style) {
     for tag in block.split('\\') {
         if depth == 0 {
             let tag = tag.trim();
-            if let Some(raw) = tag.strip_prefix("an") {
+            if matches!(tag, "i1" | "i0" | "i") {
+                active.italic = if tag == "i" { base.italic } else { tag == "i1" };
+            } else if let Some(raw) = tag.strip_prefix("an") {
                 if let Some(n) = alignment(raw, false) {
                     active.align = Some(n);
                 }
@@ -145,7 +154,9 @@ fn overrides(block: &str, base: Style, styles: &Styles, active: &mut Style) {
                     active.rgb = Some(rgb);
                 }
             } else if let Some(name) = tag.strip_prefix('r') {
-                active.rgb = styles.get(&key(name)).copied().unwrap_or(base).rgb;
+                let reset = styles.get(&key(name)).copied().unwrap_or(base);
+                active.rgb = reset.rgb;
+                active.italic = reset.italic;
             }
         }
         for b in tag.bytes() {
@@ -190,7 +201,13 @@ fn styled(raw: &str, plain: &str, base: Style, styles: &Styles) -> Option<String
                 }
                 shown = state.rgb;
             }
+            if state.italic {
+                output.push_str("<i>");
+            }
             output.push_str(chunk);
+            if state.italic {
+                output.push_str("</i>");
+            }
             if output.len() > 64 * 1024 {
                 return None;
             }
@@ -247,7 +264,7 @@ pub(super) fn enrich(input: &str, cues: &mut [Cue]) {
                 .or_else(|| styles.get("default"))
                 .copied()
                 .unwrap_or_default();
-            if base.align.is_none() && base.rgb.is_none() && !raw.contains("{\\") {
+            if !base.italic && base.align.is_none() && base.rgb.is_none() && !raw.contains("{\\") {
                 continue;
             }
             if let Some(text) = styled(raw, &cue.text, base, &styles) {
@@ -281,6 +298,14 @@ mod tests {
         let mut cues = parse(input, format).unwrap();
         enrich(input, &mut cues);
         cues
+    }
+
+    #[test]
+    fn italic_overrides_survive_editor_import() {
+        let input = r"[Events]
+Format: Start, End, Text
+Dialogue: 0:00:00.00,0:00:01.00,{\i1}One{\i0} two";
+        assert_eq!(load(input, Format::Ass)[0].text, "<i>One</i> two");
     }
 
     #[test]
@@ -417,6 +442,7 @@ Dialogue: Broken,0:00:00.00,0:00:01.00,{\an99\1c&HGG&}Text\hhere";
             &oversized,
             Style {
                 align: Some(8),
+                italic: false,
                 rgb: None
             },
             &Styles::new()

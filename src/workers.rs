@@ -40,6 +40,7 @@ pub(crate) struct SearchJob {
 }
 #[derive(Clone)]
 pub(crate) struct DownloadJob {
+    pub context: crate::inventory::Context,
     pub title: String,
     pub cancel: Arc<AtomicBool>,
     pub generation: u64,
@@ -185,7 +186,8 @@ pub(crate) fn save(job: DownloadJob, wake: impl FnOnce() + Send + 'static) -> Re
     spawn(
         move || {
             let DownloadJob {
-                title: _,
+                title,
+                context,
                 cancel,
                 generation,
                 subtitle,
@@ -198,14 +200,20 @@ pub(crate) fn save(job: DownloadJob, wake: impl FnOnce() + Send + 'static) -> Re
             collect_downloads(generation, subtitle, second, |sub| {
                 std::fs::create_dir_all(&folder)
                     .map_err(|e| format!("Cannot create subtitle folder: {e}"))?;
-                download(
-                    sub,
+                let mut saved = download(
+                    sub.clone(),
                     folder.clone(),
                     provider_key.trim(),
                     blob.clone(),
                     extract_archives,
                     &cancel,
-                )
+                )?;
+                if let Err(e) = crate::inventory::capture(&title, &context, &sub, &saved) {
+                    saved
+                        .message
+                        .push_str(&format!(" · Library metadata unavailable ({e})"));
+                }
+                Ok(saved)
             })
         },
         wake,
@@ -224,6 +232,7 @@ mod tests {
                 return Err("offline".to_owned());
             }
             Ok(crate::storage::Saved {
+                origins: vec![],
                 message: "Saved".to_owned(),
                 tracks: vec!["ar.srt".into()],
                 files: vec!["ar.srt".into()],

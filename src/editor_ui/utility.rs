@@ -101,7 +101,7 @@ impl Editor {
                 {
                     let _ = self.show_finding(self.selected);
                     *status = error;
-                    ui.close();
+                    self.session.validating = false;
                 }
                 return;
             }
@@ -114,15 +114,29 @@ impl Editor {
             return;
         };
         ui.horizontal_wrapped(|ui| {
-            ui.strong(format!("Cues  {}", report.cues));
-            ui.label(format!("Errors  {}", report.errors));
-            ui.label(format!("Warnings  {}", report.warnings));
+            let f = &mut self.session.finding_filter;
+            ui.selectable_value(f, 0, format!("All {}", report.errors + report.warnings));
+            ui.selectable_value(f, 1, format!("Errors {}", report.errors));
+            ui.selectable_value(f, 2, format!("Warnings {}", report.warnings));
+            ui.selectable_value(f, 3, "Reading speed");
         });
         if report.issues.is_empty() {
             ui.weak("No issues found in the editable track.");
             return;
         }
-        ui.weak("Select a finding to jump to its cue in the editable track.");
+        let issues: Vec<_> = report
+            .issues
+            .iter()
+            .filter(|i| match self.session.finding_filter {
+                1 => matches!(i.severity, Severity::Error),
+                2 => matches!(i.severity, Severity::Warning),
+                3 => i.message.contains("characters per second"),
+                _ => true,
+            })
+            .collect();
+        if issues.is_empty() {
+            ui.weak("No findings in this filter.");
+        }
         if report.errors + report.warnings > report.issues.len() {
             ui.label(format!(
                 "Showing the first {} findings. The totals include all findings.",
@@ -132,11 +146,11 @@ impl Editor {
         let h = ui.spacing().interact_size.y.max(30.);
         let mut chosen = None;
         egui::ScrollArea::vertical()
-            .id_salt(("cue-findings", self.session.generation))
-            .max_height((ui.ctx().content_rect().height() * 0.45).clamp(96., 370.))
-            .show_rows(ui, h, report.issues.len(), |ui, rows| {
+            .id_salt(("cue-findings", self.session.finding_filter))
+            .max_height(ui.available_height().max(30.))
+            .show_rows(ui, h, issues.len(), |ui, rows| {
                 for n in rows {
-                    let issue = &report.issues[n];
+                    let issue = issues[n];
                     let (severity, color) = match issue.severity {
                         Severity::Error => ("Error", ui.visuals().error_fg_color),
                         Severity::Warning => ("Warning", ui.visuals().warn_fg_color),
@@ -160,7 +174,9 @@ impl Editor {
                     .show_finding(index)
                     .err()
                     .unwrap_or_else(|| format!("Cue {} · {}", issue.cue, issue.message));
-                ui.close();
+                if ui.ctx().content_rect().height() < 420. {
+                    self.session.validating = false;
+                }
             }
         }
     }
@@ -385,6 +401,7 @@ mod tests {
             );
         }
         assert!(e.session.tray == Tray::Closed);
+        assert!(e.session.validating);
         assert!(status.starts_with("Cue 2"));
         assert_eq!(e.selected, 1);
         assert_eq!(e.session.play.position, 2000);

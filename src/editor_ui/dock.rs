@@ -132,6 +132,20 @@ impl Editor {
             self.toggle_find();
             return;
         }
+        if cmd == Validate {
+            self.session.validating = !self.session.validating || self.session.inspector_preview;
+            self.session.inspector_preview = false;
+            self.session.tray = Tray::Closed;
+            self.sdh.open = false;
+            return;
+        }
+        if cmd == Sdh {
+            self.session.validating = false;
+        }
+        if cmd == Watch && self.session.validating {
+            self.session.inspector_preview = !self.session.inspector_preview;
+            return;
+        }
         let target = cmd.tray();
         if target != Tray::Closed {
             self.session.tray = if self.session.tray == target {
@@ -400,6 +414,8 @@ impl Editor {
                 let active = match cmd {
                     Dual => self.session.dual_open,
                     Sdh => self.sdh.open,
+                    Validate => self.session.validating && !self.session.inspector_preview,
+                    Watch if self.session.validating => self.session.inspector_preview,
                     Watch if self.sdh.open => true,
                     Watch => {
                         loaded
@@ -617,7 +633,7 @@ impl Editor {
                 }
                 ui.weak("Local video and waveform use ffmpeg and ffprobe. Audio playback uses ffplay. You can edit and play captions without media.");
             }
-            Tray::Validate => self.validation_panel(ui, status),
+            Tray::Validate => {}
             Tray::More => {
                 ui.horizontal_wrapped(|ui| {
                     for cmd in SECONDARY {
@@ -828,8 +844,8 @@ impl Editor {
                     ui.weak("ASS uses centiseconds. Sound preview filters do not remove cues.");
                 } else if s.export_format != Format::Srt {
                     ui.weak("Exports plain text and timing. SSA uses centiseconds.");
-                } else if self.sdh.open {
-                    ui.weak("Use Review styles first for SRT. Choose ASS to keep both languages positioned by speaker.");
+                } else if self.sdh.open || self.sdh.export_styles {
+                    ui.weak("SRT players may ignore colour and positioning. Use styled ASS to retain speaker placement.");
                 }
                 if s.dual || s.export_format != Format::Srt {
                     ui.weak("This export keeps the editable SRT open with its unsaved changes.");

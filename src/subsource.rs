@@ -108,6 +108,7 @@ fn row(v: &Value, langs: &[&str], kind: Media, season: &str, episode: &str) -> O
     }
     Some(Subtitle {
         ss_id: Some(id),
+        metadata:crate::inventory::provider_fields(v),
         language: lang.into(),
         media,
         season: s,

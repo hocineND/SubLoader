@@ -3,6 +3,7 @@ use std::path::PathBuf;
 /// Exact create-new paths from this download, never a scan of the destination.
 #[derive(Debug)]
 pub(crate) struct Saved {
+    pub origins: Vec<crate::inventory::Origin>,
     pub message: String,
     pub tracks: Vec<PathBuf>,
     pub files: Vec<PathBuf>,
@@ -63,12 +64,29 @@ pub(crate) fn handle_archive(bytes: &[u8], folder: &std::path::Path, name: &str,
     let stem=stem.trim_matches(|c|c=='.'||c==' ');
     let stem=if stem.is_empty(){"subtitle"}else{stem};
     for n in 0..1000 {
-        let filename=if n==0{format!("sub-{stem}.zip")}else{format!("sub-{stem}-{n}.zip")};
-        let path=folder.join(&filename);
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path){
-            Ok(mut file)=>{
-                if let Err(e)=file.write_all(bytes){drop(file);let _=std::fs::remove_file(&path);return Err(e.to_string());}
-                return Ok(Saved {message:format!("Saved ZIP to {}",path.display()),files:vec![path],tracks:Vec::new()});
+        let filename = if n == 0 {
+            format!("sub-{stem}.zip")
+        } else {
+            format!("sub-{stem}-{n}.zip")
+        };
+        let path = folder.join(&filename);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => {
+                if let Err(e) = file.write_all(bytes) {
+                    drop(file);
+                    let _ = std::fs::remove_file(&path);
+                    return Err(e.to_string());
+                }
+                return Ok(Saved {
+                    origins: vec![],
+                    message: format!("Saved ZIP to {}", path.display()),
+                    files: vec![path],
+                    tracks: Vec::new(),
+                });
             }
             Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>continue,
             Err(e)=>return Err(e.to_string()),
@@ -106,16 +124,35 @@ fn extract_subtitles(bytes: &[u8], folder: &std::path::Path) -> Result<Saved,Str
     use std::io::{Cursor, Read, Write};
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
     if archive.len() > 2000 { return Err("Too many archive entries".into()); }
+    let mut origins = Vec::new();
+    let mut notes = Vec::new();
     let mut tracks = Vec::new();
     let mut files = Vec::new();
     let mut count = 0;
     let mut total = 0usize;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
-        if entry.is_dir() { continue; }
-        let Some(safe) = entry.enclosed_name() else { continue; };
-        let Some(name) = safe.file_name().and_then(|n| n.to_str()) else { continue; };
-        let extension = std::path::Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        if entry.is_dir() {
+            continue;
+        }
+        let Some(safe) = entry.enclosed_name() else {
+            continue;
+        };
+        let Some(name) = safe.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let extension = std::path::Path::new(name)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if extension == "nfo" && notes.len() < 32 && entry.size() <= 65536 {
+            let mut note = Vec::new();
+            if (&mut entry).take(65536).read_to_end(&mut note).is_ok() {
+                notes.push(crate::inventory::note(&String::from_utf8_lossy(&note)));
+            }
+            continue;
+        }
         if !matches!(extension.as_str(), "srt" | "ass" | "ssa" | "vtt" | "sub") { continue; }
         let mut data = Vec::new();
         (&mut entry).take(4 * 1024 * 1024 + 1).read_to_end(&mut data).map_err(|e| e.to_string())?;
@@ -146,6 +183,11 @@ fn extract_subtitles(bytes: &[u8], folder: &std::path::Path) -> Result<Saved,Str
                         let _=std::fs::remove_file(&path);
                         return Err(e.to_string());
                     }
+                    origins.push(crate::inventory::Origin {
+                        member: name.to_owned(),
+                        archive_path: safe.to_string_lossy().chars().take(512).collect(),
+                        ..Default::default()
+                    });
                     files.push(path.clone());
                     if extension=="srt" { tracks.push(path); }
                     count += 1;
@@ -159,6 +201,16 @@ fn extract_subtitles(bytes: &[u8], folder: &std::path::Path) -> Result<Saved,Str
         if !saved { return Err("Could not allocate a unique filename".into()); }
     }
     if count == 0 { return Err("No supported subtitle files in archive".into()); }
-    Ok(Saved { message: format!("Saved {count} subtitle(s) to {}", folder.display()), tracks, files })
+    for row in &mut origins {
+        if let Some(info) = crate::inventory::matching_note(&notes, &row.member) {
+            row.note = info;
+        }
+    }
+    Ok(Saved {
+        origins,
+        message: format!("Saved {count} subtitle(s) to {}", folder.display()),
+        tracks,
+        files,
+    })
 }
 

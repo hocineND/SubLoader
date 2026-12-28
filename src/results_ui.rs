@@ -52,6 +52,11 @@ fn season_label(season: u32) -> String {
 pub(crate) struct ResultsView {
     entries: Vec<Entry>,
     checked: Vec<usize>,
+    compare: usize,
+    basis: Option<crate::compatibility::Reference>,
+    ratings: Vec<crate::compatibility::Rating>,
+    best: Vec<bool>,
+    by_match: bool,
     footer_height: f32,
     rows: Vec<Row>,
     expanded: HashMap<Node, bool>,
@@ -225,6 +230,64 @@ impl ResultsView {
     fn open(&self, node: &Node, default: bool) -> bool {
         self.expanded.get(node).copied().unwrap_or(default)
     }
+    pub fn compare_to(
+        &mut self,
+        ui: &mut egui::Ui,
+        subs: &[Subtitle],
+        mut refs: Vec<crate::compatibility::Reference>,
+    ) {
+        let checked = self.checked.first().copied();
+        if let Some(i) = checked {
+            let s = &subs[i];
+            refs.push((
+                format!("Selected · {} · {}", s.language, name(s)),
+                crate::compatibility::reference(name(s), &s.metadata),
+                s.season.zip(s.episode),
+            ));
+        }
+        self.compare = self.compare.min(refs.len().saturating_sub(1));
+        if !refs.is_empty() {
+            ui.horizontal(|ui| {
+                ui.label("Compare with");
+                egui::ComboBox::from_id_salt("compat-reference")
+                    .width((ui.available_width() - 165.).clamp(90., 380.))
+                    .truncate()
+                    .selected_text(&refs[self.compare].0)
+                    .show_ui(ui, |ui| {
+                        for (n, (label, ..)) in refs.iter().enumerate() {
+                            ui.selectable_value(&mut self.compare, n, label);
+                        }
+                    });
+                if ui
+                    .checkbox(&mut self.by_match, "Best match first")
+                    .on_hover_text("Estimated from release details. Verify timing in Dual.")
+                    .changed()
+                {
+                    self.dirty = true;
+                }
+            });
+        }
+        let basis = refs.get(self.compare).cloned();
+        if self.basis != basis {
+            self.ratings = basis
+                .as_ref()
+                .map(|(label, r, ep)| {
+                    subs.iter()
+                        .enumerate()
+                        .map(|(i, s)| {
+                            if label.starts_with("Selected ·") && checked == Some(i) {
+                                crate::compatibility::Rating(0, "Comparison reference".into())
+                            } else {
+                                crate::compatibility::rate(r, *ep, s)
+                            }
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            self.basis = basis;
+            self.dirty = true;
+        }
+    }
     fn rebuild(
         &mut self,
         subs: &[Subtitle],
@@ -234,7 +297,7 @@ impl ResultsView {
         season: &str,
         episode: &str,
     ) {
-        let matching: Vec<usize> = self
+        let mut matching: Vec<usize> = self
             .entries
             .iter()
             .enumerate()
@@ -259,6 +322,25 @@ impl ResultsView {
             crate::pairing::suggested(subs, &matching)
                 .filter(|pair| pair.iter().all(|&i| !subs[i].rank_conflict))
         };
+        self.best = vec![false; subs.len()];
+        if !self.ratings.is_empty() {
+            let mut top = HashMap::new();
+            for &i in &matching {
+                let score = self.ratings[i].0;
+                let entry = top
+                    .entry((&subs[i].language, subs[i].season, subs[i].episode))
+                    .or_insert(0);
+                *entry = score.max(*entry);
+            }
+            for &i in &matching {
+                self.best[i] = self.ratings[i].0 >= 40
+                    && self.ratings[i].0
+                        == top[&(&subs[i].language, subs[i].season, subs[i].episode)];
+            }
+            if self.by_match {
+                matching.sort_by_key(|&i| std::cmp::Reverse(self.ratings[i].0));
+            }
+        }
         self.visible = matching.len();
         self.rows.clear();
         let mut seasons: BTreeMap<u32, BTreeMap<Group, Vec<usize>>> = BTreeMap::new();
@@ -571,7 +653,23 @@ impl ResultsView {
                                 if !sub.evidence.is_empty() {
                                     meta.push_str(&format!(" · {}", sub.evidence));
                                 }
-                                let hint = format!("{}\n{language} · {meta}\n{}", name(sub), sub.name);
+                                let mut why = String::new();
+                                if let Some(r) = self.ratings.get(*i) {
+                                    let badge = if self.best[*i] {
+                                        "★ Best match · "
+                                    } else {
+                                        ""
+                                    };
+                                    meta = format!("{badge}{} · {meta}", r.label());
+                                    why = format!("\nEstimate only · {}", r.1);
+                                }
+                                let hint = format!(
+                                    "{}\n{language} · {meta}\n{}{}{}",
+                                    name(sub),
+                                    sub.name,
+                                    sub.metadata,
+                                    why
+                                );
                                 ui.allocate_ui_with_layout(
                                     egui::vec2(text_width, row_height),
                                     egui::Layout::top_down(egui::Align::Min),
@@ -582,8 +680,18 @@ impl ResultsView {
                                         ui.add(egui::Label::new(name(sub)).truncate().selectable(true))
                                             .on_hover_text(&hint);
                                         ui.add(
-                                            egui::Label::new(egui::RichText::new(&meta).size(12.0).weak())
-                                                .truncate(),
+                                            egui::Label::new(name(sub)).truncate().selectable(true),
+                                        )
+                                        .on_hover_text(&hint);
+                                        ui.add(
+                                            egui::Label::new(if self.best[*i] {
+                                                egui::RichText::new(&meta).size(12.).strong().color(
+                                                    crate::theme::accent(ui.visuals().dark_mode),
+                                                )
+                                            } else {
+                                                egui::RichText::new(&meta).size(12.).weak()
+                                            })
+                                            .truncate(),
                                         )
                                         .on_hover_text(&hint);
                                     },
@@ -638,6 +746,22 @@ mod tests {
     use super::*;
     fn sub(name: &str, language: &str) -> Subtitle {
         serde_json::from_value(serde_json::json!({"release_name":name,"language":language})).unwrap()
+    }
+    #[test]
+    fn match_order_retains_provider_indices() {
+        let subs = vec![sub("First", "DE"), sub("Second", "DE")];
+        let mut view = ResultsView::default();
+        view.reset(&subs);
+        view.checked.push(0);
+        view.by_match = true;
+        view.ratings = vec![
+            crate::compatibility::Rating(1, String::new()),
+            crate::compatibility::Rating(100, String::new()),
+        ];
+        view.rebuild(&subs, "", "", false, "", "");
+        assert!(matches!(view.rows.first(), Some(Row::Subtitle(1, 0))));
+        assert_eq!(view.checked, vec![0]);
+        assert_eq!(view.best, vec![false, true]);
     }
     #[test]
     fn mixed_results_keep_movies_above_seasons() {

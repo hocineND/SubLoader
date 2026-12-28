@@ -1,5 +1,4 @@
-//! Local subtitle inventory. Run on a worker; no subtitle contents or network
-//! requests are needed. History enriches files, but does not define the library.
+//! Local subtitle inventory. Run on a worker; bounded local reads only, no network requests. History enriches files, but does not define the library.
 use crate::{
     extension_registry::ordinary,
     language,
@@ -48,6 +47,14 @@ pub(crate) struct Title {
 impl Title {
     pub fn key(&self) -> String {
         if self.media == Media::All {
+            if let Some(id) = self
+                .files
+                .first()
+                .map(|f| &f.identity)
+                .filter(|k| !k.is_empty())
+            {
+                return id.clone();
+            }
             return format!("file:{:?}", self.files.first().map(|t| &t.path));
         }
         Self::key_for(&self.title, self.year, self.media)
@@ -69,6 +76,9 @@ pub(crate) struct Track {
     pub details: String,
     pub format: String,
     pub signature: Option<String>,
+    pub metadata: String,
+    pub identity: String,
+    pub badges: String,
 }
 
 /// The suggested files still need a timing review. Never silently choose
@@ -125,7 +135,14 @@ fn safe_directory(dir: &Path) -> bool {
 
 /// Exact paths from the newest history records take precedence. Never scan
 /// a whole directory merely because one file in it appeared in history.
+#[cfg(test)]
 pub(crate) fn scan(roots: Vec<PathBuf>, history: Vec<Hint>) -> Collection {
+    gather(roots, history, false)
+}
+pub(crate) fn scan_indexed(roots: Vec<PathBuf>, history: Vec<Hint>) -> Collection {
+    gather(roots, history, true)
+}
+fn gather(roots: Vec<PathBuf>, history: Vec<Hint>, persist: bool) -> Collection {
     let mut warnings = Vec::new();
     let mut files = HashMap::<PathBuf, (Option<Hint>, bool)>::new();
     let mut parents = HashMap::new();
@@ -152,6 +169,7 @@ pub(crate) fn scan(roots: Vec<PathBuf>, history: Vec<Hint>) -> Collection {
     let mut seen = HashSet::new();
     let mut todo = VecDeque::new();
     let mut count = 0;
+    let mut notes = HashMap::<PathBuf, Vec<crate::inventory::Note>>::new();
     for root in roots.into_iter().take(MAX_ENTRIES) {
         if !safe_directory(&root) {
             skipped = true;
@@ -166,7 +184,7 @@ pub(crate) fn scan(roots: Vec<PathBuf>, history: Vec<Hint>) -> Collection {
             skipped = true;
             continue;
         }
-        let Ok(entries) = fs::read_dir(dir) else {
+        let Ok(entries) = fs::read_dir(&dir) else {
             skipped = true;
             continue;
         };
@@ -191,6 +209,17 @@ pub(crate) fn scan(roots: Vec<PathBuf>, history: Vec<Hint>) -> Collection {
                 } else if seen.insert(path.clone()) {
                     todo.push_back((path, depth + 1));
                 }
+            } else if path
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("nfo"))
+                && ordinary(&path, false).is_ok()
+            {
+                let found = notes.entry(dir.clone()).or_default();
+                if found.len() < 128 {
+                    if let Some(raw) = crate::inventory::read(&path, 65536) {
+                        found.push(crate::inventory::note(&String::from_utf8_lossy(&raw)));
+                    }
+                }
             } else if kind.is_file() && subtitle(&path) {
                 // The root itself can be e.g. Downloads. Never turn its name into a movie.
                 files.entry(path).or_default().1 = depth > 0;
@@ -199,14 +228,31 @@ pub(crate) fn scan(roots: Vec<PathBuf>, history: Vec<Hint>) -> Collection {
     }
 
     let mut by_title = HashMap::new();
-    for (path, (hint, nested)) in files {
+    let mut index = crate::inventory::Index::open(persist);
+    index.prepare(files.keys());
+    let mut seen_hash = HashMap::new();
+    let mut entries: Vec<_> = files.into_iter().collect();
+    entries.sort_by(|x, y| x.0.cmp(&y.0));
+    for (path, (hint, nested)) in entries {
         if ordinary(&path, false).is_err() {
             continue;
         }
         let date = fs::symlink_metadata(&path)
             .and_then(|m| m.modified())
             .unwrap_or(SystemTime::UNIX_EPOCH);
-        let mut item = classify(path, hint.unwrap_or_default(), nested);
+        let hint = hint.unwrap_or_default();
+        let mut item = classify(path.clone(), hint.clone(), nested);
+        let date = index.enrich(
+            &path,
+            &hint,
+            &mut item,
+            notes
+                .get(path.parent().unwrap())
+                .map(Vec::as_slice)
+                .unwrap_or_default(),
+            date,
+            &mut seen_hash,
+        );
         by_title
             .entry(item.key())
             .and_modify(|(title, modified): &mut (Title, SystemTime)| {
@@ -214,6 +260,9 @@ pub(crate) fn scan(roots: Vec<PathBuf>, history: Vec<Hint>) -> Collection {
                 title.files.append(&mut item.files);
             })
             .or_insert((item, date));
+    }
+    if let Err(e) = index.save() {
+        warnings.push(format!("Could not update Library metadata · {e}"));
     }
     let mut grouped: Vec<_> = by_title.into_iter().collect();
     grouped.sort_unstable_by(|(a, (_, x)), (b, (_, y))| y.cmp(x).then_with(|| a.cmp(b)));
@@ -254,7 +303,7 @@ pub(crate) fn scan(roots: Vec<PathBuf>, history: Vec<Hint>) -> Collection {
 
 // SubLoader writes "Title (year)/Season 01/S01E02/sub-...". Prefer that
 // structure over guessing from a generic archive entry such as "English.srt".
-fn split_year(s: &str) -> (&str, Option<u32>) {
+pub(crate) fn split_year(s: &str) -> (&str, Option<u32>) {
     let s = s.trim();
     if let Some((title, year)) = s.strip_suffix(')').and_then(|s| s.rsplit_once(" (")) {
         if let Ok(year @ 1888..=2100) = year.parse() {
@@ -268,7 +317,7 @@ fn folder_name(dir: &Path) -> &str {
     dir.file_name().and_then(|s| s.to_str()).unwrap_or_default()
 }
 
-fn season_number(name: &str) -> Option<u32> {
+pub(crate) fn season_number(name: &str) -> Option<u32> {
     let (word, n) = name.split_once(' ')?;
     word.eq_ignore_ascii_case("season")
         .then(|| n.parse().ok())
@@ -280,7 +329,7 @@ fn folder_episode(name: &str) -> Option<(u32, u32)> {
     Some((s.parse().ok()?, e.parse().ok()?))
 }
 
-fn generic(name: &str) -> bool {
+pub(crate) fn generic(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     matches!(
         lower.as_str(),
@@ -572,6 +621,9 @@ fn classify(path: PathBuf, hint: Hint, nested: bool) -> Title {
         details,
         format,
         signature,
+        badges: String::new(),
+        metadata: String::new(),
+        identity: String::new(),
     };
     Title {
         title,

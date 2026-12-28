@@ -149,12 +149,19 @@ impl Editor {
         let mut action = Action::Stay;
         let r = ui.available_rect_before_wrap();
         let narrow = r.width() < 755.;
+        if self.session.tray == Tray::Validate {
+            self.session.tray = Tray::Closed;
+            self.session.validating = true;
+            self.session.inspector_preview = false;
+            self.sdh.open = false;
+        }
         let full = self.session.fullscreen;
         self.session.timeline.compact = r.height() < 730.;
         // Reserve the inspector before laying out the ruler. Keep the
         // transport and previous/next cue controls at the minimum window size.
-        self.session.timeline.transport_only =
-            self.sdh.open && !full && r.height() < if r.width() < 785. { 650. } else { 550. };
+        self.session.timeline.transport_only = (self.sdh.open || self.session.validating)
+            && !full
+            && r.height() < if r.width() < 785. { 650. } else { 550. };
         let t = self.session.timeline.height(
             self.session.dual_open && self.reference.is_some(),
             r.width(),
@@ -181,6 +188,8 @@ impl Editor {
                     self.session.fullscreen = false;
                 } else if self.session.tray != Tray::Closed {
                     self.session.tray = Tray::Closed;
+                } else if self.session.validating {
+                    self.session.validating = false;
                 } else if self.sdh.open {
                     self.sdh.open = false;
                 } else if self.session.find_open {
@@ -237,7 +246,68 @@ impl Editor {
                 });
                 body.min.y += 29.;
             }
-            if self.sdh.open {
+            if self.session.validating {
+                let mut right = body;
+                let width = body.width();
+                if width >= 735. {
+                    let ratio = &mut self.session.inspector_width;
+                    if *ratio == 0. {
+                        *ratio = 0.62;
+                    }
+                    body.max.x = body.left() + (width * *ratio).clamp(395., width - 330.);
+                    right.min.x = body.right() + 9.;
+                    grip(
+                        ui,
+                        Rect::from_min_max(body.right_top(), right.left_bottom()),
+                        false,
+                        ratio,
+                        width,
+                    );
+                } else {
+                    body.max.y =
+                        body.top() + (body.height() - 185.).clamp(0., body.height().max(0.) * 0.42);
+                    right.min.y = body.bottom() + 5.;
+                }
+                if body.height() > 55. {
+                    if self.session.dual_open {
+                        pane(ui, "dual-grid", body, |ui| self.dual_grid(ui, status));
+                    } else {
+                        if body.height() > 300. {
+                            let mut draft = body;
+                            draft.min.y = body.bottom() - 165.;
+                            body.max.y = draft.top() - 6.;
+                            card(ui, draft);
+                            pane(ui, "draft", draft.shrink(5.), |ui| self.text(ui));
+                        }
+                        pane(ui, "table", body, |ui| self.list(ui));
+                    }
+                }
+                card(ui, right);
+                pane(ui, "inspector", right.shrink(6.), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut self.session.inspector_preview, true, "Preview");
+                        ui.selectable_value(
+                            &mut self.session.inspector_preview,
+                            false,
+                            "Validation",
+                        );
+                        if ui.button("×").on_hover_text("Close panel").clicked() {
+                            self.session.validating = false;
+                        }
+                    });
+                    ui.separator();
+                    if self.session.inspector_preview {
+                        pane(
+                            ui,
+                            "inspector-preview",
+                            ui.available_rect_before_wrap(),
+                            |ui| self.preview(ui),
+                        );
+                    } else {
+                        self.validation_panel(ui, status);
+                    }
+                });
+            } else if self.sdh.open {
                 // Keep the SDH inspector under the live preview. The normal grid,
                 // cue selection and the one transport remain shared across modes.
                 let mut right = body;
@@ -263,7 +333,12 @@ impl Editor {
                 if h > 160. {
                     let mut video = right;
                     let max_panel = (h - 74.).max(75.);
-                    let panel_height = (h * 0.42).clamp(175., 196.).min(max_panel);
+                    let panel_height = if self.sdh.transferring() {
+                        (h * 0.62).clamp(265., 460.)
+                    } else {
+                        (h * 0.42).clamp(175., 196.)
+                    }
+                    .min(max_panel);
                     controls.min.y = right.bottom() - panel_height;
                     video.max.y = controls.top() - 5.;
                     pane(ui, "sdh-preview", video, |ui| self.preview(ui));

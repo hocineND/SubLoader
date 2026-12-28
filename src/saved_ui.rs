@@ -67,6 +67,34 @@ pub(crate) struct Saved {
     searching: bool,
     locate: Option<PathBuf>,
 }
+impl Saved {
+    pub(crate) fn releases(&self, query: &str) -> Vec<crate::compatibility::Reference> {
+        let (q, y) = collection::split_year(query);
+        self.data
+            .titles
+            .iter()
+            .filter(|t| {
+                t.title.eq_ignore_ascii_case(q) && (y.is_none() || t.year.is_none() || t.year == y)
+            })
+            .flat_map(|t| &t.files)
+            .map(|t| {
+                let file = t.path.file_name().unwrap_or_default().to_string_lossy();
+                (
+                    format!("Library · {} · {file}", t.language),
+                    crate::compatibility::reference(
+                        if t.release.is_empty() || !t.release.contains('.') {
+                            &file
+                        } else {
+                            &t.release
+                        },
+                        &t.metadata,
+                    ),
+                    t.season.zip(t.episode),
+                )
+            })
+            .collect()
+    }
+}
 fn locate<'a>(library: &'a Collection, path: &Path) -> Option<(&'a Title, &'a Track)> {
     library.titles.iter().find_map(|title| {
         title
@@ -161,7 +189,7 @@ impl Saved {
         self.refresh = false;
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let mut data = collection::scan(roots, hints);
+            let mut data = collection::scan_indexed(roots, hints);
             library.apply_matches(&mut data);
             let _ = tx.send(data);
             ctx.request_repaint();
@@ -328,12 +356,13 @@ impl Saved {
             ui.set_width((size.x - 60.).clamp(210., 560.));
             if self.confirm_forget {
                 ui.heading("Forget Library activity?");
-                ui.label("Clear the last cue, edited file shortcuts and all title matches. Files, folders and download history stay in place.");
+                ui.label("Clear the metadata index, last cue, edited file shortcuts and title matches. Files, folders and download history stay in place.");
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Cancel").clicked() {
                         self.confirm_forget = false;
                     }
                     if ui.button("Forget activity").clicked() {
+                        if let Err(e)=crate::inventory::forget(){self.notice=Feedback::Error(e);return;}
                         let prefs = &mut app.prefs.library;
                         prefs.resume = None;
                         prefs.matches.clear();

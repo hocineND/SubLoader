@@ -1,5 +1,5 @@
 //! Hearing-impaired captions are annotations on the two original timelines.
-//! Never write the reference, manufacture a cue for a gap or re-run detection
+//! Never write the reference, invent missing dialogue or re-run detection
 //! on every frame. Only an explicit, reviewed edit changes subtitle text.
 mod detect;
 mod export;
@@ -8,6 +8,7 @@ mod journey;
 mod panel;
 #[cfg(test)]
 mod tests;
+mod transfer;
 use super::{formatting, session::Proposal, Cue, Editor};
 pub(super) use detect::Kind;
 use eframe::egui::Color32;
@@ -19,6 +20,7 @@ enum Tab {
     #[default]
     Speakers,
     Cleanup,
+    Transfer,
 }
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum Sounds {
@@ -35,6 +37,7 @@ struct Speaker {
 
 #[derive(Clone, Copy)]
 pub(super) struct Annotation {
+    embedded: bool,
     detected: Kind,
     correction: Option<Kind>,
     speaker: Option<usize>,
@@ -51,6 +54,7 @@ pub(super) struct State {
     pub open: bool,
     pub export_styles: bool,
     tab: Tab,
+    transfer: transfer::Settings,
     main: Vec<Annotation>,
     other: Vec<Annotation>,
     speakers: Vec<Speaker>,
@@ -70,6 +74,7 @@ impl Default for State {
             open: false,
             export_styles: false,
             tab: Tab::Speakers,
+            transfer: Default::default(),
             main: Vec::new(),
             other: Vec::new(),
             speakers: Vec::new(),
@@ -87,6 +92,9 @@ impl Default for State {
 }
 
 impl State {
+    pub(super) fn transferring(&self) -> bool {
+        self.tab == Tab::Transfer
+    }
     fn add(&mut self, label: Option<String>, style: (Option<Color32>, Option<u8>)) -> usize {
         const COLORS: [Color32; 6] = [
             Color32::from_rgb(255, 215, 0),
@@ -116,7 +124,7 @@ impl State {
 
     fn analyze(&mut self, cue: &Cue) -> Annotation {
         let d = detect::detect(&cue.text);
-        let style = if cue.text.starts_with(r"{\") || cue.text.contains('<') {
+        let style = if cue.text.contains(r"{\") || cue.text.contains('<') {
             formatting::speaker_style(&cue.text)
         } else {
             (None, None)
@@ -141,6 +149,7 @@ impl State {
             None
         };
         Annotation {
+            embedded: false,
             detected: d.kind,
             correction: None,
             speaker,
@@ -157,6 +166,7 @@ impl State {
         }
     }
     pub fn set_other(&mut self, other: &[Cue]) {
+        self.transfer.plan = None;
         self.other = other.iter().map(|cue| self.analyze(cue)).collect();
     }
     pub fn register_styles(&mut self) {
@@ -168,6 +178,7 @@ impl State {
         self.main = main.iter().map(|cue| self.analyze(cue)).collect();
     }
     pub fn swap(&mut self) {
+        self.transfer.plan = None;
         std::mem::swap(&mut self.main, &mut self.other);
     }
     pub fn splice(
@@ -177,6 +188,7 @@ impl State {
         cues: &[Cue],
         saved: Option<Vec<Annotation>>,
     ) -> Vec<Annotation> {
+        self.transfer.plan = None;
         let fresh = saved.unwrap_or_else(|| {
             cues.iter()
                 .enumerate()
@@ -184,6 +196,7 @@ impl State {
                     let mut a = self.analyze(c);
                     if removed == cues.len() || removed == 1 && cues.len() == 2 {
                         let old = self.main[at + i.min(removed - 1)];
+                        a.embedded = old.embedded;
                         a.correction = old.correction;
                         a.assignment = old.assignment;
                     }
@@ -200,6 +213,7 @@ impl State {
             .map(|(&i, cue)| {
                 let prior = self.main[i];
                 let mut a = self.analyze(cue);
+                a.embedded = prior.embedded;
                 a.correction = prior.correction;
                 a.assignment = prior.assignment.or(prior.speaker.map(Some));
                 a
@@ -275,6 +289,9 @@ impl Editor {
         let speaker = self.sdh.speakers.get(self.speaker_id(main, i)?)?;
         Some((speaker.color, speaker.name.clone()))
     }
+    fn uses_embedded(&self, main: bool, i: usize) -> bool {
+        self.sdh.track(main).get(i).is_some_and(|a| a.embedded)
+    }
     pub(super) fn caption<'a>(
         &self,
         main: bool,
@@ -293,7 +310,10 @@ impl Editor {
                     Sounds::Dim => line.color = Some(Color32::from_gray(153)),
                     Sounds::Show => {}
                 }
-            } else if let Some(id) = self.speaker_id(main, i) {
+            } else if let Some(id) = self
+                .speaker_id(main, i)
+                .filter(|_| !self.uses_embedded(main, i))
+            {
                 let s = &self.sdh.speakers[id];
                 line.color = Some(s.color);
                 line.position = Some(s.position);
@@ -365,4 +385,16 @@ impl Editor {
         self.session.proposal = Some(proposal);
         Ok(())
     }
+}
+
+pub(super) fn classify(text: &str) -> (u8, bool) {
+    let d = detect::detect(text);
+    (
+        match d.kind {
+            Kind::Dialogue => 0,
+            Kind::Sound => 1,
+            Kind::Music => 2,
+        },
+        d.speaker.is_some(),
+    )
 }

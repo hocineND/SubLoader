@@ -12,6 +12,9 @@ fn bidi_lines(text: &str) -> String {
     text.split('\n')
         .map(|line| {
             if line
+                .replace(r"{\i1}", "")
+                .replace(r"{\u1}", "")
+                .replace(r"{\b1}", "")
                 .chars()
                 .find(|c| c.is_alphabetic())
                 .is_some_and(|c| crate::subtitle_display::needs_rtl(c.encode_utf8(&mut [0; 4])))
@@ -44,7 +47,10 @@ impl Editor {
                     .1
             };
             for (i, cue) in track.iter().enumerate() {
-                let (color, position) = if let Some(id) = self.speaker_id(main, i) {
+                let (color, position) = if let Some(id) = self
+                    .speaker_id(main, i)
+                    .filter(|_| !self.uses_embedded(main, i))
+                {
                     let s = &self.sdh.speakers[id];
                     (s.color, s.position)
                 } else {
@@ -68,7 +74,7 @@ impl Editor {
                     color.b(),
                     color.g(),
                     color.r(),
-                    bidi_lines(&text)
+                    bidi_lines(&formatting::ass_lines(&cue.text))
                 );
                 bytes += text.len();
                 if text.len() > 65536 || bytes > 32 * 1024 * 1024 {

@@ -1,9 +1,18 @@
 use serde::Deserialize;
 #[derive(Clone, Deserialize,Default)]
 pub(crate) struct Subtitle {
-    #[serde(skip)] pub ss_id:Option<u64>, #[serde(skip)] pub local:Option<std::path::PathBuf>,
-    #[serde(skip)] pub rank_conflict:bool, #[serde(skip)] pub rank:i32,
-    #[serde(skip)] pub evidence:String,
+    #[serde(skip)]
+    pub metadata: String,
+    #[serde(skip)]
+    pub ss_id: Option<u64>,
+    #[serde(skip)]
+    pub local: Option<std::path::PathBuf>,
+    #[serde(skip)]
+    pub rank_conflict: bool,
+    #[serde(skip)]
+    pub rank: i32,
+    #[serde(skip)]
+    pub evidence: String,
     #[serde(skip)]
     pub(crate) media: Media,
     pub(crate) release_name: String,

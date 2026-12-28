@@ -381,3 +381,7 @@ fn tests_for_studio() -> Editor {
         .collect();
     Editor::new(cues, "Film".into(), "DE".into(), "".into(), None, 0).unwrap()
 }
+
+pub(crate) fn accessibility(text: &str) -> (u8, bool) {
+    sdh::classify(text)
+}

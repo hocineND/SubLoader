@@ -411,7 +411,7 @@ impl Views {
 fn file_row(ui: &mut Ui, track: &Track, action: &mut Option<Action>) {
     let wide = ui.available_width() >= 480.;
     let path = track.path.display().to_string();
-    let edit = track.format == "SRT";
+    let edit = matches!(track.format.as_str(), "SRT" | "ASS" | "SSA" | "VTT");
     let name = if edit { "Edit" } else { "Open folder" };
     let label = format!(
         "{name} · {} · {} · {path}",
@@ -427,6 +427,15 @@ fn file_row(ui: &mut Ui, track: &Track, action: &mut Option<Action>) {
             menu(ui, &format!("File options · {path}"), |ui| {
                 ui.add(egui::Label::new(RichText::new(&path).small().weak()).wrap());
                 ui.separator();
+                if !track.metadata.is_empty() {
+                    ui.collapsing("Technical details", |ui| {
+                        egui::ScrollArea::vertical()
+                            .max_height(280.)
+                            .show(ui, |ui| {
+                                ui.add(egui::Label::new(&track.metadata).wrap().selectable(true));
+                            });
+                    });
+                }
                 if ui.button("Open folder").clicked() {
                     *action = Some(Action::OpenFolder(track.path.clone()));
                     ui.close();
@@ -455,11 +464,16 @@ fn file_row(ui: &mut Ui, track: &Track, action: &mut Option<Action>) {
             }
             let room = (ui.available_rect_before_wrap().right() - start).max(1.);
             let (_, rect) = ui.allocate_space(vec2(room, 46.));
-            let info = [track.details.as_str(), &track.format, &track.source]
-                .into_iter()
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join("  ·  ");
+            let info = [
+                track.badges.as_str(),
+                track.details.as_str(),
+                &track.format,
+                &track.source,
+            ]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("  ·  ");
             cards::line(
                 ui,
                 rect.left_center() - vec2(0., 11.),

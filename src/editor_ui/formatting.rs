@@ -105,7 +105,10 @@ const MARKERS: [&str; 10] = [
     r"{\an9}",
 ];
 
-fn prefix(text: &str) -> (Option<u8>, &str) {
+pub(super) fn prefix(original: &str) -> (Option<u8>, &str) {
+    let text = original.trim_start_matches([
+        '\u{202b}', '\u{202a}', '\u{200f}', '\u{200e}', '\u{2067}', '\u{feff}',
+    ]);
     if text.starts_with(r"{\an") {
         if let Some(&n @ b'1'..=b'9') = text.as_bytes().get(4) {
             if text.as_bytes().get(5) == Some(&b'}') {
@@ -113,7 +116,7 @@ fn prefix(text: &str) -> (Option<u8>, &str) {
             }
         }
     }
-    (None, text)
+    (None, original)
 }
 
 fn horizontal(position: u8) -> Align {
@@ -144,6 +147,27 @@ pub(super) struct Caption<'a> {
     pub text: &'a str,
     pub color: Option<Color32>,
     pub position: Option<u8>,
+}
+
+pub(super) fn ass_lines(text: &str) -> String {
+    let mut out = String::new();
+    let mut last = [false; 3];
+    for g in Cue::parse(text).glyphs {
+        let next = [g.style.italic, g.style.bold, g.style.underline];
+        for (i, key) in ["i", "b", "u"].iter().enumerate() {
+            if last[i] != next[i] {
+                out.push_str(&format!(r"{{\{key}{}}}", u8::from(next[i])));
+            }
+        }
+        last = next;
+        out.push(g.ch);
+    }
+    for (i, key) in ["i", "b", "u"].iter().enumerate() {
+        if last[i] {
+            out.push_str(&format!(r"{{\{key}0}}"));
+        }
+    }
+    out
 }
 
 pub(super) fn speaker_style(text: &str) -> (Option<Color32>, Option<u8>) {
@@ -199,7 +223,7 @@ impl Cue {
         let (position, mut s) = prefix(text);
         let align = horizontal(position.unwrap_or(2));
         let mut glyphs = Vec::new();
-        let mut i = text.len() - s.len(); // ASCII prefix
+        let mut i = text[..text.len() - s.len()].chars().count();
         let mut depth = [0usize; 3];
         let mut colors = Vec::new();
         while let Some(c) = s.chars().next() {

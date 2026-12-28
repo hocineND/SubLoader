@@ -466,17 +466,16 @@ impl Builder<'_> {
     }
 }
 
-pub(super) fn propose(
+pub(super) fn match_rows(
     a: &[Cue],
     b: &[Cue],
     projected: &[Cue],
     links: &[Link],
     metadata: (Metadata, Metadata),
-    summary: String,
-) -> Result<Proposal, String> {
+) -> Result<Vec<ReviewRow>, String> {
     super::links::check_all(links, a.len(), b.len())?;
-    if projected.len() != a.len() || projected.iter().zip(a).any(|(x, y)| x.text != y.text) {
-        return Err("Timing changed the editable dialogue.".into());
+    if projected.len() != a.len() {
+        return Err("Invalid timing projection".into());
     }
     let mut builder = Builder {
         a,
@@ -497,6 +496,22 @@ pub(super) fn propose(
     builder.gap(a.len(), b.len());
     let mut rows = builder.rows;
     guard_boundaries(&mut rows, a, b);
+    Ok(rows)
+}
+
+pub(super) fn propose(
+    a: &[Cue],
+    b: &[Cue],
+    projected: &[Cue],
+    links: &[Link],
+    metadata: (Metadata, Metadata),
+    summary: String,
+) -> Result<Proposal, String> {
+    super::links::check_all(links, a.len(), b.len())?;
+    if projected.len() != a.len() || projected.iter().zip(a).any(|(x, y)| x.text != y.text) {
+        return Err("Timing changed the editable dialogue.".into());
+    }
+    let rows = match_rows(a, b, projected, links, metadata)?;
     let cues: Vec<_> = rows.iter().flat_map(|r| r.output(a)).cloned().collect();
     let changed = rows
         .iter()

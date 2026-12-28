@@ -51,6 +51,8 @@ Automatic corrections require at least eight timing matches covering at least 60
 
 ## Save and preview results
 
+**Compare with** appears when a video, a matching title in the loaded Library, an editor track or a checked subtitle provides a reference. Hover over the estimate under a release for the reasons. **Best match first** sorts the current results without changing the files you checked. An exact release, edition, episode, source, frame rate or duration can provide stronger evidence than resolution or the audio codec. DDP 5.1 describes the audio mix. Confirm actual timing in Dual after download.
+
 Use the square language badge beside **Save** to check the language. A successful download changes **Save** to **Preview**. Preview shows up to 400 lines, 512 characters per line, with a file picker for packs. A ZIP saved without extraction shows its path. Missing files bring back **Save**. **Retry** repeats a failed download.
 
 Check rows to reveal actions at the bottom of the results. Choose **All** beside the language badges to remove the language filter. Selection survives filtering within one search. **Save** skips existing downloads and saves the rest in sequence. **Clear** deselects rows. Select one saved SRT in any supported language to send it to **Translate**. Translation still requires explicit approval.
@@ -63,9 +65,15 @@ SubLoader remembers up to 500 downloads locally in `downloads.json` beside setti
 
 1. Open **Library** with Ctrl+2. It includes subtitle files in the download folder, individual files from download history and folders you add. Press F5 after moving files. Scans stay local and stop after five directory levels or 10,000 entries.
 2. Search by title, filename, release or language. Open a movie or choose a series, season and episode. Use **Match title** to correct a name locally. **Find posters** explicitly looks up a [Cinemeta match](../POSTERS.md). Neither action renames the files.
-3. Choose **Edit** beside an SRT. When a release has a unique second-language match, the editor shows it as a locked reference. **Review pair** also opens both tracks in the editor. If several editions compete, drop the two files you want onto the grid.
+3. Choose **Edit** beside an SRT, ASS, SSA or WebVTT file. When a release has a unique second-language match, the editor shows it as a locked reference. **Review pair** also opens both tracks in the editor. If several editions compete, drop the two files you want onto the grid.
 4. In the [editor](editor-buttons.md), press Ctrl+S to open **Export**. Choose **SRT → Save a copy…** and a new filename. **Resume** remembers the file and cue on disk. Save before leaving to keep text or timing changes. Use **Locate file** if the last file moved.
-5. The Library menu offers **Manage folders**. Removing a folder stops scanning it. **Forget Library activity** clears matches, up to 500 edited copy shortcuts and the last cue. Both actions leave files on disk. Download history is managed separately.
+5. The Library menu offers **Manage folders**. Removing a folder stops scanning it. **Forget Library activity** clears the metadata index, matches, up to 500 edited copy shortcuts and the last cue. Both actions leave files on disk. Download history is managed separately.
+
+### Where Library details come from
+
+Downloads keep their title and subtitle language through ZIP extraction. Each file has its own entry in the local `subtitle-index.json` beside settings. Open the file menu and choose **Technical details** for available provider information, original member name, matching NFO fields, accessibility clues and checksum. The index is separate from the download list. Scanning a folder rebuilds local clues, but cannot recover provider details that were never saved.
+
+A matching season folder or consecutive sibling names can identify compact episode numbers like 101–110. For an unidentified group, **Match title** assigns one series while retaining episode numbers. Recently added uses the first recorded import time. Identical copies are flagged and left in place. A missing file with a unique matching checksum can recover its metadata after a move into a scanned folder.
 
 ## Combine two tracks
 

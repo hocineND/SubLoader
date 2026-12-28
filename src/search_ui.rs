@@ -683,6 +683,33 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     let downloading = !app.downloads.pending.is_empty();
     let archive = app.blob.is_some();
+    let mut refs = vec![];
+    if let Some(v) = app.video.as_ref().and_then(|draft| {
+        draft.original(
+            &app.title,
+            app.result_media,
+            &app.result_season,
+            &app.result_episode,
+        )
+    }) {
+        refs.push((
+            format!("Video · {}", v.release),
+            v.release.clone(),
+            v.season.zip(v.episode),
+        ));
+    }
+    refs.extend(app.saved.releases(&app.result_title));
+    let (a, b) = app.tools.editor_tracks();
+    for path in [b, a].into_iter().flatten() {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let ep = match crate::result_tree::parse_name(&name) {
+            Some((s, crate::result_tree::Group::Episode(e))) => Some((s, e)),
+            _ => None,
+        };
+        let item = (format!("Editor · {name}"), name.into_owned(), ep);
+        refs.push(item)
+    }
+    app.results_view.compare_to(ui, &app.results, refs);
     let selected = app.results_view.show(
         ui,
         &app.results,
@@ -839,6 +866,17 @@ fn download_selection(app: &mut App, ui: &egui::Ui, selection: Selection) {
         jobs.push_back((
             id,
             DownloadJob {
+                context: crate::inventory::Context {
+                    imdb: app
+                        .posters
+                        .chosen
+                        .as_ref()
+                        .map(|t| t.imdb.clone())
+                        .unwrap_or_default(),
+                    season: season.parse().ok(),
+                    episode: episode.parse().ok(),
+                    series: sub.media == Media::Series || app.result_media == Media::Series,
+                },
                 title: app.result_title.clone(),
                 cancel: Default::default(),
                 generation: app.search_generation,

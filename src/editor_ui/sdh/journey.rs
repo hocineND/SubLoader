@@ -54,6 +54,36 @@ fn click(ctx: &Context, e: &mut Editor, label: &str) {
 }
 
 #[test]
+fn review_from_the_toolbar_keeps_both_tracks_unchanged() {
+    let ctx = Context::default();
+    crate::theme::apply_theme(&ctx, false, false, true);
+    ctx.enable_accesskit();
+    let cue = |text: &str| Cue {
+        start_ms: 1000,
+        end_ms: 2200,
+        text: text.into(),
+    };
+    let a = vec![cue("Hallo")];
+    let b = vec![cue("NORA: Hello")];
+    let mut e = Editor::new(
+        a.clone(),
+        "Test".into(),
+        "DE".into(),
+        String::new(),
+        Some(("EN".into(), b.clone())),
+        0,
+    )
+    .unwrap();
+    click(&ctx, &mut e, "SDH");
+    click(&ctx, &mut e, "Transfer");
+    click(&ctx, &mut e, "Review transfer");
+    assert!(e.sdh.transfer.plan.is_some());
+    click(&ctx, &mut e, "Back");
+    assert_eq!(e.cues, a);
+    assert_eq!(e.reference_snapshot().unwrap().1, b);
+}
+
+#[test]
 fn assign_and_position_a_speaker_on_both_preview_tracks_without_edits() {
     let ctx = Context::default();
     crate::theme::apply_theme(&ctx, false, false, true);

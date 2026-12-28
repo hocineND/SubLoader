@@ -7,7 +7,7 @@ use std::{time::Duration,sync::atomic::{AtomicBool,Ordering}};
 struct SearchResponse {
     status: bool,
     #[serde(default)]
-    subtitles: Vec<Subtitle>,
+    subtitles: Vec<serde_json::Value>,
 }
 fn client() -> Result<Client, String> {
     Client::builder().timeout(Duration::from_secs(30)).build().map_err(|e| e.to_string())
@@ -20,17 +20,42 @@ fn search(media:Media, imdb:Option<&str>, key: &str, title: &str, lang: &str, se
     if !season.is_empty() { q = q.query(&[("season_number", season)]); }
     if !episode.is_empty() { q = q.query(&[("episode_number", episode)]); }
     // Avoid exposing the API key in error messages.
-    let response = q.send().map_err(|_| "Search request failed".to_owned())?
-        .error_for_status().map_err(|e| format!("Search HTTP error: {:?}", e.status()))?
-        .json::<SearchResponse>().map_err(|_| "Invalid provider response".to_owned())?;
-    if !response.status { return Err("Provider rejected search; check API key and query".into()); }
-    Ok(response.subtitles.into_iter().map(|mut sub|{sub.os_id=None;sub.offline_id=None;sub.media=media;sub.language=lang.to_ascii_uppercase();sub}).collect())
+    let response = q
+        .send()
+        .map_err(|_| "Search request failed".to_owned())?
+        .error_for_status()
+        .map_err(|e| format!("Search HTTP error: {:?}", e.status()))?
+        .json::<SearchResponse>()
+        .map_err(|_| "Invalid provider response".to_owned())?;
+    if !response.status {
+        return Err("Provider rejected search; check API key and query".into());
+    }
+    response
+        .subtitles
+        .into_iter()
+        .map(|raw| {
+            let metadata = crate::inventory::provider_fields(&raw);
+            let mut sub: Subtitle =
+                serde_json::from_value(raw).map_err(|_| "Invalid subtitle listing".to_string())?;
+            sub.metadata = metadata;
+            sub.os_id = None;
+            sub.offline_id = None;
+            sub.media = media;
+            sub.language = lang.to_ascii_uppercase();
+            Ok(sub)
+        })
+        .collect()
 }
 pub(crate) fn download(sub: Subtitle, path: std::path::PathBuf, provider_key: &str, blob: Option<std::path::PathBuf>, extract_archives: bool,cancel:&AtomicBool) -> Result<crate::storage::Saved, String> {
     checkpoint(cancel)?;
-    if let Some(file)=sub.local {
-        crate::extension_registry::ordinary(&file,false)?;
-        return Ok(crate::storage::Saved{message:"Using existing local subtitle".into(),files:vec![file.clone()],tracks:vec![file]});
+    if let Some(file) = sub.local {
+        crate::extension_registry::ordinary(&file, false)?;
+        return Ok(crate::storage::Saved {
+            origins: vec![],
+            message: "Using existing local subtitle".into(),
+            files: vec![file.clone()],
+            tracks: vec![file],
+        });
     }
     if let Some(id) = sub.offline_id { return offline::extract(&blob.ok_or("Select the archive database first")?, id, &path, extract_archives,cancel); }
     if let Some(id)=sub.ss_id{return crate::subsource::download(id,provider_key,&path,extract_archives,cancel);}
@@ -52,9 +77,24 @@ struct OsResponse { data: Vec<OsItem>, #[serde(default)] total_pages: Option<u32
 #[derive(Deserialize)]
 struct OsItem { attributes: OsAttributes }
 #[derive(Deserialize)]
-struct OsAttributes { #[serde(default)] release: String, files: Vec<OsFile>, #[serde(default)] feature_details:Option<OsFeature> }
+struct OsAttributes {
+    #[serde(flatten)]
+    extra: serde_json::Value,
+    #[serde(default)]
+    release: String,
+    files: Vec<OsFile>,
+    #[serde(default)]
+    feature_details: Option<OsFeature>,
+}
 #[derive(Deserialize)]
-struct OsFeature{#[serde(default)] season_number:Option<u32>,#[serde(default)] episode_number:Option<u32>}
+struct OsFeature {
+    #[serde(flatten)]
+    extra: serde_json::Value,
+    #[serde(default)]
+    season_number: Option<u32>,
+    #[serde(default)]
+    episode_number: Option<u32>,
+}
 #[derive(Deserialize)]
 struct OsFile { file_id: u64, #[serde(default)] file_name: String }
 #[derive(Deserialize)]
@@ -105,16 +145,42 @@ fn search_os(media:Media, imdb:Option<&str>, key: &str, title: &str, lang: &str,
             Ok(r)=>r,
             Err(_)=>return if rows.is_empty(){Err("Invalid OpenSubtitles response".into())}else{Ok((rows,"Stopped at invalid page".into()))},
         };
-        let total_pages=response.total_pages;
-        if response.data.is_empty(){return Ok((rows,String::new()));}
-        let before=rows.len();
-        for item in response.data{
-            let release=item.attributes.release;
-            let season=item.attributes.feature_details.as_ref().and_then(|f|f.season_number);
-            let episode=item.attributes.feature_details.as_ref().and_then(|f|f.episode_number);
-            for file in item.attributes.files{
-                if seen.insert(file.file_id){
-                    rows.push(Subtitle{media,release_name:release.clone(),season,episode,language:lang.to_ascii_uppercase(),name:file.file_name,url:String::new(),os_id:Some(file.file_id),offline_id:None,..Default::default()});
+        let total_pages = response.total_pages;
+        if response.data.is_empty() {
+            return Ok((rows, String::new()));
+        }
+        let before = rows.len();
+        for item in response.data {
+            let mut metadata = crate::inventory::provider_fields(&item.attributes.extra);
+            if let Some(feature) = &item.attributes.feature_details {
+                metadata.push_str(&crate::inventory::provider_fields(&feature.extra));
+            }
+            let release = item.attributes.release;
+            let season = item
+                .attributes
+                .feature_details
+                .as_ref()
+                .and_then(|f| f.season_number);
+            let episode = item
+                .attributes
+                .feature_details
+                .as_ref()
+                .and_then(|f| f.episode_number);
+            for file in item.attributes.files {
+                if seen.insert(file.file_id) {
+                    rows.push(Subtitle {
+                        metadata: metadata.clone(),
+                        media,
+                        release_name: release.clone(),
+                        season,
+                        episode,
+                        language: lang.to_ascii_uppercase(),
+                        name: file.file_name,
+                        url: String::new(),
+                        os_id: Some(file.file_id),
+                        offline_id: None,
+                        ..Default::default()
+                    });
                 }
             }
         }
@@ -220,7 +286,12 @@ fn download_os(key: &str, id: u64, folder: &std::path::Path, extract_archives: b
                     let _=std::fs::remove_file(&path);
                     return Err(e.to_string());
                 }
-                return Ok(crate::storage::Saved{message:format!("Saved {name}"),files:vec![path.clone()],tracks:vec![path]});
+                return Ok(crate::storage::Saved {
+                    origins: vec![],
+                    message: format!("Saved {name}"),
+                    files: vec![path.clone()],
+                    tracks: vec![path],
+                });
             }
             Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e.to_string()),

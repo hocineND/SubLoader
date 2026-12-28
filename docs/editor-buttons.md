@@ -28,6 +28,17 @@ Click an editable text or time cell to type. **Enter** commits a draft and **Shi
 
 SubLoader remembers matches locally in `cue-matches.sqlite3` beside its settings. It stores file-content fingerprints and cue indices. Reopening the same two parsed tracks restores matches even if the files have been renamed. Different dialogue or timestamps give a new identity. After inserting or removing cues, export a new editable SRT to keep the updated matches with that copy. Unlink a matched cue before splitting, merging or deleting it.
 
+## Check the working copy
+
+**Validate** opens findings in the preview area. Drag the divider to resize it, or use the stacked layout in a narrow window. Select **Errors**, **Warnings** or **Reading speed** and click a finding to jump to the cue. Edit the working copy while the panel stays open. Switch between **Preview** and **Validation** in the panel. Escape closes it.
+
+## Transfer accessibility information
+
+1. Open the translation you want to keep. Drop the captioned file into the editor as the locked reference. Check the direction in Dual and use **Swap** if needed.
+2. Open **SDH → Transfer**. Choose speakers, colours, positions and italics independently. Optional settings add labels, sounds, music, language cues or reference timing. Added text stays in the source language. Use Translate separately if needed.
+3. Choose **Review transfer**. Hover over a change to compare the reference, original and proposed text. Use the cue number to seek. Uncertain matches and overlapping additions start unchecked. A group with multiple speakers and no reliable correspondence needs manual matching. Missing dialogue stays blank.
+4. **Apply** changes only the editable copy. Undo reverts the transfer together with its timing and link changes. Use styled ASS export for static positions and colours. Partial italics can apply to the entire matching translated cue. Animated effects and arbitrary coordinates are outside the nine supported positions.
+
 ## SDH speakers and sound descriptions
 
 Choose **SDH** in the toolbar below the table. The preview and controls open beside it. With a video attached, check that captions are easy to read and clear of faces. Without video the same preview uses a black background. In a small window use Previous and Next to change cues. Close SDH to bring the full grid and timeline back.
@@ -61,9 +72,9 @@ Each command below has one home. On narrow windows, the same toolbar uses icons.
 | Timing | Toolbar | — | Adjust delay or speed, preview clipping at zero and inspect timing across tracks. |
 | Encoding | Toolbar | — | Choose input encodings, check an original SRT for errors or convert a source file to UTF-8. |
 | Format | Toolbar | — | Choose an output format and export the working copy. Uses the same dialog as Export. |
-| Validate | Toolbar | — | Check the editable text and timing. Select a finding to jump to the cue. |
+| Validate | Toolbar | — | Filter issues beside the grid and jump to a cue. |
 | Sync | Toolbar | — | Nudge a cue or add a reference. Dual replaces this with Smart Sync and its settings. |
-| SDH | Toolbar | — | Detect sound cues, assign speaker colours and positions, and review optional cleanup. |
+| SDH | Toolbar | — | Detect sound cues, assign speaker colours and positions, transfer accessibility details and review optional cleanup. |
 | Translate | Toolbar | Ctrl+4 | Translate the current working copy. A second track enables translation-assisted timing. |
 | Preview | Toolbar | — | Show or hide the preview. Narrow windows can expand it above the transport. |
 | Find subtitles | More | — | Opens provider search. Return with Ctrl+3 and use **Open** to select a downloaded reference. |

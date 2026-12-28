@@ -13,7 +13,8 @@ Record the executable commit, Windows version, display scaling and results. Do n
 - [ ] Check cancellation, closing during a transfer with unsaved edits, an interrupted connection, a wrong digest and an existing destination. No partial executable or overwritten file should result.
 - [ ] Check System, Light, Dark and optional Mica Alt (solid fallback).
 - [ ] Resize from minimum to maximized; toggle sidebar; confirm controls remain visible.
-- [ ] Search a movie and a series in DE/EN/AR; test Tree, Compact, Cards, Grid, filters and title alignment.
+- [ ] Search the same title as Movies and TV series in German, English and Arabic. Check poster and list views, filters, adaptive result rows and optional episode grouping. Confirm film folders have no S00 suffix.
+- [ ] Merge German and Arabic subtitles and check the preview and exported SRT, WebVTT and ASS in compatible players. Check right-to-left text, punctuation, timing and separate ASS positions.
 - [ ] Test live SubDL and OpenSubtitles search/download with personal credentials; confirm provider warnings and pagination.
 - [ ] Confirm language and layout preferences persist, credentials persist securely.
 - [ ] Scan a folder for known compatible index/archive files; search and extract a subtitle offline.

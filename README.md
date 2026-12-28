@@ -113,12 +113,17 @@ See the [Windows acceptance checklist](docs/windows-acceptance.md) and [v1.0.0 r
 
 ## Roadmap
 
-- 1.0.0: stable subtitle search, offline library, toolbox and optional extension infrastructure.
-- 1.1.0: planned offline AI engine and downloadable models.
-- 1.2.0: planned browser integration.
-- 1.3.0: planned media discovery and richer metadata.
+The [project roadmap](docs/roadmap.md) tracks planned work and acceptance tests. The [UI roadmap](docs/ui-redesign-roadmap.md) covers navigation, accessibility and performance.
 
-Future versions are targets, not released features.
+| Target | Focus |
+| --- | --- |
+| 1.0.0 | Windows release candidate under feature freeze, pending testing and security review |
+| 1.0.1 | Subtitle download history, cancellation and retry |
+| 1.0.2 | Automatic bilingual pairing and smarter synchronization |
+| 1.0.3 | Additional subtitle providers and quality ranking |
+| 1.1.0 | Offline neural translation and downloadable models |
+| 1.2.0 | Optional browser integration |
+| 1.3.0 | Media discovery and richer metadata |
 
 ## License and credits
 

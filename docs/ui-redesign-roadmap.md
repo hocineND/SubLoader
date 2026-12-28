@@ -1,4 +1,18 @@
-# Evidence-based UI redesign — implementation plan
+# SubLoader UI roadmap
+
+## Milestones
+
+The [project roadmap](roadmap.md) defines the acceptance tests for each version.
+
+| Target | Where the change appears | What to check |
+| --- | --- | --- |
+| 1.0.0 | Search, Tools and Settings | Validate the existing [keyboard, touch and accessibility changes](ui-accessibility.md) on Windows. |
+| 1.0.1 | Search and subtitle download history | Distinguish active, failed, cancelled and saved downloads. Offer Cancel, Retry and Open folder when applicable. |
+| 1.0.2 | Merge downloads and Tools → Bilingual merge | Show the selected pair, unmatched files and timing corrections before export. Keep manual track selection available. |
+| 1.0.3 | Search results | Explain the ranking and show provider availability without hiding usable matches. |
+
+## Original redesign plan
+
 Baseline: a46f795, v1.0.0 candidate, before redesign. Windows runtime measurements remain uncollected.
 References: Microsoft Windows design https://learn.microsoft.com/windows/apps/design/ ; ISO 9241-110 and 210 public descriptions https://www.iso.org/standard/75258.html and https://www.iso.org/standard/77520.html ; W3C WCAG2ICT https://www.w3.org/TR/wcag2ict-22/ ; Nielsen heuristics https://www.nngroup.com/articles/ten-usability-heuristics/.
 No formal conformity claim.
@@ -15,6 +29,6 @@ Batch 2: persistent search area, explicit Search action, optional advanced field
 
 Batch 3: replace four layouts with adaptive virtualized rows and optional season grouping. Cache searchable text and classification on result arrival; rebuild flattened rows only when filters or expansion change. Old layout preference is ignored safely; existing compact setting remains. Full keyboard tree navigation, wide metadata columns, provider streaming/cancellation and Windows visual validation remain pending.
 
-Update foundation: public unauthenticated release discovery, stable default, opt-in development channel, embedded CI commit/run identity. No release publication or automatic installation until security clearance and rollback validation.
+## Updates and Windows testing
 
-Development testing: pushes to the active redesign branch now produce a Windows x64 test artifact (portable executable, installer, SHA-256, Cargo.lock and build metadata) after successful audit/check/tests. Other feature branches retain opt-in executable builds. Artifacts are test builds, not approved releases or updater publications. The existing security clearance gate remains in effect.
+Settings → About offers manual checks and verified downloads for eligible Stable or Development releases. Installation remains manual. The [distribution checklist](update-distribution.md) explains how a reviewed Windows CI artifact becomes a release.

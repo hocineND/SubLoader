@@ -1,4 +1,4 @@
-# SubLoader
+# <img src="assets/app/SubLoader.png" width="40" height="40" alt="" align="absmiddle"> SubLoader
 
 **Lightweight. Native. Local-first.**
 
@@ -28,7 +28,7 @@ Two Windows x64 distribution formats are prepared: a standalone portable executa
 | Tool | Purpose |
 | --- | --- |
 | Timing | Shift subtitle timestamps |
-| Bilingual merge | Combine two tracks by timestamp overlap |
+| Bilingual merge | Pair downloaded or local SRTs, preview timing and export SRT, WebVTT or ASS |
 | Encoding | Convert legacy encodings and UTF-16 to UTF-8 |
 | Editor | Edit individual cues and timestamps |
 | Format conversion | Convert SRT, WebVTT, ASS and SSA dialogue |
@@ -40,17 +40,27 @@ Preview changes and export to a new file without overwriting existing files. For
 
 ### Interface
 
-Native vector icons, collapsible navigation, responsive controls, consistent cards and progress indicators, System/Light/Dark themes and optional Mica Alt. Mica Alt requires Windows 11 build 22621 or later; a solid background is used when unavailable.
+Bundled Microsoft Fluent System Icons, collapsible navigation, responsive controls, progress indicators, System/Light/Dark themes and optional Mica Alt. Mica Alt requires Windows 11 build 22621 or later; a solid background is used when unavailable.
+
+Choose **Settings → Appearance → Control size** for Standard, Touch or Compact controls. Ctrl+1 through Ctrl+6 follow the sidebar order. Ctrl+F focuses the title field on Search. See the [interface and accessibility review](docs/ui-accessibility.md) for the ISO 9241 design references, checks and known limits.
 
 ## Getting started
 
 1. Open Settings → Providers.
 2. Enable online search and enter your personal API key from [SubDL](https://subdl.com/panel/api) or [OpenSubtitles](https://www.opensubtitles.com/). Alternatively, configure a local library.
 3. Save credentials and choose download preferences.
-4. Search for a title, select languages and optionally filter by season or episode.
+4. Choose All, Movies or TV series. Enter a title and select languages. For TV series, you can narrow by season and episode. [Find posters](POSTERS.md) optionally sends your title to Cinemeta and lets you pick an exact online match.
 5. Download the desired release.
 
-Search coverage is bounded: SubDL requests up to 30 results per language, OpenSubtitles requests up to five pages per language, and offline search returns up to 2,000 results per language. Tree groups represent returned results, not a complete episode catalogue.
+For each language and online media type, SubDL requests up to 30 results and OpenSubtitles requests up to five pages. All queries both types. The offline limit is 2,000 results per language. Groups reflect available matches.
+
+### From Search to bilingual subtitles
+
+1. Download your first and second SRT. For ZIP downloads, enable extraction first. Choose **Merge downloads** or open **Tools → Bilingual merge**.
+2. Check both filenames. The picker remembers the last six downloads containing SRTs for this session. Two consecutive single-file downloads in different languages from the same search and folder can be suggested together. For a season pack, select each episode explicitly. **Clear list** forgets recent paths without deleting any files.
+3. Put your timing reference on top. At 150 ms, eligible bottom cue edges snap to nearby overlapping top cue edges. Set the tolerance to zero to keep exact times.
+4. Choose **Generate preview** and check the dialogue. **SRT** and **WebVTT** stack lines. **ASS → Separate top and bottom positions** writes independent events for each language. The preview shows reading order. Playback placement depends on player support.
+5. Save to a new filename. Unmatched text remains available. Arabic previews use a shaping renderer. Editing cursor behavior for mixed-direction text still needs Windows testing.
 
 ## Offline library
 
@@ -78,7 +88,7 @@ Workers run with your user permissions. A separate process is not a security san
 - Existing SubHunter-RS preferences are migrated if the new settings file does not exist.
 - API keys are stored in Windows Credential Manager, not plaintext settings.
 - Extensions: `%APPDATA%/SubLoader/extensions/`.
-- Manual public GitHub update checks under Settings → About support Stable and opt-in Development channels without a token. Development releases use immutable build identifiers. In-app installation remains gated by security and rollback review.
+- In **Settings → About**, select Stable or Development and choose **Check for updates**. When a compatible newer release is available, choose **Download installer** or **Download portable** and pick a local NTFS folder. SubLoader verifies the size and SHA-256 before saving a new file. Installation remains manual. See [update distribution](docs/update-distribution.md) for channel rules and release checks.
 
 ## Limits and compatibility
 
@@ -88,7 +98,7 @@ Windows visual behavior, live provider downloads, credential persistence and dat
 
 ## Build from source
 
-Install stable Rust and the Windows MSVC build tools.
+Install stable Rust, the Windows MSVC build tools and the Windows SDK. The SDK resource compiler embeds the [multi-size application icon](assets/app/SubLoader.ico) in the executable. The portable app needs no separate icon files.
 
 ```sh
 cargo check --all-targets
@@ -97,19 +107,29 @@ cargo run
 cargo build --release
 ```
 
-The optimized executable is `target/release/subloader.exe`. GitHub Actions runs Windows compilation and tests. Release publication is tag-driven, with a portable executable, optional Windows installer, SHA-256 checksums, resolved Cargo.lock and build metadata. To build the installer locally, install [Inno Setup 6](https://jrsoftware.org/isinfo.php), run `cargo build --release`, then run `./installer/build.ps1` in PowerShell. Installer output is placed in `dist/`.
+The optimized executable is `target/release/subloader.exe`. [Windows CI](.github/workflows/ci.yml) runs checks and prepares review artifacts. The [release workflow](.github/workflows/release.yml) publishes the approved files from a successful main run after a matching tag is created. The [distribution checklist](docs/update-distribution.md) explains the required review record. To build the installer locally, install [Inno Setup 6](https://jrsoftware.org/isinfo.php), run `cargo build --release`, then run `./installer/build.ps1` in PowerShell. Installer output is placed in `dist/`.
 
 See the [Windows acceptance checklist](docs/windows-acceptance.md) and [v1.0.0 release notes](docs/release-v1.0.0.md).
 
 ## Roadmap
 
-- 1.0.0: stable subtitle search, offline library, toolbox and optional extension infrastructure.
-- 1.1.0: planned offline AI engine and downloadable models.
-- 1.2.0: planned browser integration.
-- 1.3.0: planned media discovery and richer metadata.
+The [project roadmap](docs/roadmap.md) tracks planned work and acceptance tests. The [UI roadmap](docs/ui-redesign-roadmap.md) covers navigation, accessibility and performance.
 
-Future versions are targets, not released features.
+| Target | Focus |
+| --- | --- |
+| 1.0.0 | Windows release candidate under feature freeze, pending testing and security review |
+| 1.0.1 | Subtitle download history, cancellation and retry |
+| 1.0.2 | Automatic bilingual pairing and smarter synchronization |
+| 1.0.3 | Additional subtitle providers and quality ranking |
+| 1.1.0 | Offline neural translation and downloadable models |
+| 1.2.0 | Optional browser integration |
+| 1.3.0 | Media discovery and richer metadata |
 
 ## License and credits
 
 GPL-3.0-only. Inspired by [SubHunter](https://github.com/Hyzokaaa/SubHunter) by Hyzokaaa. SubLoader is a native Rust reimplementation, not a complete port. Built with egui/eframe, fluent-egui, reqwest, rusqlite, encoding_rs and other open-source Rust libraries.
+
+
+The Arabic preview uses cosmic-text and the bundled Noto Sans Arabic font. See the [SIL Open Font License](assets/fonts/OFL-NotoSansArabic.txt).
+
+[Microsoft Fluent System Icons](assets/fluent/README.md) are distributed under the [MIT license](assets/fluent/LICENSE.txt).

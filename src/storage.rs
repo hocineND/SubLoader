@@ -1,3 +1,12 @@
+use std::path::PathBuf;
+
+/// Exact create-new paths from this download, never a scan of the destination.
+#[derive(Debug)]
+pub(crate) struct Saved {
+    pub message: String,
+    pub tracks: Vec<PathBuf>,
+}
+
 pub(crate) fn download_folder(base:&std::path::Path,title:&str,season:&str,episode:&str)->std::path::PathBuf{
     let clean:String=title.chars().map(|c|if c.is_control()||matches!(c,'/'|'\\'|':'|'*'|'?'|'"'|'<'|'>'|'|'){'_'}else{c}).take(100).collect();
     let clean=clean.trim_matches(|c|c==' '||c=='.');
@@ -21,7 +30,7 @@ mod folder_tests{
         assert_eq!(download_folder(base,"CON","",""),base.join("_CON"));
     }
 }
-pub(crate) fn handle_archive(bytes: &[u8], folder: &std::path::Path, name: &str, extract: bool) -> Result<String,String> {
+pub(crate) fn handle_archive(bytes: &[u8], folder: &std::path::Path, name: &str, extract: bool) -> Result<Saved,String> {
     use std::io::{Cursor,Write};
     if extract {return extract_subtitles(bytes,folder);}
     // Validate the archive structure without decompressing or altering the original bytes.
@@ -36,7 +45,7 @@ pub(crate) fn handle_archive(bytes: &[u8], folder: &std::path::Path, name: &str,
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&path){
             Ok(mut file)=>{
                 if let Err(e)=file.write_all(bytes){drop(file);let _=std::fs::remove_file(&path);return Err(e.to_string());}
-                return Ok(format!("Saved original archive: {}",path.display()));
+                return Ok(Saved {message:format!("Saved ZIP to {}",path.display()),tracks:Vec::new()});
             }
             Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>continue,
             Err(e)=>return Err(e.to_string()),
@@ -57,20 +66,24 @@ mod archive_tests {
         writer.start_file("sample.srt",zip::write::SimpleFileOptions::default()).unwrap();
         writer.write_all(b"1\n00:00:00,000 --> 00:00:01,000\nHello\n").unwrap();
         let bytes=writer.finish().unwrap().into_inner();
-        handle_archive(&bytes,&folder,"sample.zip",false).unwrap();
+        assert!(handle_archive(&bytes,&folder,"sample.zip",false).unwrap().tracks.is_empty());
         assert_eq!(std::fs::read(folder.join("sub-sample.zip")).unwrap(),bytes);
         handle_archive(&bytes,&folder,"sample.zip",false).unwrap();
         assert!(folder.join("sub-sample-1.zip").exists());
         assert!(!folder.join("sub-sample.srt").exists());
-        handle_archive(&bytes,&folder,"sample.zip",true).unwrap();
+        let first = handle_archive(&bytes,&folder,"sample.zip",true).unwrap();
+        let second = handle_archive(&bytes,&folder,"sample.zip",true).unwrap();
+        assert_eq!(first.tracks,vec![folder.join("sub-sample.srt")]);
+        assert_eq!(second.tracks,vec![folder.join("sub-sample-1.srt")]);
         assert!(folder.join("sub-sample.srt").exists());
         std::fs::remove_dir_all(folder).unwrap();
     }
 }
-fn extract_subtitles(bytes: &[u8], folder: &std::path::Path) -> Result<String, String> {
+fn extract_subtitles(bytes: &[u8], folder: &std::path::Path) -> Result<Saved,String> {
     use std::io::{Cursor, Read, Write};
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
     if archive.len() > 2000 { return Err("Too many archive entries".into()); }
+    let mut tracks = Vec::new();
     let mut count = 0;
     let mut total = 0usize;
     for i in 0..archive.len() {
@@ -92,8 +105,19 @@ fn extract_subtitles(bytes: &[u8], folder: &std::path::Path) -> Result<String, S
         let mut saved = false;
         for suffix in 0..1000 {
             let filename = if suffix == 0 { format!("sub-{stem}.{extension}") } else { format!("sub-{stem}-{suffix}.{extension}") };
-            match std::fs::OpenOptions::new().write(true).create_new(true).open(folder.join(filename)) {
-                Ok(mut file) => { file.write_all(&data).map_err(|e| e.to_string())?; count += 1; saved = true; break; }
+            let path=folder.join(filename);
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(mut file) => {
+                    if let Err(e)=file.write_all(&data) {
+                        drop(file);
+                        let _=std::fs::remove_file(&path);
+                        return Err(e.to_string());
+                    }
+                    if extension=="srt" { tracks.push(path); }
+                    count += 1;
+                    saved = true;
+                    break;
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(e) => return Err(e.to_string()),
             }
@@ -101,6 +125,6 @@ fn extract_subtitles(bytes: &[u8], folder: &std::path::Path) -> Result<String, S
         if !saved { return Err("Could not allocate a unique filename".into()); }
     }
     if count == 0 { return Err("No supported subtitle files in archive".into()); }
-    Ok(format!("Saved {count} subtitle(s) to {}", folder.display()))
+    Ok(Saved { message: format!("Saved {count} subtitle(s) to {}", folder.display()), tracks })
 }
 

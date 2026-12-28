@@ -1,6 +1,27 @@
 use crate::icons::{self,Icon};
 use crate::{app::App,theme::{surface,database_picker,setting_row,toggle},icons::navigation_button};
 use eframe::egui;
+
+fn about_header(ui: &mut egui::Ui) {
+    let id = egui::Id::new("subloader.about.icon");
+    let icon = ui.ctx().data(|d| d.get_temp::<egui::TextureHandle>(id)).unwrap_or_else(|| {
+        let data = crate::app_icon();
+        let pixels = egui::ColorImage::from_rgba_unmultiplied(
+            [data.width as usize, data.height as usize], &data.rgba,
+        );
+        let handle = ui.ctx().load_texture("SubLoader", pixels, egui::TextureOptions::LINEAR);
+        ui.ctx().data_mut(|d| d.insert_temp(id, handle.clone()));
+        handle
+    });
+    ui.horizontal(|ui| {
+        ui.image((icon.id(), egui::vec2(48., 48.)));
+        ui.vertical(|ui| {
+            ui.strong("SubLoader");
+            ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+        });
+    });
+}
+
 pub(super) fn show(app:&mut App,ui:&mut egui::Ui,busy:bool){
     crate::theme::page_heading(ui,"Settings");
     let narrow=ui.available_width()<530.0;
@@ -57,7 +78,7 @@ pub(super) fn show(app:&mut App,ui:&mut egui::Ui,busy:bool){
                     }
                     4=>{surface(ui,|ui|database_picker(ui,"Search index",&mut app.index));surface(ui,|ui|database_picker(ui,"Archive database",&mut app.blob));ui.label("Read-only access. Select subtitles.db and opensubs.db.");}
                     5=>{surface(ui,|ui|{ui.strong("Privacy");ui.label("No telemetry or permanent background service.");});surface(ui,|ui|{ui.strong("Network and storage");ui.label("Network timeout: 30 seconds. Archive safety limits enabled.");});}
-                    _=>{surface(ui,|ui|{ui.strong("SubLoader");ui.label(format!("Version {}",env!("CARGO_PKG_VERSION")));ui.label("Native Rust · Fluent-egui · SQLite · GPL-3.0");ui.hyperlink_to("Source code","https://github.com/hocineND/SubLoader");ui.hyperlink_to("Downloads and release notes","https://github.com/hocineND/SubLoader/releases");ui.hyperlink_to("Report an issue","https://github.com/hocineND/SubLoader/issues");ui.hyperlink_to("Fluent-egui","https://github.com/laststudio/fluent-egui");ui.collapsing("Microsoft Fluent System Icons license",|ui|{ui.label(icons::LICENSE);});});surface(ui,|ui|crate::updates::show(app,ui));}
+                    _=>{surface(ui,|ui|{about_header(ui);ui.label("Native Rust · Fluent-egui · SQLite · GPL-3.0");ui.hyperlink_to("Source code","https://github.com/hocineND/SubLoader");ui.hyperlink_to("Downloads and release notes","https://github.com/hocineND/SubLoader/releases");ui.hyperlink_to("Report an issue","https://github.com/hocineND/SubLoader/issues");ui.hyperlink_to("Fluent-egui","https://github.com/laststudio/fluent-egui");ui.collapsing("Microsoft Fluent System Icons license",|ui|{ui.label(icons::LICENSE);});});surface(ui,|ui|crate::updates::show(app,ui));}
                 }
             });
         });

@@ -21,6 +21,7 @@ OutputBaseFilename=SubLoader-v{#AppVersion}-Setup-x64
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=..\assets\app\SubLoader.ico
 UninstallDisplayIcon={app}\subloader.exe
 CloseApplications=yes
 RestartApplications=no

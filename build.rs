@@ -1,4 +1,16 @@
 fn main(){
+    // The Windows shell reads the executable's resources before eframe starts.
+    println!("cargo:rerun-if-changed=assets/app/SubLoader.ico");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        winresource::WindowsResource::new()
+            .set_icon("assets/app/SubLoader.ico")
+            .set("ProductName", "SubLoader")
+            .set("FileDescription", "SubLoader")
+            .set("OriginalFilename", "subloader.exe")
+            .compile()
+            .expect("Could not embed the SubLoader icon. Check the Windows SDK resource compiler.");
+    }
+
     println!("cargo:rerun-if-env-changed=GITHUB_SHA");
     println!("cargo:rerun-if-env-changed=GITHUB_RUN_ID");
     let sha=std::env::var("GITHUB_SHA").unwrap_or_default();

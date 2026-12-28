@@ -1,4 +1,4 @@
-# SubLoader
+# <img src="assets/app/SubLoader.png" width="40" height="40" alt="" align="absmiddle"> SubLoader
 
 **Lightweight. Native. Local-first.**
 
@@ -98,7 +98,7 @@ Windows visual behavior, live provider downloads, credential persistence and dat
 
 ## Build from source
 
-Install stable Rust and the Windows MSVC build tools.
+Install stable Rust, the Windows MSVC build tools and the Windows SDK. The SDK resource compiler embeds the [multi-size application icon](assets/app/SubLoader.ico) in the executable. The portable app needs no separate icon files.
 
 ```sh
 cargo check --all-targets

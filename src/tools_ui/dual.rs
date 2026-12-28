@@ -275,6 +275,7 @@ impl Tools {
                 }
             });
             if open {
+                ui.checkbox(&mut self.rtl_marks,"Protect RTL punctuation in exports").on_hover_text("Add invisible direction marks to RTL lines with boundary punctuation. Disable for unmodified dialogue.");
                 ui.horizontal_wrapped(|ui| {
                     let label = ui.label("Timing tolerance (ms)");
                     settings_changed |= ui
@@ -301,41 +302,84 @@ impl Tools {
         }
     }
 
-    fn compare_files(&mut self, ui: &egui::Ui, top: PathBuf, reference: PathBuf, paths: Vec<PathBuf>) {
-        if paths.len() > 8 {
-            self.status = "Choose up to eight candidates.".into();
+    fn compare_files(
+        &mut self,
+        ui: &egui::Ui,
+        top: PathBuf,
+        reference: Option<PathBuf>,
+        paths: Vec<PathBuf>,
+        preview: bool,
+    ) {
+        if paths.is_empty() || paths.len() > 8 {
+            self.status = "Choose one to eight candidates.".into();
             return;
         }
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
         self.status.clear();
         self.comparisons.clear();
+        self.reference = None;
+        let cancel = crate::extension_worker::Cancel::default();
+        self.model_progress = Default::default();
+        let progress = self.model_progress.clone();
+        if reference.is_none() {
+            self.model_cancel = Some(cancel.clone());
+        }
         let wake = ui.ctx().clone();
         let encoding = self.encoding;
+        let tolerance = self.merge_tolerance.unwrap_or(200);
+        let secondary = if preview && self.secondary.as_ref() == paths.first() {
+            self.secondary_encoding
+        } else {
+            Encoding::Auto
+        };
         std::thread::spawn(move || {
             let result = (|| -> Result<Preview, String> {
                 let upper = read(&top, encoding)?;
-                let translated = read(&reference, Encoding::Auto)?;
+                let translated = reference.as_ref().map(|p| read(p, Encoding::Auto)).transpose()?;
+                let model = if translated.is_none() {
+                    Some(crate::semantic::Comparison::start(
+                        &upper,
+                        progress,
+                        cancel.clone(),
+                    )?)
+                } else {
+                    None
+                };
                 let mut results = vec![];
                 for path in paths {
-                    let fit = if path == top || path == reference || episode_warning(&top, &path).is_some()
-                    {
-                        Err("Duplicate file or different episode".to_owned())
-                    } else {
-                        read(&path, Encoding::Auto)
-                            .and_then(|b| crate::matching::estimate(&upper, &b, Some(&translated)))
-                    };
-                    let (score, note) = match fit {
-                        Ok(f) => {
-                            let n = f.estimate.anchors;
-                            (
-                                n,
-                                format!(
-                                    "{n} anchors · {:.0} ms residual · {:+.0} ms offset",
-                                    f.estimate.residual_ms, f.estimate.offset_ms
-                                ),
-                            )
+                    if cancel.load(std::sync::atomic::Ordering::Acquire) {
+                        return Err("Cancelled".into());
+                    }
+                    let candidate = (|| {
+                        if path == top
+                            || reference.as_ref() == Some(&path)
+                            || episode_warning(&top, &path).is_some()
+                        {
+                            return Err("Duplicate file or different episode".to_owned());
                         }
+                        let lower = read(&path, secondary)?;
+                        let fit = match &model {
+                            Some(m) => m.compare(&upper, &lower)?,
+                            None => crate::matching::estimate(&upper, &lower, translated.as_deref())?,
+                        };
+                        Ok((fit, lower))
+                    })();
+                    if cancel.load(std::sync::atomic::Ordering::Acquire) {
+                        return Err("Cancelled".into());
+                    }
+                    let (score, note) = match candidate {
+                        Ok((fit, lower)) => {
+                            if preview {
+                                let review = Review::evaluate(upper, lower, tolerance, None, Some(fit))?;
+                                return Ok(Preview::Semantic(path, secondary, Box::new(review)));
+                            }
+                            let e = fit.estimate;
+                            let n = e.anchors;
+                            let coverage = 100 * n / upper.len();
+                            (n,format!("{n} anchors · {coverage}% of top cues · {:.0} ms residual · {:+.0} ms offset",e.residual_ms,e.offset_ms))
+                        }
+                        Err(e) if preview => return Err(e),
                         Err(e) => (0, e),
                     };
                     results.push((path, score, note));
@@ -389,9 +433,11 @@ impl Tools {
             self.status = format!("Choose a .{ext} filename.");
             return;
         }
-        let result = review.export(self.merge_format, self.shifted).and_then(|text| {
-            save_new(&path, text.as_bytes()).map_err(|e| format!("Could not save a new file. {e}"))
-        });
+        let result = review
+            .player_export(self.merge_format, self.shifted, self.rtl_marks)
+            .and_then(|text| {
+                save_new(&path, text.as_bytes()).map_err(|e| format!("Could not save a new file. {e}"))
+            });
         self.status = match result {
             Ok(()) => "Saved a new subtitle file.".into(),
             Err(e) => e,
@@ -597,13 +643,18 @@ impl Tools {
             let busy = self.pending.is_some();
             ui.horizontal_wrapped(|ui| {
                 theme::page_heading(ui, "Dual subtitles");
-                if wide && self.review.is_some() {
+                if !busy && wide && self.review.is_some() {
                     ui.add_space((ui.available_size_before_wrap().x - 282.).max(0.));
                     self.export_controls(ui);
                 }
             });
             ui.add_enabled_ui(!busy, |ui| self.choose_tracks(ui, recent));
             if busy {
+                if let Some(cancel)=&self.model_cancel{
+                    let n=self.model_progress.load(std::sync::atomic::Ordering::Acquire);
+                    theme::task_progress(ui,&format!("Comparing dialogue · {n} passages processed"),cancel);
+                    return;
+                }
                 ui.horizontal(|ui| {
                     ui.spinner();
                     ui.label("Checking both timelines…");
@@ -650,6 +701,17 @@ impl Tools {
             if warning.is_none(){
             let (top,bottom)=(top.clone(),bottom.clone());
             ui.collapsing("Dialogue matching and translation",|ui|{
+            ui.label("Compare meaning across languages with Qwen3. Install it in Translate first. These actions send dialogue to local Ollama on this PC.");
+            if ui.button("Compare this pair locally").clicked(){
+                self.compare_files(ui,top.clone(),None,vec![bottom.clone()],true);return;
+            }
+            if ui.button("Rank local subtitles…").clicked(){
+                if let Some(files)=rfd::FileDialog::new().set_title("Choose up to eight bottom tracks").add_filter("Candidates",&["srt"]).pick_files(){
+                    self.compare_files(ui,top.clone(),None,files,false);return;
+                }
+            }
+            ui.separator();
+            ui.weak("Already have a translation of the top track? Compare SRT files without a model.");
             if ui.button("Compare translated dialogue…").on_hover_text("Choose an SRT translation of the top track in the bottom language. Keep timestamps unchanged. Comparison stays on this device.").clicked(){
                 if let Some(path)=rfd::FileDialog::new().add_filter("Translated SRT",&["srt"]).pick_file(){
                     self.start_pair(ui,top.clone(),bottom.clone(),Some(path));return;
@@ -658,7 +720,7 @@ impl Tools {
             if ui.link("Rank other SRTs by translated dialogue…").on_hover_text("First choose the translated top SRT. Then choose up to eight candidate bottom files. All comparisons are local.").clicked(){
                 if let Some(reference)=rfd::FileDialog::new().set_title("Choose translation of top track").add_filter("Translated SRT",&["srt"]).pick_file(){
                     if let Some(files)=rfd::FileDialog::new().set_title("Choose up to eight bottom tracks").add_filter("Candidates",&["srt"]).pick_files(){
-                        self.compare_files(ui,top.clone(),reference,files);return;
+                        self.compare_files(ui,top.clone(),Some(reference),files,false);return;
                     }
                 }
             }
@@ -671,6 +733,7 @@ impl Tools {
                 });
             }
             if let Some(path)=selected{
+                if self.reference.is_none(){self.compare_files(ui,top.clone(),None,vec![path],true);return;}
                 self.secondary=Some(path.clone());self.secondary_encoding=Encoding::Auto;
                 self.start_pair(ui,top.clone(),path,self.reference.clone());return;
             }

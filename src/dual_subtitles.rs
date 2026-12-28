@@ -134,12 +134,22 @@ impl Review {
         tolerance: u64,
         reference: Option<&[Cue]>,
     ) -> Result<Self, String> {
+        Self::evaluate(top, bottom, tolerance, reference, None)
+    }
+    pub fn evaluate(
+        top: Vec<Cue>,
+        bottom: Vec<Cue>,
+        tolerance: u64,
+        reference: Option<&[Cue]>,
+        semantic: Option<crate::matching::Fit>,
+    ) -> Result<Self, String> {
+        let multilingual = semantic.is_some();
         if top.is_empty() || bottom.is_empty() {
             return Err("Both SRT files must contain dialogue.".into());
         }
         let baseline = Variant::build(&top, &bottom, tolerance, 0)?;
         // A weak or unexportable alternative must never invalidate the working baseline.
-        let mut alternative = if reference.is_none() && baseline.overlap() <= 90. {
+        let mut alternative = if !multilingual && reference.is_none() && baseline.overlap() <= 90. {
             offset_hint::suggest(&top, &bottom).and_then(|hint| {
                 let shifted = Variant::build(&top, &bottom, tolerance, hint.shift_ms).ok()?;
                 (shifted.overlap() >= 60. && shifted.overlap() >= baseline.overlap() + 10.)
@@ -150,12 +160,17 @@ impl Review {
         };
         let mut timing_note = String::new();
         let mut drift = false;
-        if reference.is_some() || baseline.overlap() < 90. {
-            match crate::matching::estimate(&top, &bottom, reference) {
+        if multilingual || reference.is_some() || baseline.overlap() < 90. {
+            match semantic
+                .map(Ok)
+                .unwrap_or_else(|| crate::matching::estimate(&top, &bottom, reference))
+            {
                 Ok(fit) => {
                     let e = fit.estimate;
                     let adjusted = Variant::build(&top, &fit.corrected, tolerance, 0)?;
-                    let kind = if reference.is_some() {
+                    let kind = if multilingual {
+                        "Multilingual model"
+                    } else if reference.is_some() {
                         "Translated dialogue"
                     } else {
                         "Timing"
@@ -219,16 +234,26 @@ impl Review {
             .cloned()
             .collect()
     }
+    #[cfg(test)]
     pub fn export(&self, kind: Export, shifted: bool) -> Result<String, String> {
+        self.player_export(kind, shifted, false)
+    }
+    pub fn player_export(&self, kind: Export, shifted: bool, marks: bool) -> Result<String, String> {
         let view = self.current(shifted);
-        match kind {
-            // Merging two valid inputs can exceed the conversion tool's 50,000-cue cap.
-            // The sweep already enforces the merged text and individual cue limits.
-            Export::Srt => Ok(crate::subtitle_text::write_srt(&view.merged.cues)),
-            Export::Separate => subtitle_formats::positioned_ass(&self.top, &view.bottom),
-            Export::Reversed => subtitle_formats::positioned_ass(&view.bottom, &self.top),
-            _ => subtitle_formats::write(&view.merged.cues, kind.format()),
+        if matches!(kind, Export::Separate | Export::Reversed) {
+            let top = crate::rtl::protect(&self.top, marks)?;
+            let bottom = crate::rtl::protect(&view.bottom, marks)?;
+            return if kind == Export::Separate {
+                subtitle_formats::positioned_ass(&top, &bottom)
+            } else {
+                subtitle_formats::positioned_ass(&bottom, &top)
+            };
         }
+        let cues = crate::rtl::protect(&view.merged.cues, marks)?;
+        if kind == Export::Srt {
+            return Ok(crate::subtitle_text::write_srt(&cues));
+        }
+        subtitle_formats::write(&cues, kind.format())
     }
 }
 

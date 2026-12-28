@@ -25,7 +25,7 @@ Record the executable commit, Windows version, display scaling and results. Do n
 - [ ] Scan a folder for known compatible index/archive files; search and extract a subtitle offline.
 - [ ] Download a small trusted compatible SQLite fixture using its verified SHA-256; check success, bad checksum, wrong schema, cancellation and existing destination protection.
 - [ ] Import a trusted protocol-v1 test worker ZIP locally and from HTTPS; test bad checksum, cancellation, handshake, removal.
-- [ ] Test translation protocol with a compatible trusted test worker if available. Real neural translation is deferred, not a release claim.
+- [ ] Test translation protocol with a compatible trusted test worker if available. Test the Ollama route separately as described below.
 - [ ] Test subtitle tools, export and unsaved editor close confirmation.
 - [ ] Check memory and responsiveness during network/file jobs.
 - [ ] Confirm all CI checks pass for exact release candidate commit.
@@ -36,3 +36,12 @@ A test worker is not evidence of neural translation quality. Do not publish a re
 - [ ] Check accessible names and keyboard navigation with Windows Narrator; test contrast and scaling against docs/ui-design-system.md.
 
 The dev CI setup check installs the locally built package, replaces a placeholder in the same folder and verifies uninstall on a disposable runner. It does not cover the interactive Windows prompts, credentials, or upgrading from a different version.
+
+## Local neural models on dev
+
+- [ ] Start without Ollama. Check the missing-service message and confirm manual review and extensions still work.
+- [ ] Start local Ollama, download each model, interrupt a download and retry. Restart the app and check the installed list.
+- [ ] Disconnect from the internet. Translate the German sample into Arabic and check meaning, joined letters, punctuation and timestamps. Repeat with bilingual output and reverse languages.
+- [ ] Run `cargo test --locked --bin subloader neural::installed_local_models -- --ignored` with both models installed. This uses synthetic dialogue and makes no download requests.
+- [ ] Compare multiple German and Arabic releases, including wrong episodes, an inserted scene, repeated replies and missing lines. Check ranking, undo, memory use, cancellation and exports. Record model digests and observed accuracy.
+- [ ] Check the same exports with RTL punctuation protection enabled and disabled in two Windows players.

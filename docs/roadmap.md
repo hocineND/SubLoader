@@ -44,11 +44,11 @@ On `dev`, [Save 2 and review](user-flows.md#combine-two-tracks) suggests a uniqu
 
 ### Dialogue comparison and Semantic Sync
 
-On `dev`, release evidence shortlists a pair before download. [Local comparison](user-flows.md#compare-bilingual-candidates) ranks up to eight downloaded candidates against a user-supplied translated SRT. Exact normalized dialogue supports split lines. Paraphrase recognition and automatic translation for comparison remain open. Evaluate offline semantic matching alongside the language models planned for 1.1.0. No specific model has been selected.
+On `dev`, release evidence shortlists a pair before download. [Local comparison](user-flows.md#compare-bilingual-candidates) ranks up to eight downloaded candidates against a user-supplied translated SRT. Exact normalized dialogue supports split lines. An optional multilingual comparison now uses Qwen3 embeddings directly. Its thresholds still need calibration with actual subtitle releases.
 
 - [x] Shortlist matching titles, episodes and editions before fetching candidates. Respect provider download limits and tell the user how many downloads the comparison will use.
-- [ ] Compare cues directly with a multilingual model or translate one track temporarily for comparison. Keep both original texts intact. Never send dialogue to an online translation service without consent.
-- [ ] Match consecutive groups in dialogue order. Combine meaning, neighbouring lines, time and duration. Allow one-to-many and many-to-one matches and leave gaps when dialogue is missing.
+- [x] Compare cues directly with a multilingual model or translate one track temporarily for comparison. Keep both original texts intact. Never send dialogue to an online translation service without consent.
+- [x] Match consecutive groups in dialogue order. Combine meaning, neighbouring lines, time and duration. Allow one-to-many and many-to-one matches and leave gaps when dialogue is missing.
 - [x] Estimate offset and drift from strong matches across the beginning, middle and end. Flag abrupt changes for review. Avoid stretching the whole track across a missing scene.
 - [x] Explain the suggested pair using matched coverage, unresolved passages and timing differences. Let users preview, adjust or reject it. Offer translation of missing lines as a separate opt-in action.
 
@@ -64,11 +64,21 @@ Experimental [SubSource](https://subsource.net/api-docs) support uses a personal
 
 **Acceptance test.** Search for a film that shares its title with a series. Simulate one unavailable provider. Verify the matching film ranks above conflicting results, the reason is visible and a working source can still download the subtitle.
 
+## 1.1.x — Local translation and multilingual matching
+
+These items describe the implementation on `dev`. See [model setup](user-flows.md#local-models).
+
+- [x] Download selected models through a separately installed local Ollama service. Show progress and allow cancellation.
+- [x] Translate directly between the eight supported languages with TranslateGemma. Preserve cue times, preview output and support bilingual SRT.
+- [x] Keep protocol-v1 extensions available and list locally installed workers.
+- [x] Compare a pair or rank local candidates with Qwen3 Embedding. Require consistent timeline evidence before suggesting changes.
+- [x] Support optional RTL punctuation protection for Dual subtitles and Translate exports.
+- [ ] Verify on-device inference, cancellation, memory use and multilingual ranking with real models on Windows. Complete the [acceptance checklist](windows-acceptance.md) before release.
+
 ## Later milestones
 
 | Target | Planned scope |
 | --- | --- |
-| 1.1.0 | Local neural translation engine and downloadable models |
 | 1.2.0 | Optional browser integration |
 | 1.3.0 | Media discovery and richer metadata |
 

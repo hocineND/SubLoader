@@ -13,6 +13,8 @@ Use the two synthetic UTF-8 samples below. The Arabic greeting starts 84 ms earl
 | 0 ms | 1.016–1.100 Arabic, 1.100–3.100 both, 3.100–3.182 Arabic, 5.000–6.000 Arabic | Three intervals | 63% |
 | 200 ms | 1.100–3.100 both, 5.000–6.000 Arabic | One interval | 67% |
 
+**Options → Protect RTL punctuation in exports** is enabled by default. It adds invisible right-to-left marks around affected lines to keep punctuation with Arabic dialogue in players that assume left-to-right text. Disable it for a byte-for-byte dialogue comparison with the example below. The preview and source files stay unchanged.
+
 At 200 ms both tracks appear for two of the three subtitled seconds. No shift should be suggested for this short sample. With **One track only** selected, export the SRT. The first block should still have two dialogue lines.
 
 ```text

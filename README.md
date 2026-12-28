@@ -8,7 +8,7 @@ A Windows subtitle downloader and toolbox written in Rust, with a Fluent-inspire
 
 ## Download
 
-SubLoader v1.0.0 is the first stable-core release candidate. Feature development is frozen pending acceptance and security review. The published v0.7.0 prerelease retains the former name. Authorized repository users can download current Windows test builds from Actions.
+SubLoader v1.0.0 is the first stable-core release candidate. The release candidate is frozen pending acceptance and security review. This handbook also describes later features on `dev`. The published v0.7.0 prerelease retains the former name. Authorized repository users can download current Windows test builds from Actions.
 
 Windows x64 builds use a per-user Inno Setup installer. The installer provides Start menu and optional desktop shortcuts plus standard Windows uninstall support. Uninstall preserves user configuration, credentials, databases, extensions and downloads. No Python, Electron or WebView2 is required by the core application. Publication remains on hold pending resolution of the reported Defender detection and manual acceptance tests. Builds are unsigned; do not bypass operating-system security warnings.
 
@@ -83,9 +83,14 @@ Databases are accessed read-only. Downloads are limited to 256 GiB. Database fil
 
 Extensions can be discovered locally or installed from a ZIP file or HTTPS URL with an independently verified SHA-256 checksum. Packages are limited to 256 entries and 2 GiB compressed/expanded.
 
-The Translate workspace supports English → Arabic and German → English → Arabic through a compatible external protocol-v1 worker. One worker process is retained for each subtitle job. Translation is batched, supports cancellation, preserves timestamps and can export bilingual SRT files.
+**Translate → Ollama** offers direct local translation between English, German, Arabic, French, Spanish, Italian, Portuguese and Polish. Install [Ollama for Windows](https://ollama.com/download/windows) separately. Use **Check installed** or download the models you want. SubLoader does not bundle model weights.
 
-**No neural engine or model package is bundled or distributed with this release.** A compatible trusted external worker is required. Built-in AI runtime and downloadable models are deferred.
+- [TranslateGemma 4B](https://ollama.com/library/translategemma:4b) translates subtitles.
+- [Qwen3 Embedding 0.6B](https://ollama.com/library/qwen3-embedding:0.6b) compares dialogue across languages in **Dual subtitles**. No translated reference is required.
+
+See [local model setup and limits](docs/user-flows.md#local-models). These features are experimental pending real-model acceptance testing.
+
+**Translate → Extension worker** supports English → Arabic and German → English → Arabic through a compatible external protocol-v1 worker. One worker process is retained for each subtitle job. Translation is batched, supports cancellation, preserves timestamps and can export bilingual SRT files.
 
 Workers run with your user permissions. A separate process is not a security sandbox, and checksum verification alone does not authenticate a publisher. Only install and execute trusted packages. See [extension protocol source](src/extension_protocol.rs) for the interface.
 
@@ -130,7 +135,7 @@ The [project roadmap](docs/roadmap.md) tracks planned work and acceptance tests.
 | 1.0.1 | Subtitle download history, cancellation and retry |
 | 1.0.2 | Automatic bilingual pairing and smarter synchronization |
 | 1.0.3 | Additional subtitle providers and quality ranking |
-| 1.1.0 | Offline neural translation and downloadable models |
+| 1.1.x | Local translation, downloadable models and multilingual dialogue matching |
 | 1.2.0 | Optional browser integration |
 | 1.3.0 | Media discovery and richer metadata |
 

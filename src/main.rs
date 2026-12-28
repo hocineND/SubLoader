@@ -1,4 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+mod neural;
+mod rtl;
+mod semantic;
 mod offline;
 mod catalog;
 mod subsource;

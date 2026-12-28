@@ -400,7 +400,7 @@ impl ResultsView {
                             &[i] if saved(i).is_some()=>{
                                 if ui.button("Preview").clicked(){selected=Some(Selection::Preview(i));}
                                 let srt=matches!(saved(i),Some([p]) if p.extension().is_some_and(|x|x.eq_ignore_ascii_case("srt")));
-                                if srt && matches!(subs[i].language.as_str(),"DE"|"EN") && ui.button("Translate").clicked(){
+                                if srt && crate::language::SUPPORTED.iter().any(|(code,_)|*code==subs[i].language) && ui.button("Translate").clicked(){
                                     selected=Some(Selection::Translate(i));
                                 }
                             }

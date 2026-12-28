@@ -88,6 +88,14 @@ pub fn estimate(top: &[Cue], bottom: &[Cue], reference: Option<&[Cue]>) -> Resul
         }
         (0..top.len()).map(|i| (i, i)).collect()
     };
+    fit(top, bottom, pairs, reference.is_some())
+}
+pub(super) fn fit(
+    top: &[Cue],
+    bottom: &[Cue],
+    pairs: Vec<(usize, usize)>,
+    dialogue: bool,
+) -> Result<Fit, String> {
     let n = pairs.len();
     if n < 8 || n * 4 < top.len().max(bottom.len()) {
         return Err(format!(
@@ -112,20 +120,30 @@ pub fn estimate(top: &[Cue], bottom: &[Cue], reference: Option<&[Cue]>) -> Resul
     if first > top.len() / 5 || last < top.len() * 4 / 5 {
         return Err("Matches do not span the full track.".into());
     }
+    if dialogue
+        && !pairs.iter().any(|&(i, j)| {
+            (top.len() / 3..=top.len() * 2 / 3).contains(&i)
+                && (bottom.len() / 3..=bottom.len() * 2 / 3).contains(&j)
+        })
+    {
+        return Err("Missing middle-scene evidence. Check for different cuts.".into());
+    }
     let delta = |(i, j): (usize, usize)| top[i].start_ms as f64 - bottom[j].start_ms as f64;
     let jump = pairs.windows(2).any(|w| {
         let elapsed = bottom[w[1].1].start_ms.saturating_sub(bottom[w[0].1].start_ms);
         (delta(w[1]) - delta(w[0])).abs() > 700. + elapsed as f64 * 0.06
     });
     if jump {
-        return Err("Abrupt timing change. Check for an inserted or missing scene before adjusting.".into());
+        return Err(
+            "Abrupt timing change. Check for an inserted or missing scene before adjusting.".into(),
+        );
     }
     let (mut corrected, estimate) = subtitle_sync::synchronize(&source, &target, true)
         .or_else(|_| subtitle_sync::synchronize(&source, &target, false))?;
     if estimate.anchors * 10 < n * 9 || estimate.residual_ms > 160. {
         return Err("Inconsistent timing across scenes. Keep the original timestamps.".into());
     }
-    if reference.is_none() {
+    if !dialogue {
         let good = pairs
             .iter()
             .filter(|&&(i, j)| {
@@ -242,4 +260,14 @@ fn arabic_split_with_repeated_replies_and_missing_line() {
         c.text = "نعم".into();
     }
     assert!(estimate(&top, &bottom, Some(&translated)).is_err());
+}
+
+#[test]
+fn no_correction_without_middle_scene_evidence() {
+    let top = tests::sample();
+    let pairs = (0..top.len())
+        .filter(|i| !(6..=12).contains(i))
+        .map(|i| (i, i))
+        .collect();
+    assert!(fit(&top, &top, pairs, true).err().unwrap().contains("middle"));
 }

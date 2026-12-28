@@ -40,7 +40,7 @@ With catalog metadata, a movie saves under `Title (Year)/`. Episode 3 of season 
 
 Use the square language badge beside **Save** to check the language. A successful download changes **Save** to **Preview**. Preview shows up to 400 lines, 512 characters per line, with a file picker for packs. A ZIP saved without extraction shows its path. Missing files bring back **Save**. **Retry** repeats a failed download.
 
-Check rows to reveal actions at the bottom of the results. Choose **All** beside the language badges to remove the language filter. Selection survives filtering within one search. **Save** skips existing downloads and saves the rest in sequence. **Clear** deselects rows. Select one saved German or English SRT to send it to **Translate**. Translation still requires explicit approval.
+Check rows to reveal actions at the bottom of the results. Choose **All** beside the language badges to remove the language filter. Selection survives filtering within one search. **Save** skips existing downloads and saves the rest in sequence. **Clear** deselects rows. Select one saved SRT in any supported language to send it to **Translate**. Translation still requires explicit approval.
 
 Open **Downloads** with **Ctrl+8**. Pause after the current item, resume, cancel the current download or cancel the queue. Cancellation is checked between network reads and before archive processing. A blocked request may take time to stop. Once extraction begins it finishes. **Retry** starts a fresh transfer during the same session. **Search again** restores the title and language for a new search. Credentials and retry links stay out of history.
 
@@ -90,6 +90,17 @@ flowchart TD
 
 For a concrete example of short flashes and missing dialogue, [try the two sample tracks](acceptance-tests.md).
 
+
+## Local models
+
+1. Install and start [Ollama for Windows](https://ollama.com/download/windows). Use a trusted installation listening on `127.0.0.1:11434`. SubLoader disables HTTP proxies and redirects for these calls, uses fixed model names and rejects remote model metadata. The local service can read submitted dialogue.
+2. Open **Translate → Ollama → Check installed**. Choose **Download** only for the feature you need. [TranslateGemma 4B](https://ollama.com/library/translategemma:4b) is about 3.3 GB. [Qwen3 Embedding 0.6B](https://ollama.com/library/qwen3-embedding:0.6b) is about 639 MB. Review each model's terms. Ollama manages storage and integrity checks. Downloads require internet access and may leave partial data in Ollama's cache.
+3. For translation choose **Select SRT**, set **From** and **To**, then authorize local processing and choose **Translate**. **Keep original dialogue** puts the translation below each original cue. Check the preview and save to a new file. Translation handles up to 5,000 cues, 4,096 bytes per cue and 4 MiB per SRT. Repeated identical cues reuse their translation within that job. Names, style and ambiguous dialogue need human review.
+4. For matching open **Dual subtitles → Dialogue matching and translation**. Choose **Compare this pair locally** or **Rank local subtitles…** for up to eight candidate bottom tracks. These actions submit the selected dialogue to local Ollama. **Review** reruns the chosen comparison before offering a correction. With the models installed, both features can run without internet access.
+
+The matching model compares single lines and adjacent cue pairs in order. It excludes repeated passages and considers duration, nearby dialogue and time differences up to 60 seconds. Tracks must be sorted and contain 8–5,000 cues each. Sparse, ambiguous or inconsistent evidence can prevent a correction. An anchor count measures timing evidence, not translation quality. Check **One track only** before exporting.
+
+**Cancel** is cooperative. A pending local request may finish before the interface stops. If the service is unreachable, start Ollama and check the installed list. If the models exceed available memory, use the manual comparison below or choose a compatible extension worker.
 
 ## Compare bilingual candidates
 

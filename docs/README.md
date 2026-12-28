@@ -8,9 +8,10 @@ Looking for two languages on the same video? [Follow a search from title to expo
 | --- | --- | --- |
 | [Search](user-flows.md#find-a-movie-or-an-episode) | Ctrl+1 | Choose a movie or series, narrow the results and save subtitles. Ctrl+F returns to the title field. |
 | [Dual subtitles](user-flows.md#combine-two-tracks) | Ctrl+7 | Preview two SRTs together and export SRT, WebVTT or ASS. |
+| [Downloads](interactions.md#downloads) | Ctrl+8 | Pause, retry, preview and review episode pairs. |
 | [Library](interactions.md#local-files-and-translation) | Ctrl+2 | Select a local search index and archive, detect files or verify a database download. Return to Search to query it. |
 | [Tools](interactions.md#subtitle-tools) | Ctrl+3 | Shift, convert, edit, clean, validate or synchronize one subtitle. |
-| [Translate](interactions.md#local-files-and-translation) | Ctrl+4 | Translate an SRT using a separate local worker. Keep the original dialogue for bilingual output. |
+| [Translate](interactions.md#local-files-and-translation) | Ctrl+4 | Choose [local models](user-flows.md#local-models) or a trusted extension worker. Keep the original dialogue for bilingual output. |
 | [Extensions](interactions.md#local-files-and-translation) | Ctrl+5 | Discover, install, test or remove local workers. |
 | [Settings](interactions.md#settings) | Ctrl+6 | Configure sources, downloads, appearance and updates. |
 

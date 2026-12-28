@@ -76,6 +76,13 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
         if ctx.input(|i|i.viewport().close_requested())&&self.translation.active(){self.translation.cancel();ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);self.settings=false;self.page=4;}
+        if ctx.input(|i|i.viewport().close_requested()){
+            if let Some(cancel)=&self.dual.model_cancel{
+                cancel.store(true,std::sync::atomic::Ordering::Release);
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.settings=false;self.page=6;
+            }
+        }
         let opening=!self.close_confirm && ctx.input(|i|i.viewport().close_requested()) && self.tools.has_unsaved_edits();
         if ctx.input(|i|i.viewport().close_requested())&&self.tools.has_unsaved_edits(){ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);self.close_confirm=true;}
         if self.close_confirm {
@@ -196,7 +203,7 @@ impl eframe::App for App {
             if self.page==6 {
                 ui.push_id("dual_workspace",|ui|self.dual.show(ui,&mut self.recent));
                 if let Some((path,german))=self.dual.gap_translation.take(){
-                    if self.translation.load_download(path,german){self.page=4;}
+                    if self.translation.load_download(path,if german{"DE"}else{"EN"}){self.page=4;}
                     else{self.download_feedback=Feedback::Error("Gap file saved. Finish your current translation before opening it.".into());}
                 }
                 return;

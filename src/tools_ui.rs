@@ -6,8 +6,11 @@ mod dual;
 #[derive(Default)]
 pub(crate) struct Tools{
     pub(crate) gap_translation:Option<(PathBuf,bool)>,
+    pub(crate) model_cancel:Option<crate::extension_worker::Cancel>,
+    model_progress:crate::neural::Progress,
     comparisons:Vec<(PathBuf,usize,String)>,
     reference:Option<PathBuf>,
+    rtl_marks:bool,
     preview_pair:bool,
     review:Option<Box<crate::dual_subtitles::Review>>,
     shifted:bool,
@@ -28,7 +31,7 @@ fn save_new(path:&std::path::Path,bytes:&[u8])->std::io::Result<()>{
     if result.is_err(){let _=std::fs::remove_file(path);}
     result
 }
-enum Preview{Compared(PathBuf,Vec<(PathBuf,usize,String)>),Merged(Box<crate::dual_subtitles::Review>),Synced(Vec<Cue>,crate::subtitle_sync::Estimate),Validated(crate::subtitle_validate::Report),Cues(Vec<Cue>),Cleaned(Vec<Cue>,crate::subtitle_clean::Stats),Converted{original:String,encoding:Encoding,cues:Vec<Cue>}}
+enum Preview{Semantic(PathBuf,Encoding,Box<crate::dual_subtitles::Review>),Compared(Option<PathBuf>,Vec<(PathBuf,usize,String)>),Merged(Box<crate::dual_subtitles::Review>),Synced(Vec<Cue>,crate::subtitle_sync::Estimate),Validated(crate::subtitle_validate::Report),Cues(Vec<Cue>),Cleaned(Vec<Cue>,crate::subtitle_clean::Stats),Converted{original:String,encoding:Encoding,cues:Vec<Cue>}}
 pub(crate) fn read_text(path:&PathBuf,encoding:Encoding)->Result<(String,Encoding),String>{
     let mut bytes=Vec::new();
     std::fs::File::open(path).map_err(|e|e.to_string())?.take(4*1024*1024+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
@@ -68,7 +71,7 @@ fn picker(ui:&mut egui::Ui,label:&str,path:&mut Option<PathBuf>,all_formats:bool
     changed
 }
 impl Tools{
-    pub(crate) fn dual()->Self {Self{page:1,..Default::default()}}
+    pub(crate) fn dual()->Self {Self{page:1,rtl_marks:true,..Default::default()}}
 
     pub(crate) fn has_unsaved_edits(&self)->bool{self.editor.has_edits()}
     pub(crate) fn discard_edits(&mut self){self.editor.reset();self.output.clear();self.discard_confirm=false;self.status="Edits discarded. Reload the source file.".into();}
@@ -106,8 +109,12 @@ impl Tools{
     pub(crate) fn show(&mut self,ui:&mut egui::Ui,recent:&mut crate::recent_tracks::RecentTracks){
         if let Some(rx)=&self.pending{
             match rx.try_recv(){
-                Ok(result)=>{self.pending=None;match result{Ok(Preview::Synced(cues,e))=>{self.status=format!("{} cues · offset {:+.0} ms · speed factor {:.5} · {}/{} consistent matches · median residual {:.0} ms",cues.len(),e.offset_ms,e.scale,e.anchors,e.matched,e.residual_ms);self.output=cues;}
-                    Ok(Preview::Compared(reference,results))=>{self.reference=Some(reference);self.comparisons=results;self.status.clear();}
+                Ok(result)=>{self.pending=None;self.model_cancel=None;match result{Ok(Preview::Synced(cues,e))=>{self.status=format!("{} cues · offset {:+.0} ms · speed factor {:.5} · {}/{} consistent matches · median residual {:.0} ms",cues.len(),e.offset_ms,e.scale,e.anchors,e.matched,e.residual_ms);self.output=cues;}
+                    Ok(Preview::Semantic(path,encoding,review))=>{
+                        self.clear_preview();self.secondary=Some(path);self.secondary_encoding=encoding;
+                        self.review=Some(review);
+                    }
+                    Ok(Preview::Compared(reference,results))=>{self.reference=reference;self.comparisons=results;self.status.clear();}
                     Ok(Preview::Merged(review))=>{
                         self.review=Some(review);
                         self.status.clear();
@@ -117,7 +124,7 @@ impl Tools{
                     Ok(Preview::Cues(cues))=>{self.status=format!("{} cues ready.",cues.len());self.output=cues;}
                     Ok(Preview::Cleaned(cues,stats))=>{self.status=format!("{} cues · {} trimmed · {} duplicates removed{}",cues.len(),stats.trimmed,stats.duplicates,if stats.reordered{" · sorted by start time"}else{""});self.output=cues;}
                     Ok(Preview::Converted{original,encoding,cues})=>{self.status=format!("{} cues · {} → UTF-8",cues.len(),encoding.label());self.converted=Some(original);self.output=cues;}Err(e)=>{self.status=e;self.output.clear();}}}
-                Err(mpsc::TryRecvError::Disconnected)=>{self.pending=None;self.status="Worker stopped".into();}
+                Err(mpsc::TryRecvError::Disconnected)=>{self.pending=None;self.model_cancel=None;self.status="Worker stopped".into();}
                 Err(mpsc::TryRecvError::Empty)=>{ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));}
             }
         }

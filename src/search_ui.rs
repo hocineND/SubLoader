@@ -680,11 +680,11 @@ fn download_selection(app: &mut App, ui: &egui::Ui, selection: Selection) {
                 .map(std::slice::from_ref)
                 .or_else(|| app.downloads.files(&key(s)))
             {
-                if app.translation.load_download(path.clone(), s.language == "DE") {
+                if app.translation.load_download(path.clone(), &s.language) {
                     app.page = 4;
                 } else {
                     app.download_feedback =
-                        Feedback::Error("Finish or save your translation first.".into());
+                        Feedback::Error("Finish the current job or clear the translation preview first.".into());
                 }
             }
             return;

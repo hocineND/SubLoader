@@ -317,6 +317,9 @@ impl ReviewRow {
 fn collides(l: &ReviewRow, r: &ReviewRow, a: &[Cue], b: &[Cue]) -> bool {
     let old_left = l.main.end - 1;
     let old_right = r.main.start;
+    if l.output(a).last().unwrap().start_ms > r.output(a)[0].start_ms {
+        return true;
+    }
     if a[old_left].end_ms > a[old_right].start_ms {
         return false;
     }
@@ -509,8 +512,32 @@ impl Builder<'_> {
         }
         let concern = if state == Status::Manual {
             None
-        } else if a.len() != b.len() {
-            after.as_deref().and_then(|parts| check_parts(parts, b))
+        } else if a.len() != b.len() || a.len() > 1 {
+            after.as_deref().and_then(|parts| {
+                let issue = check_parts(parts, b);
+                if issue == Some(Concern::Speakers)
+                    && a.len() > b.len()
+                    && parts.iter().zip(b).all(|(x, y)| {
+                        let turns = y
+                            .text
+                            .lines()
+                            .filter(|l| l.trim_start().starts_with(['-', '–', '—']))
+                            .count()
+                            .max(1);
+                        x.text.lines().count() == turns
+                            && turns <= 2
+                            && question(x) == question(y)
+                            && x.text
+                                .lines()
+                                .all(|l| !l.trim_start().starts_with(['-', '–', '—', 'ـ']))
+                    })
+                    && !parts.windows(2).any(|p| p[0].text == p[1].text)
+                {
+                    None
+                } else {
+                    issue
+                }
+            })
         } else if a.len() == 1
             && question(&a[0]) != question(&b[0])
             && (self.projected[main.start].start_ms.abs_diff(b[0].start_ms) > 500
@@ -593,6 +620,34 @@ pub(super) fn match_rows(
     }
     builder.gap(a.len(), b.len());
     let mut rows = builder.rows;
+    // A simultaneous sign may be omitted by the other release. Keep it
+    // beside its dialogue rather than letting it invert the output order.
+    for i in 0..rows.len() {
+        if rows[i].state != Status::Unmatched || rows[i].main.len() != 1 {
+            continue;
+        }
+        let cue = &a[rows[i].main.start];
+        if !cue.text.contains(r"{\an") {
+            continue;
+        }
+        for k in i.saturating_sub(2)..(i + 3).min(rows.len()) {
+            let partner = &rows[k];
+            if partner.state == Status::High
+                && partner.main.len() == 1
+                && partner.after.len() == 1
+                && extent(&a[partner.main.clone()]) == (cue.start_ms, cue.end_ms)
+            {
+                let t = &partner.after[0];
+                let sign = Cue {
+                    start_ms: t.start_ms,
+                    end_ms: t.end_ms,
+                    text: cue.text.clone(),
+                };
+                rows[i].after = vec![sign];
+                break;
+            }
+        }
+    }
     guard_boundaries(&mut rows, a, b);
     Ok(rows)
 }
@@ -609,7 +664,30 @@ pub(super) fn propose(
     if projected.len() != a.len() || projected.iter().zip(a).any(|(x, y)| x.text != y.text) {
         return Err("Timing changed the editable dialogue.".into());
     }
-    let rows = match_rows(a, b, projected, links, metadata)?;
+    // A fitted end correction computed with dialogue alone can extend
+    // through a restored sound. Constrain only the fallback clock. Never
+    // trim a reference match, manual anchor or original overlapping cue.
+    let mut baseline = std::borrow::Cow::Borrowed(projected);
+    for i in 1..a.len() {
+        if a[i - 1].end_ms <= a[i].start_ms
+            && projected[i - 1].end_ms > projected[i].start_ms
+            && projected[i - 1].start_ms < projected[i].start_ms
+            && super::links::lookup(links, true, i - 1).is_none()
+        {
+            baseline.to_mut()[i - 1].end_ms = projected[i].start_ms;
+        }
+    }
+    let rows = match_rows(a, b, &baseline, links, metadata)?;
+    let automatic: usize = rows
+        .iter()
+        .filter(|r| r.state == Status::High)
+        .map(|r| r.main.len())
+        .sum();
+    let summary = format!(
+        "Auto {automatic}/{} ({:.1}%) · {summary}",
+        a.len(),
+        100.0 * automatic as f64 / a.len().max(1) as f64
+    );
     let cues: Vec<_> = rows.iter().flat_map(|r| r.output(a)).cloned().collect();
     let changed = rows
         .iter()

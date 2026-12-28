@@ -2,7 +2,7 @@
 //! A pair describes an entire block of consecutive cues, never a partial line.
 use super::Cue;
 use crate::lexical;
-use std::{ops::Range, sync::OnceLock};
+use std::ops::Range;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Pair {
@@ -31,8 +31,7 @@ struct Line {
 
 impl Line {
     fn new(c: &Cue, kind: u8) -> Self {
-        static DICT: OnceLock<lexical::Lexicon> = OnceLock::new();
-        let dict = DICT.get_or_init(lexical::lexicon);
+        let dict = lexical::dictionary();
         let mut keys = vec![];
         let mut words = 0;
         let mut units = 0;
@@ -75,7 +74,7 @@ impl Line {
             if keys.len() == 12 {
                 continue;
             }
-            let term = lexical::normalize(word);
+            let term = normalized.last().unwrap().clone();
             let key = if term.bytes().all(|x| x.is_ascii_digit()) {
                 Token::Number(term)
             } else if let Some(id) = lexical::term(&term, dict) {
@@ -87,6 +86,38 @@ impl Line {
             };
             if !keys.contains(&key) {
                 keys.push(key);
+            }
+        }
+        // Multiword expressions and German compounds are supporting evidence.
+        for n in 2..=4 {
+            for part in normalized.windows(n) {
+                if keys.len() >= 12 {
+                    break;
+                }
+                if let Some(id) = dict.get(&part.join(" ")).filter(|&&id| id != usize::MAX) {
+                    if !keys.contains(&Token::Concept(*id)) {
+                        keys.push(Token::Concept(*id));
+                    }
+                }
+            }
+        }
+        for word in normalized
+            .iter()
+            .filter(|w| w.is_ascii() && (9..=48).contains(&w.len()) && !dict.contains_key(*w))
+        {
+            if keys.len() >= 11 {
+                break;
+            }
+            for cut in 4..=word.len() - 4 {
+                let (l, r) = word.split_at(cut);
+                if let Some((x, y)) = lexical::term(l, dict).zip(lexical::term(r, dict)) {
+                    for k in [x, y] {
+                        if !keys.contains(&Token::Concept(k)) {
+                            keys.push(Token::Concept(k));
+                        }
+                    }
+                    break;
+                }
             }
         }
         Self {
@@ -133,7 +164,10 @@ fn score(a: &[Line], b: &[Line]) -> Option<(f64, bool)> {
     let coverage = shared as f64 / span as f64;
     let start = first.start.abs_diff(other.start);
     let end = last.end.abs_diff(tail.end);
-    if coverage < 0.32 || (grouped && coverage < 0.64) {
+    let edge_agreement = start.min(end) <= 220
+        && shared >= 400
+        && shared as f64 >= 0.80 * (last.end - first.start).min(tail.end - other.start) as f64;
+    if (coverage < 0.32 && !(edge_agreement && coverage >= 0.21)) || (grouped && coverage < 0.64) {
         return None;
     }
     // A long block must not absorb a neighboring orphan on a sliver of overlap.
@@ -238,6 +272,7 @@ fn score(a: &[Line], b: &[Line]) -> Option<(f64, bool)> {
     } else {
         close
             || coverage >= 0.76
+            || (question && coverage >= 0.68 && start.min(end) <= 80 && start.max(end) <= 600)
             || (question && coverage >= 0.55 && start <= 155 && end <= 1300)
             || (hits > 0 && coverage >= 0.47 && start <= 600)
     };
@@ -315,6 +350,20 @@ fn publish(tree: &mut [Best], mut end: usize, best: Best) {
     }
 }
 
+fn supported(lines: &[Line], other: &[Line], range: Range<usize>) -> bool {
+    lines.iter().all(|l| {
+        let overlap = |t: &Line| l.end.min(t.end).saturating_sub(l.start.max(t.start));
+        let shared = other[range.clone()].iter().map(overlap).sum::<u64>();
+        let outside = other[range.start.saturating_sub(2)..range.start]
+            .iter()
+            .chain(&other[range.end..(range.end + 2).min(other.len())])
+            .map(overlap)
+            .max()
+            .unwrap_or(0);
+        shared as f64 >= 0.32 * (l.end - l.start) as f64 && shared > outside.saturating_mul(2)
+    })
+}
+
 pub(super) fn groups(a: &[Cue], b: &[Cue], kinds_a: &[u8], kinds_b: &[u8]) -> Vec<Pair> {
     let valid = |cues: &[Cue], kinds: &[u8]| {
         !cues.is_empty()
@@ -331,8 +380,21 @@ pub(super) fn groups(a: &[Cue], b: &[Cue], kinds_a: &[u8], kinds_b: &[u8]) -> Ve
             .map(|(c, &k)| Line::new(c, k))
             .collect::<Vec<_>>()
     };
-    let a = analyze(a, kinds_a);
-    let b = analyze(b, kinds_b);
+    let separate_signs = |track: &[Cue], kinds: &[u8]| {
+        let mut result = analyze(track, kinds);
+        for (i, c) in track.iter().enumerate() {
+            if c.text.contains(r"{\an8}")
+                && track[i.saturating_sub(2)..(i + 3).min(track.len())]
+                    .iter()
+                    .any(|d| d.start_ms == c.start_ms && !d.text.contains(r"{\an8}"))
+            {
+                result[i].kind = 4;
+            }
+        }
+        result
+    };
+    let a = separate_signs(a, kinds_a);
+    let b = separate_signs(b, kinds_b);
     let mut path = vec![];
     let mut choices_a = vec![Choices::default(); a.len()];
     let mut choices_b = vec![Choices::default(); b.len()];
@@ -413,7 +475,202 @@ pub(super) fn groups(a: &[Cue], b: &[Cue], kinds_a: &[u8], kinds_b: &[u8]) -> Ve
         index = step.prev;
     }
     pairs.reverse();
-    pairs
+    corroborate(&mut pairs, &a, &b);
+    recover_gaps(&mut pairs, &a, &b);
+    partition_blocks(pairs, &a, &b)
+}
+
+fn numbers(lines: &[Line]) -> Vec<&str> {
+    keys(lines)
+        .filter_map(|t| match t {
+            Token::Number(v) => Some(v.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn corroborate(pairs: &mut [Pair], a: &[Line], b: &[Line]) {
+    // Independent, reciprocal overlap evidence supplements the global path.
+    // Only trust this on a sustained run with multiple confident anchors.
+    if pairs.iter().filter(|p| p.confident).count() >= 8 {
+        let trusted: Vec<_> = pairs.iter().map(|p| p.confident).collect();
+        for i in 0..pairs.len() {
+            let p = &pairs[i];
+            if p.confident {
+                continue;
+            }
+            let adjacent = |l: &Pair, r: &Pair| l.a.end == r.a.start && l.b.end == r.b.start;
+            let nearby = (i > 0 && adjacent(&pairs[i - 1], p))
+                || (i + 1 < pairs.len() && adjacent(p, &pairs[i + 1]));
+            if !nearby
+                || !trusted[i.saturating_sub(4)..(i + 5).min(trusted.len())]
+                    .iter()
+                    .any(|&v| v)
+            {
+                continue;
+            }
+            let x = &a[p.a.clone()];
+            let y = &b[p.b.clone()];
+            let (dx, dy) = (numbers(x), numbers(y));
+            if (!dx.is_empty() && !dy.is_empty() && dx != dy)
+                || x.iter().chain(y).any(|l| l.kind != 0 || l.words == 0)
+            {
+                continue;
+            }
+            if x.iter().any(|l| l.question) != y.iter().any(|l| l.question) {
+                continue;
+            }
+            let start = x[0].start.abs_diff(y[0].start);
+            let end = x.last().unwrap().end.abs_diff(y.last().unwrap().end);
+            let enclosed = i > 0
+                && i + 1 < pairs.len()
+                && adjacent(&pairs[i - 1], p)
+                && adjacent(p, &pairs[i + 1])
+                && trusted[i - 1]
+                && trusted[i + 1];
+            if p.a.len() == 2 && p.b.len() == 2 {
+                if enclosed
+                    && start <= 250
+                    && end <= 400
+                    && x[0].question == y[0].question
+                    && x[1].question == y[1].question
+                    && supported(x, b, p.b.clone())
+                    && supported(y, a, p.a.clone())
+                {
+                    pairs[i].confident = true;
+                }
+                continue;
+            }
+            if enclosed
+                && p.a.len() == 1
+                && p.b.len() == 1
+                && start.min(end) <= 500
+                && start.max(end) <= 2700
+                && x[0].units == y[0].units
+                && x[0].start.max(y[0].start).saturating_add(400) <= x[0].end.min(y[0].end)
+                && a[p.a.start - 1].end <= x[0].start
+                && b[p.b.start - 1].end <= y[0].start
+                && a[p.a.end].start >= x[0].end
+                && b[p.b.end].start >= y[0].end
+            {
+                pairs[i].confident = true;
+                continue;
+            }
+            if (start > 1050 || end > 1800) && !(start.min(end) <= 450 && start.max(end) <= 2700) {
+                continue;
+            }
+            if supported(x, b, p.b.clone()) && supported(y, a, p.a.clone()) {
+                pairs[i].confident = true;
+            }
+        }
+    }
+}
+
+fn recover_gaps(pairs: &mut Vec<Pair>, a: &[Line], b: &[Line]) {
+    // A single isolated, short pause can leave a low-overlap pair outside
+    // the search window. Recover only a unique hole bounded by matched speech.
+    let mut filled = Vec::new();
+    for (i, p) in pairs.iter().enumerate().skip(1) {
+        let prev = &pairs[i - 1];
+        if !prev.confident || !p.confident {
+            continue;
+        }
+        let x = prev.a.end..p.a.start;
+        let y = prev.b.end..p.b.start;
+        if x.is_empty() || y.is_empty() || x.len().max(y.len()) > 2 || x.len().min(y.len()) > 1 {
+            continue;
+        }
+        let (u, v) = (&a[x.clone()], &b[y.clone()]);
+        let clean = |lines: &[Line]| {
+            lines.iter().all(|l| l.kind == 0 && l.words > 0)
+                && lines
+                    .windows(2)
+                    .all(|w| w[0].end <= w[1].start && w[1].start - w[0].end <= 1500)
+        };
+        if !clean(u) || !clean(v) || u.iter().any(|l| l.question) != v.iter().any(|l| l.question) {
+            continue;
+        }
+        if numbers(u) != numbers(v) {
+            continue;
+        }
+        let (s, t) = (u[0].start, v[0].start);
+        let (e, f) = (u.last().unwrap().end, v.last().unwrap().end);
+        let shared = e.min(f).saturating_sub(s.max(t));
+        let isolated = a[x.start - 1].end.max(b[y.start - 1].end) <= s.min(t)
+            && a[x.end].start.min(b[y.end].start) >= e.max(f);
+        let (da, db) = (s.abs_diff(t), e.abs_diff(f));
+        let same_shape =
+            u.iter().map(|l| l.units).sum::<usize>() == v.iter().map(|l| l.units).sum::<usize>();
+        if isolated
+            && same_shape
+            && shared >= 400
+            && da.max(db) <= 2200
+            && ((x.len() == y.len() && shared as f64 >= 0.30 * (e - s).min(f - t) as f64)
+                || (da.max(db) <= 650 && shared as f64 >= 0.76 * (e.max(f) - s.min(t)) as f64))
+        {
+            filled.push(Pair {
+                a: x,
+                b: y,
+                confident: true,
+            });
+        }
+    }
+    if !filled.is_empty() {
+        pairs.extend(filled);
+        pairs.sort_by_key(|p| p.a.start);
+    }
+}
+
+fn partition_blocks(pairs: Vec<Pair>, a: &[Line], b: &[Line]) -> Vec<Pair> {
+    // Divide a compound block at a uniquely shared inner onset before
+    // repartitioning words. This also preserves independently styled lines.
+    let mut result = Vec::new();
+    for p in pairs {
+        if p.a.len().min(p.b.len()) >= 2 && p.a.len() != p.b.len() {
+            let mut candidates = Vec::new();
+            for x in p.a.start + 1..p.a.end {
+                for y in p.b.start + 1..p.b.end {
+                    if a[x].start.abs_diff(b[y].start) > 500 {
+                        continue;
+                    }
+                    let first = (&a[p.a.start..x], &b[p.b.start..y]);
+                    let second = (&a[x..p.a.end], &b[y..p.b.end]);
+                    if let (Some((_, c1)), Some((_, c2))) =
+                        (score(first.0, first.1), score(second.0, second.1))
+                    {
+                        if (c1
+                            || (first.0.len() == 1
+                                && first.1.len() == 1
+                                && p.confident
+                                && first.0[0].question == first.1[0].question))
+                            && (c2
+                                || (second.0.len() == 1
+                                    && second.1.len() == 1
+                                    && p.confident
+                                    && second.0[0].question == second.1[0].question))
+                        {
+                            candidates.push((x, y));
+                        }
+                    }
+                }
+            }
+            if let [(x, y)] = candidates.as_slice() {
+                result.push(Pair {
+                    a: p.a.start..*x,
+                    b: p.b.start..*y,
+                    confident: true,
+                });
+                result.push(Pair {
+                    a: *x..p.a.end,
+                    b: *y..p.b.end,
+                    confident: true,
+                });
+                continue;
+            }
+        }
+        result.push(p);
+    }
+    result
 }
 
 #[cfg(test)]

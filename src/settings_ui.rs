@@ -160,6 +160,11 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, busy: bool) {
                             ui.hyperlink_to("Source code","https://github.com/hocineND/SubLoader");
                             ui.hyperlink_to("Report an issue","https://github.com/hocineND/SubLoader/issues");
                             ui.hyperlink_to("Fluent-egui","https://github.com/laststudio/fluent-egui");
+                            ui.collapsing("Offline dictionary",|ui|{
+                                ui.label("German Wiktionary contributors · December 2026. Filtered and grouped by sense for SubLoader.");
+                                ui.hyperlink_to("Kaikki / Wiktextract data","https://kaikki.org/dewiktionary/rawdata.html");
+                                ui.hyperlink_to("Dictionary license · CC BY-SA 4.0","https://creativecommons.org/licenses/by-sa/4.0/");
+                            });
                             ui.collapsing("Microsoft Fluent System Icons license",|ui|{ui.label(icons::LICENSE);});
                         });
                     }

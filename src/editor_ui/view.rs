@@ -133,6 +133,10 @@ impl Editor {
         if !self.loaded() {
             return Action::Stay;
         }
+        // File metadata is bound by the caller before this first frame.
+        if self.properties.iter().all(Option::is_some) {
+            self.start_conversion(ui.ctx(),status);
+        }
         self.poll(status);
         if let Some(message) = self.book.warning.take() {
             *status = message;

@@ -363,6 +363,7 @@ impl Tools {
     }
 
     fn swap_tracks(&mut self) -> Result<(), String> {
+        self.editor.undo_auto_before_swap();
         self.can_change_track()?;
         let path = self
             .editor_reference

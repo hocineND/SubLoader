@@ -1,6 +1,14 @@
 // One concept per line. Each token is a complete form, never a substring.
 // The native matcher reads the same literal. Keep delimiters outside the data.
 export const lexicon=`
+nein no nope لا
+ja yes yep jawohl نعم أجل
+hallo hello hi مرحبا أهلا
+warum why لماذا
+wer who
+wann when متى
+wo where أين
+
 gestern yesterday أمس البارحة
 heute today اليوم
 morgens vormittag vormittags morning mornings صباح صباحا الصباح

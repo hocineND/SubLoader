@@ -1155,6 +1155,7 @@ impl Editor {
         }
         if discard {
             self.session.proposal = None;
+            self.refresh_alignment();
         }
         if apply {
             *status = match self.apply_proposal() {

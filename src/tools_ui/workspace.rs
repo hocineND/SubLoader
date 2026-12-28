@@ -35,6 +35,10 @@ impl Tools {
         let (Some(a), Some(b)) = recent.suggestion() else {
             return Err("Choose one file per track.".into());
         };
+        // Returning to the same pair must retain its synced working copy.
+        if self.editor_tracks() == (Some(&a), Some(&b)) && self.editor.dual_open() {
+            return Ok(());
+        }
         self.open_pair_files(a, b, recent)
     }
     fn open_pair_files(
@@ -104,7 +108,11 @@ impl Tools {
                 {
                     std::mem::swap(&mut a, &mut b);
                 }
-                self.open_pair_files(a, b, recent)?;
+                // Returning to the same pair must retain its synced working copy.
+        if self.editor_tracks() == (Some(&a), Some(&b)) && self.editor.dual_open() {
+            return Ok(());
+        }
+        self.open_pair_files(a, b, recent)?;
             }
             _ => return Err("Drop one subtitle or a pair of subtitles.".into()),
         }

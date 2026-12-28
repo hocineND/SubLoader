@@ -51,6 +51,10 @@ pub(super) struct Session {
     pub tray: Tray,
     pub pending: Option<Receiver<Result<Proposal, String>>>,
     pub proposal: Option<Proposal>,
+    pub auto_preview: bool,
+    pub auto_only: bool,
+    pub analysis: Option<Receiver<Result<Proposal, String>>>,
+    pub automatic: Option<Proposal>,
     pub review_cursor: usize,
     pub review_filter: usize,
     pub reference_fragments: std::collections::BTreeMap<usize, ReferenceSplit>,
@@ -257,9 +261,11 @@ impl Editor {
         self.refresh_alignment();
     }
     pub(crate) fn set_reference(&mut self, reference: Option<(String, Vec<Cue>)>) {
+        self.session.auto_only = false;
         self.forget_link_history();
         self.grid = Default::default();
         self.session.dual_open = reference.is_some();
+        self.session.auto_preview = reference.is_some();
         self.reference = reference;
         self.properties[1] = None;
         self.session.reference_fragments.clear();
@@ -388,7 +394,33 @@ impl Editor {
         }
         p.playing = !p.playing;
     }
+    pub(super) fn start_conversion(&mut self, ctx: &egui::Context, status: &mut String) {
+        if !self.session.auto_preview || !self.dual_open() || self.busy() {
+            return;
+        }
+        self.session.auto_preview = false;
+        if let [Some(a), Some(b)] = &self.properties {
+            if let Some(reason) = a.warnings(b).into_iter().find(|w| {
+                [
+                    "IMDb ID:", "TMDb ID:", "Season:", "Episode:", "Year:", "Edition:",
+                ]
+                .iter()
+                .any(|key| w.starts_with(key))
+            }) {
+                *status = format!("Check reference before Smart Sync · {reason}");
+                return;
+            }
+        }
+        match self.sync(ctx, false) {
+            Ok(()) => self.session.analysis = self.session.pending.take(),
+            Err(e) => *status = e,
+        }
+    }
+
     pub(super) fn sync(&mut self, ctx: &egui::Context, manual: bool) -> Result<(), String> {
+        self.session.auto_preview = false;
+        self.session.analysis = None;
+        self.session.automatic = None;
         self.commit()?;
         let source = self.cues.clone();
         let reference = self
@@ -533,7 +565,98 @@ impl Editor {
         });
         Ok(())
     }
+    pub(crate) fn undo_auto_before_swap(&mut self) {
+        if self.session.auto_only && !self.dirty && !self.busy() {
+            self.undo();
+        }
+    }
+
+    pub(super) fn finish_conversion(
+        &mut self,
+        mut p: Proposal,
+        status: &mut String,
+    ) -> Result<(), String> {
+        use super::offline::Status;
+        let Some(review) = p.offline.as_mut() else {
+            return Ok(());
+        };
+        let count: usize = review
+            .rows
+            .iter()
+            .filter(|r| r.state == Status::High)
+            .map(|r| r.main.len())
+            .sum();
+        let pending = review
+            .rows
+            .iter()
+            .filter(|r| r.state == Status::Review)
+            .count();
+        let unmatched = review
+            .rows
+            .iter()
+            .filter(|r| r.state == Status::Unmatched && !r.main.is_empty())
+            .count();
+        let clean = !self.has_edits();
+        if count > 0 && !p.changed.is_empty() && self.links.is_empty() {
+            // Apply one atomic working-copy change. Rebase outstanding choices
+            // on the converted rows, including any earlier splits or merges.
+            self.apply_offline(review)?;
+            self.session.auto_only = clean && self.has_edits();
+            self.sync_history.push(p.summary.clone());
+            if self.sync_history.len() > 32 {
+                self.sync_history.remove(0);
+            }
+            let mut cursor = 0;
+            for r in &mut review.rows {
+                let n = if r.state == Status::High {
+                    r.after.len()
+                } else {
+                    r.main.len()
+                };
+                r.main = cursor..cursor + n;
+                r.baseline = self.cues[r.main.clone()].to_vec();
+                cursor += n;
+            }
+            p.changed.clear();
+            p.removed = 0;
+            *status=format!("{count} cues synced · {pending} to review · {unmatched} unmatched · Undo available");
+        } else {
+            *status = format!("{count} matched · {pending} to review · {unmatched} unmatched");
+        }
+        self.show_auto_groups(review);
+        self.session.automatic = Some(p);
+        Ok(())
+    }
+
+    pub(super) fn stage_review(&mut self, p: Proposal) {
+        let cursor = p.offline.as_ref().and_then(|r| {
+            r.rows
+                .iter()
+                .position(|row| row.state == super::offline::Status::Review)
+        });
+        self.session.review_filter = if cursor.is_some() { 0 } else { 2 };
+        let index = cursor.unwrap_or(0);
+        self.session.review_cursor = index;
+        self.session.proposal = Some(p);
+        self.focus_review(index);
+    }
     pub(super) fn poll(&mut self, status: &mut String) {
+        if let Some(task) = self.session.analysis.as_ref() {
+            match task.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => return,
+                Ok(Ok(p)) if !self.busy() && !self.dirty && self.dual_open() => {
+                    self.session.analysis = None;
+                    if let Err(message) = self.finish_conversion(p, status) {
+                        *status = message;
+                    }
+                }
+                Ok(Err(message)) => {
+                    self.session.analysis = None;
+                    *status = message;
+                }
+                _ => self.session.analysis = None,
+            }
+        }
         if let Some(task) = self.session.pending.as_ref() {
             let result = match task.try_recv() {
                 Ok(r) => r,
@@ -543,18 +666,7 @@ impl Editor {
             self.session.pending = None;
             match result {
                 Ok(p) => {
-                    let cursor = p
-                        .offline
-                        .as_ref()
-                        .and_then(|r| {
-                            r.rows
-                                .iter()
-                                .position(|row| row.state == super::offline::Status::Review)
-                        })
-                        .unwrap_or(0);
-                    self.session.review_cursor = cursor;
-                    self.session.proposal = Some(p);
-                    self.focus_review(cursor);
+                    self.stage_review(p);
                 }
                 Err(e) => *status = e,
             }

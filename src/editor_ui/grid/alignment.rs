@@ -185,6 +185,8 @@ fn overlap(a: &Cue, b: &Cue) -> f64 {
 
 impl Editor {
     pub(in crate::editor_ui) fn refresh_alignment(&mut self) {
+        self.session.analysis = None;
+        self.session.automatic = None;
         self.grid.filter = None;
         if !self.session.dual_open && self.reference.is_none() {
             self.grid.alignment = Alignment::default();
@@ -198,6 +200,37 @@ impl Editor {
             &self.links,
             |main, i| self.sdh_kind(main, i),
         );
+    }
+
+    // Visual links are provisional. Only explicit user decisions become
+    // persistent anchors, so a later clock fit remains independent.
+    pub(in crate::editor_ui) fn show_auto_groups(
+        &mut self,
+        review: &super::super::offline::Review,
+    ) {
+        let Some((_, reference)) = &self.reference else {
+            return;
+        };
+        let links = review
+            .rows
+            .iter()
+            .filter(|r| {
+                matches!(
+                    r.state,
+                    super::super::offline::Status::High | super::super::offline::Status::Manual
+                )
+            })
+            .map(|r| Link {
+                main: r.main.clone().collect(),
+                other: r.other.clone().collect(),
+                before: None,
+                shared_reference: false,
+            })
+            .collect::<Vec<_>>();
+        self.grid.filter = None;
+        self.grid.alignment = Alignment::build(&self.cues, reference, &links, |main, i| {
+            self.sdh_kind(main, i)
+        });
     }
 
     pub(in crate::editor_ui) fn aligned_partner(&self, main: bool, index: usize) -> Option<usize> {

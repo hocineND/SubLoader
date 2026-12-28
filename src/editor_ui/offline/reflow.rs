@@ -82,14 +82,21 @@ fn breaks(text: &str, joins: &[usize], manual: bool) -> Option<Vec<Cut>> {
             continue;
         }
         let line = sep.contains('\n');
-        let speaker = line && rest.starts_with(['-', '–', '—']);
-        let penalty = if speaker || (line && stop.is_some()) {
+        let speaker = line
+            && rest
+                .trim_start_matches(['.', '!', '؟'])
+                .starts_with(['-', '–', '—', 'ـ']);
+        let rtl_stop =
+            word.starts_with(['.', '!', '؟']) && word.chars().any(|c| matches!(c, 'ء'..='ي'));
+        let penalty = if speaker || (line && (stop.is_some() || rtl_stop)) {
             0.
         } else if stop.is_some() && !word.ends_with("...") {
             0.18
         } else if joins.contains(&at) {
             // An old wrap mid-sentence is weaker than a real full stop.
             0.85
+        } else if word.ends_with([',', '،', ';', '؛']) && letters(rest) > 2 {
+            1.15
         } else if !manual {
             // A wrapped line alone does not establish a sentence boundary.
             continue;
@@ -134,18 +141,57 @@ pub(super) fn repartition(source: &[Cue], target: &[Cue], manual: bool) -> Optio
         return Some(source.iter().map(|c| c.text.clone()).collect());
     }
 
+    // When joining complete cues we can keep independently balanced
+    // styles. Never split inside a formatting scope.
+    if target.len() == 1
+        && source.iter().all(|c| {
+            let s = c.text.trim();
+            let body = s
+                .strip_prefix('\u{202b}')
+                .and_then(|v| v.strip_suffix('\u{202c}'))
+                .unwrap_or(s);
+            let body = body
+                .strip_prefix("<i>")
+                .and_then(|v| v.strip_suffix("</i>"))
+                .unwrap_or(body);
+            !body.contains(['<', '>', '{', '}', '[', ']', '♪', '♫'])
+                && !body
+                    .chars()
+                    .any(|ch| matches!(ch,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+                && !(body.starts_with('(') && body.ends_with(')'))
+                && letters(body) > 0
+        })
+    {
+        let parts = source
+            .iter()
+            .map(|c| {
+                let t = c.text.trim();
+                if t.lines()
+                    .skip(1)
+                    .any(|l| l.trim_start().starts_with(['-', '–', '—', 'ـ']))
+                {
+                    t.to_owned()
+                } else {
+                    t.split_whitespace().collect::<Vec<_>>().join(" ")
+                }
+            })
+            .collect::<Vec<_>>();
+        let joined = parts.join("\n");
+        if joined.len() <= 65_536 {
+            return Some(vec![joined]);
+        }
+    }
     let mut text = String::new();
     let mut joins = Vec::new();
     for cue in source {
         // Scope-changing markup, explicit direction spans and sound cues need
         // human editing. Even a merge could apply the first style to both.
-        if cue
-            .text
-            .contains(['<', '>', '{', '}', '[', ']', '(', ')', '♪', '♫'])
+        if cue.text.contains(['<', '>', '{', '}', '[', ']', '♪', '♫'])
             || cue
                 .text
                 .chars()
                 .any(|c| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+            || (cue.text.trim().starts_with('(') && cue.text.trim().ends_with(')'))
             || letters(&cue.text) == 0
         {
             return None;

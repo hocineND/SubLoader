@@ -3,7 +3,7 @@ use std::{
     io::{Cursor, Write},
     path::Path,
 };
-const FILES: [(&str, &[u8]); 37] = [
+const FILES: [(&str, &[u8]); 38] = [
     ("manifest.json", include_bytes!("../browser/manifest.json")),
     (
         "automatic-access.mjs",
@@ -47,6 +47,7 @@ const FILES: [(&str, &[u8]); 37] = [
     ("align.html", include_bytes!("../browser/align.html")),
     ("fallback.mjs", include_bytes!("../browser/fallback.mjs")),
     ("lexical.mjs", include_bytes!("../browser/lexical.mjs")),
+    ("concepts.mjs", include_bytes!("../browser/concepts.mjs")),
     ("lexicon.mjs", include_bytes!("../browser/lexicon.mjs")),
     (
         "quick-sync.mjs",

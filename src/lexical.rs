@@ -198,7 +198,38 @@ pub(crate) fn lexicon() -> Lexicon {
                 .or_insert(id);
         }
     }
+    // Keep curated anchors ahead of ambiguous dictionary senses.
+    let mut extra = HashMap::new();
+    let data = include_str!("../browser/concepts.mjs")
+        .split('`')
+        .nth(1)
+        .unwrap();
+    for (i, row) in data.lines().enumerate() {
+        let id = 1_000_000 + i;
+        for term in row.split('\t') {
+            let key = normalize(term);
+            if key.chars().count() < 2 {
+                continue;
+            }
+            extra
+                .entry(key)
+                .and_modify(|prev| {
+                    if *prev != id {
+                        *prev = usize::MAX
+                    }
+                })
+                .or_insert(id);
+        }
+    }
+    for (key, id) in extra {
+        dict.entry(key).or_insert(id);
+    }
     dict
+}
+
+pub(crate) fn dictionary() -> &'static Lexicon {
+    static PACK: std::sync::OnceLock<Lexicon> = std::sync::OnceLock::new();
+    PACK.get_or_init(lexicon)
 }
 
 pub(crate) fn term(word: &str, dict: &Lexicon) -> Option<usize> {
@@ -299,13 +330,13 @@ pub fn lexical_pins(reference: &[Cue], source: &[Cue]) -> String {
     if reference.len() < 2 || source.len() < 2 {
         return String::new();
     }
-    let dict = lexicon();
+    let dict = dictionary();
     let analyze = |t: &[Cue]| {
         let mut counts = HashMap::<Key, usize>::new();
         let data = t
             .iter()
             .map(|cue| {
-                let f = features(&cue.text, &dict);
+                let f = features(&cue.text, dict);
                 for k in &f.keys {
                     *counts.entry(k.clone()).or_default() += 1
                 }

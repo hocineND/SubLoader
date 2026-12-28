@@ -110,10 +110,11 @@ impl Editor {
             }
             self.match_control(ui, status, w, ready);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let prepared = self.session.automatic.is_some() && !self.dirty;
                 let sync = if small {
                     icons::action(ui, Icon::ArrowSync, None, "Smart Sync", side, ready)
                 } else {
-                    icons::primary(ui, Icon::ArrowSync, "Smart Sync", ready, 0.)
+                    icons::primary(ui, Icon::ArrowSync, if prepared { "Review" } else { "Smart Sync" }, ready, 0.)
                 };
                 icons::named(ui, &sync, "Smart Sync");
                 if sync
@@ -126,11 +127,16 @@ impl Editor {
                     self.pause();
                     self.session.tray = Tray::Closed;
                     status.clear();
-                    if let Err(e) = self.sync(ui.ctx(), false) {
+                    if prepared {
+                        if let Some(proposal) = self.session.automatic.take() {
+                            self.stage_review(proposal);
+                        }
+                    } else if let Err(e) = self.sync(ui.ctx(), false) {
                         *status = e;
                     }
                 }
                 if icons::action(ui, Icon::Options, None, "Sync settings", side, true).clicked() {
+                    self.refresh_alignment();
                     self.session.tray = Tray::Manual;
                 }
             });

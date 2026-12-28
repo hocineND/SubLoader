@@ -1,5 +1,6 @@
 // Local, timing-independent candidate anchors. Only high-confidence, ordered
 // pairs are returned. The caller must still check the inferred timing map.
+import {translations} from './concepts.mjs';
 import {lexicon} from './lexicon.mjs';
 
 const replacements = {'أ':'ا','إ':'ا','آ':'ا','ٱ':'ا','ى':'ي','ة':'ه','ä':'ae','ö':'oe','ü':'ue','ß':'ss'};
@@ -17,6 +18,16 @@ function initialize(){
       concepts.set(key, concepts.has(key) && concepts.get(key) !== id ? null : id);
     }
   }
+  const extra = new Map();
+  for (const [id,row] of translations.trim().split('\n').entries()) {
+    for (const word of row.split('\t')) {
+      const key = normalize(clean(word));
+      if (key.length < 2 || concepts.has(key)) continue;
+      const sense = 1000000 + id;
+      extra.set(key, extra.has(key) && extra.get(key) !== sense ? null : sense);
+    }
+  }
+  for (const [key,value] of extra) concepts.set(key,value);
 }
 function concept(word) {
   if (concepts.has(word)) return concepts.get(word);

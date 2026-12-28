@@ -120,6 +120,7 @@ impl Editor {
             ..Self::default()
         };
         editor.session.dual_open = editor.reference.is_some();
+        editor.session.auto_preview = editor.reference.is_some();
         editor.session.list_only = true;
         editor.list_open = true;
         editor.bind_links(true);
@@ -211,6 +212,7 @@ impl Editor {
     }
 
     pub(crate) fn mark_saved(&mut self) {
+        self.session.auto_only = false;
         self.unsaved_translation = false;
         self.baseline.clone_from(&self.cues);
         self.save_sdh_override();

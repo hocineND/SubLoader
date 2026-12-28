@@ -607,3 +607,166 @@ fn formatting_tags_do_not_inflate_reading_speed_or_speaker_count() {
     assert_eq!(check_parts(&source, &other), None);
     assert_eq!(source[0].text, r#"<font face="Arial">- Hallo.</font>"#);
 }
+
+#[test]
+#[ignore = "set SUBLOADER_A and SUBLOADER_B to local SRT paths"]
+fn benchmark_pair() {
+    use crate::subtitle_text::{parse_srt, write_srt};
+    let read = |key| {
+        let path = std::path::PathBuf::from(std::env::var_os(key).unwrap());
+        let (s, _) =
+            crate::tools_ui::read_text(&path, crate::subtitle_encoding::Encoding::Auto).unwrap();
+        (path, parse_srt(&s).unwrap())
+    };
+    let a = read("SUBLOADER_A");
+    let b = read("SUBLOADER_B");
+    for (left, right) in [(&a, &b), (&b, &a)] {
+        let mut e = Editor::new(
+            left.1.clone(),
+            "benchmark".into(),
+            String::new(),
+            String::new(),
+            Some((String::new(), right.1.clone())),
+            0,
+        )
+        .unwrap();
+        e.metadata_paths(Some(&left.0), Some(&right.0));
+        let p = preview(&mut e).unwrap();
+        let rows = &p.offline.as_ref().unwrap().rows;
+        let mut stats = std::collections::BTreeMap::new();
+        for r in rows {
+            *stats
+                .entry(format!(
+                    "{:?} {}:{} {:?}",
+                    r.state,
+                    r.main.len(),
+                    r.other.len(),
+                    r.concern
+                ))
+                .or_insert(0usize) += 1;
+        }
+        let auto = rows
+            .iter()
+            .filter(|r| {
+                r.state == Status::High
+                    && r.after
+                        .iter()
+                        .map(time)
+                        .eq(right.1[r.other.clone()].iter().map(time))
+            })
+            .map(|r| r.main.len())
+            .sum::<usize>();
+        println!("{} -> {}: {auto}/{} ({:.2}%) auto, {} review, {} unmatched editable, {} unmatched reference. {} {stats:?}",left.0.display(),right.0.display(),left.1.len(),100.*auto as f64/left.1.len() as f64,rows.iter().filter(|r|r.state==Status::Review).count(),rows.iter().filter(|r|r.state==Status::Unmatched&&!r.main.is_empty()).count(),rows.iter().filter(|r|r.state==Status::Unmatched&&r.main.is_empty()).count(),p.summary);
+        e.finish_conversion(p, &mut String::new()).unwrap();
+        let exported = parse_srt(&write_srt(e.for_save().unwrap())).unwrap();
+        assert_eq!(exported, e.cues);
+        assert!(same_words(&left.1, &exported));
+        assert_eq!(e.reference.as_ref().unwrap().1, right.1);
+        assert!(exported.windows(2).all(|w| w[0].start_ms <= w[1].start_ms));
+        e.undo();
+        assert_eq!(e.cues, left.1);
+    }
+}
+
+#[test]
+fn dictionary_and_short_replies_work_in_context() {
+    let d = crate::lexical::dictionary();
+    for forms in [["nein", "no", "لا"], ["elefanten", "elephant", "فيل"]] {
+        let id = crate::lexical::term(forms[0], d).unwrap();
+        for word in forms {
+            assert_eq!(crate::lexical::term(word, d), Some(id));
+        }
+    }
+    let a = [c(339422, 340464, "Nein.")];
+    let b = [c(339706, 340708, ".لا")];
+    assert!(align::groups(&a, &b, &[0], &[0])[0].confident);
+    assert!(align::groups(&b, &a, &[0], &[0])[0].confident);
+}
+
+#[test]
+fn simultaneous_sign_stays_with_dialogue_and_does_not_take_its_place() {
+    let a = vec![c(1300, 2700, r"{\an8}Sign"), c(1300, 2700, "Nein.")];
+    let b = vec![c(1000, 2900, "لا")];
+    let e = fixture(a.clone(), b.clone());
+    let rows = match_rows(
+        &a,
+        &b,
+        &a,
+        &[],
+        (e.metadata(true, 0..2), e.metadata(false, 0..1)),
+    )
+    .unwrap();
+    assert_eq!(rows[0].state, Status::Unmatched);
+    assert_eq!(rows[1].state, Status::High);
+    assert_eq!(time(&rows[0].output(&a)[0]), time(&b[0]));
+    assert_eq!(rows[0].output(&a)[0].text, a[0].text);
+}
+
+#[test]
+fn rtl_merge_keeps_both_direction_scopes() {
+    let a = [
+        c(100, 1000, "\u{202b}نعم.\u{202c}"),
+        c(1100, 1900, "\u{202b}شكرا.\u{202c}"),
+    ];
+    let b = [c(110, 2000, "Ja. Danke.")];
+    let out = exact(&a, &b, false).unwrap();
+    assert_eq!(out[0].text, format!("{}\n{}", a[0].text, a[1].text));
+}
+
+#[test]
+fn automatic_analysis_is_nonblocking_and_invalidated_on_reference_change() {
+    let mut e = letter();
+    let mut status = String::new();
+    e.start_conversion(&Context::default(), &mut status);
+    assert!(!e.busy());
+    assert!(e.session.analysis.is_some());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    while e.session.analysis.is_some() && std::time::Instant::now() < deadline {
+        e.poll(&mut status);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(e.session.automatic.is_some(), "{status}");
+    assert!(e.links.is_empty());
+    assert!(e.has_edits());
+    assert_eq!(e.cues.len(), 2);
+    assert_eq!(time(&e.cues[0]), time(&e.reference.as_ref().unwrap().1[0]));
+    e.undo_auto_before_swap();
+    assert_eq!(e.cues.len(), 1);
+    assert!(!e.has_edits());
+    e.set_reference(None);
+    assert!(e.session.automatic.is_none());
+}
+
+#[test]
+fn restored_sound_cannot_be_covered_by_a_fitted_dialogue_end() {
+    let a = vec![c(100, 900, "Hallo."), c(1000, 1500, "[music]")];
+    let b = vec![c(110, 1250, "Hello.")];
+    let e = fixture(a.clone(), b.clone());
+    let mut projected = a.clone();
+    projected[0].end_ms = 1250;
+    let p = propose(
+        &a,
+        &b,
+        &projected,
+        &[],
+        (e.metadata(true, 0..2), e.metadata(false, 0..1)),
+        String::new(),
+    )
+    .unwrap();
+    assert_eq!(p.cues[0].end_ms, 1000);
+    assert_eq!(p.cues[1], a[1]);
+    assert!(new_overlap(&p.offline.unwrap().rows, &a, &b).is_none());
+}
+
+#[test]
+fn isolated_reply_copies_both_reference_edges_without_accept() {
+    let original = c(329801, 331553, "Du siehst müde aus.");
+    let reference = c(330277, 331554, "تبدو مرهقًا.");
+    let mut e = fixture(vec![original.clone()], vec![reference.clone()]);
+    let p = preview(&mut e).unwrap();
+    e.finish_conversion(p, &mut String::new()).unwrap();
+    assert_eq!(time(&e.cues[0]), time(&reference));
+    assert_eq!(e.cues[0].text, original.text);
+    e.undo();
+    assert_eq!(e.cues, [original]);
+}

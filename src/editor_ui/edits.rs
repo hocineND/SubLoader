@@ -97,6 +97,7 @@ impl Editor {
             layout,
             annotations,
         } = change;
+        self.session.auto_only = false;
         self.session.pending = None;
         self.session.proposal = None;
         if layout.is_some() {

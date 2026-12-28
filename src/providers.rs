@@ -2,7 +2,7 @@ use crate::model::Media;
 use crate::{model::Subtitle, offline, storage::handle_archive};
 use reqwest::blocking::Client;
 use serde::Deserialize;
-use std::time::Duration;
+use std::{time::Duration,sync::atomic::{AtomicBool,Ordering}};
 #[derive(Deserialize)]
 struct SearchResponse {
     status: bool,
@@ -74,7 +74,7 @@ fn series_selection_targets_the_parent() {
     assert_eq!(os_title(Media::Movie,Some("tt1234567"),"Film"),("imdb_id","1234567"));
     assert_eq!(os_title(Media::Series,None,"Show"),("query","Show"));
 }
-fn search_os(media:Media, imdb:Option<&str>, key: &str, title: &str, lang: &str, season: &str, episode: &str) -> Result<(Vec<Subtitle>,String), String> {
+fn search_os(media:Media, imdb:Option<&str>, key: &str, title: &str, lang: &str, season: &str, episode: &str, cancel: &AtomicBool) -> Result<(Vec<Subtitle>,String), String> {
     let c = os_client()?;
     let language = lang.to_ascii_lowercase();
     let mut q = c.get("https://api.opensubtitles.com/api/v1/subtitles")
@@ -85,6 +85,7 @@ fn search_os(media:Media, imdb:Option<&str>, key: &str, title: &str, lang: &str,
     let mut seen=std::collections::HashSet::new();
     // Bound network work per language; report partial coverage rather than pretending completeness.
     for page in 1..=5u32{
+        if cancel.load(Ordering::Acquire) {break;}
         let request=q.try_clone().ok_or("Cannot clone search request")?.query(&[("page",page)]);
         let response=match request.send(){
             Ok(r) if r.status().is_success()=>r,
@@ -119,7 +120,7 @@ fn search_os(media:Media, imdb:Option<&str>, key: &str, title: &str, lang: &str,
     Ok((rows,"OpenSubtitles search capped at 5 pages per language; try a more specific title".into()))
 }
 
-pub(crate) fn search_all(media:Media, imdb:Option<&str>, subdl: &str, os: &str, index: Option<std::path::PathBuf>, title: &str, lang: &str, season: &str, episode: &str) -> Result<(Vec<Subtitle>, String), String> {
+pub(crate) fn search_all(media:Media, imdb:Option<&str>, subdl: &str, os: &str, index: Option<std::path::PathBuf>, title: &str, lang: &str, season: &str, episode: &str, cancel: &AtomicBool) -> Result<(Vec<Subtitle>, String), String> {
     let languages=crate::search_ui::language_codes(lang);
     if languages.is_empty(){return Err("Select at least one language".into());}
     let mut results = Vec::new();
@@ -137,9 +138,9 @@ pub(crate) fn search_all(media:Media, imdb:Option<&str>, subdl: &str, os: &str, 
     let (season, episode) = if media == Media::Series { (season, episode) } else { ("", "") };
     // At most three simultaneous provider workers. Each uses the existing single-language query.
     std::thread::scope(|scope| {
-        let a = scope.spawn(|| queries.iter().filter(|_|!subdl.is_empty()).map(|&(kind,l)|(l,search(kind,imdb,subdl,title,l,season,episode).map(|r|{let warning=if r.len()>=30{"SubDL result limit reached; try a more specific title".into()}else{String::new()};(r,warning)}))).collect::<Vec<_>>());
-        let b = scope.spawn(|| queries.iter().filter(|_|!os.is_empty()).map(|&(kind,l)|(l,search_os(kind,imdb,os,title,l,season,episode))).collect::<Vec<_>>());
-        let c = scope.spawn(|| languages.iter().filter_map(|l|index.as_ref().map(|p|(*l,offline::search(p,title,l,season,episode).map(|r|{let warning=if r.len()>=2000{"Offline result limit reached; try a more specific title".into()}else{String::new()};(r,warning)})))).collect::<Vec<_>>());
+        let a = scope.spawn(|| queries.iter().take_while(|_|!cancel.load(Ordering::Acquire)).filter(|_|!subdl.is_empty()).map(|&(kind,l)|(l,search(kind,imdb,subdl,title,l,season,episode).map(|r|{let warning=if r.len()>=30{"SubDL result limit reached; try a more specific title".into()}else{String::new()};(r,warning)}))).collect::<Vec<_>>());
+        let b = scope.spawn(|| queries.iter().take_while(|_|!cancel.load(Ordering::Acquire)).filter(|_|!os.is_empty()).map(|&(kind,l)|(l,search_os(kind,imdb,os,title,l,season,episode,cancel))).collect::<Vec<_>>());
+        let c = scope.spawn(|| languages.iter().take_while(|_|!cancel.load(Ordering::Acquire)).filter_map(|l|index.as_ref().map(|p|(*l,offline::search(p,title,l,season,episode).map(|r|{let warning=if r.len()>=2000{"Offline result limit reached; try a more specific title".into()}else{String::new()};(r,warning)})))).collect::<Vec<_>>());
         for (name, outcome) in [("SubDL",a.join()),("OpenSubtitles",b.join()),("Offline",c.join())] {
             match outcome {
                 Ok(rows)=>for (lang,outcome) in rows{match outcome{

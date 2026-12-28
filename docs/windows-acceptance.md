@@ -14,6 +14,8 @@ Record the executable commit, Windows version, display scaling and results. Do n
 - [ ] Check System, Light, Dark and optional Mica Alt (solid fallback).
 - [ ] Resize from minimum to maximized; toggle sidebar; confirm controls remain visible.
 - [ ] Search the same title as Movies and TV series in German, English and Arabic. Check poster and list views, filters, adaptive result rows and optional episode grouping. Confirm film folders have no S00 suffix.
+- [ ] Select an episode, then a different season. Check the episode resets. Use **Find another episode** to request a missing episode and clear the request to return to the whole series.
+- [ ] Try a movie with a unique matched release in German and Arabic. **Save both** should ask for one destination. Verify the two saved SRTs are handed to Dual subtitles. Test an error on one download and confirm an earlier SRT is never substituted. Check that ambiguous releases have only single-file actions.
 - [ ] Merge German and Arabic subtitles and check the preview and exported SRT, WebVTT and ASS in compatible players. Check right-to-left text, punctuation, timing and separate ASS positions.
 - [ ] Test live SubDL and OpenSubtitles search/download with personal credentials; confirm provider warnings and pagination.
 - [ ] Confirm language and layout preferences persist, credentials persist securely.

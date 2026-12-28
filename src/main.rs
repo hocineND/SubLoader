@@ -15,6 +15,7 @@ mod workers;
 mod feedback;
 mod search_ui;
 mod posters;
+mod pairing;
 mod recent_tracks;
 mod subtitle_display;
 mod result_tree;

@@ -1,5 +1,6 @@
 //! The editor owns the working copy. A gesture only changes the ghost until
 //! its primary button is released, then yields one undoable edit.
+use super::links::{lookup, partner_range, Link};
 use crate::{icons, language, subtitle_display, subtitle_text::Cue};
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32 as Color, CursorIcon, FontId, Painter, Pos2, Rect, Sense,
@@ -30,6 +31,8 @@ pub(super) struct Tracks<'a> {
     pub cues: &'a [Cue],
     pub reference: &'a [Cue],
     pub selected: usize,
+    pub other_selected: Option<usize>,
+    pub links: &'a [Link],
     pub language: &'a str,
     pub reference_language: &'a str,
     pub waveform: &'a [f32],
@@ -37,13 +40,66 @@ pub(super) struct Tracks<'a> {
 #[derive(Debug, PartialEq)]
 pub(super) enum Event {
     Select(usize),
+    Reference(usize),
     Edit { index: usize, start: u64, end: u64 },
+}
+
+/// Focus follows either lane. A manual group can span several cues in each
+/// lane and its members may be far apart in time before the sync is applied.
+struct Selection<'a> {
+    locked: bool,
+    index: usize,
+    start: u64,
+    end: u64,
+    group: Option<&'a Link>,
+    partners: std::ops::Range<usize>,
+}
+
+impl Tracks<'_> {
+    fn focused_reference(&self) -> Option<usize> {
+        self.other_selected.filter(|&i| i < self.reference.len())
+    }
+
+    fn selection(&self, moving: Option<(usize, u64, u64)>) -> Option<Selection<'_>> {
+        let (locked, index, start, end) = if let Some((i, l, r)) = moving {
+            (false, i, l, r)
+        } else if let Some(i) = self.focused_reference() {
+            let c = &self.reference[i];
+            (true, i, c.start_ms, c.end_ms)
+        } else {
+            let c = self.cues.get(self.selected)?;
+            (false, self.selected, c.start_ms, c.end_ms)
+        };
+        Some(Selection {
+            locked,
+            index,
+            start,
+            end,
+            group: lookup(self.links, !locked, index),
+            partners: partner_range(self.links, !locked, index),
+        })
+    }
+}
+
+impl Selection<'_> {
+    fn highlighted(&self, locked: bool, i: usize, c: &Cue) -> bool {
+        if let Some(link) = self.group {
+            let members = if locked { &link.other } else { &link.main };
+            return members.binary_search(&i).is_ok();
+        }
+        if locked == self.locked {
+            return i == self.index;
+        }
+        // Only use time overlap inside the same gap between manual groups.
+        c.start_ms < self.end && c.end_ms > self.start && self.partners.contains(&i)
+    }
 }
 #[derive(Default)]
 pub(super) struct Timeline {
     left: f64,
     span: f64,
     ruler_width: f32,
+    auto_zoom_for_dual: Option<bool>,
     last_position: Option<u64>,
     fit: bool,
     drag: Option<Drag>,
@@ -147,6 +203,13 @@ fn accent(dark: bool) -> Color {
         BLUE
     }
 }
+fn reference_accent(dark: bool) -> Color {
+    if dark {
+        Color::from_rgb(89, 227, 196)
+    } else {
+        TEAL
+    }
+}
 fn clock(ms: u64, precision: bool) -> String {
     let t = ms / 1000;
     let mut s = if t >= 3600 {
@@ -192,6 +255,7 @@ impl Timeline {
         self.span = (self.span * ratio).clamp(500f64.min(limit), limit);
         self.left = (origin - pivot * self.span).clamp(0., limit - self.span);
         self.fit = false;
+        self.auto_zoom_for_dual = None;
     }
 
     pub(super) fn show(
@@ -225,9 +289,18 @@ impl Timeline {
         if ruler.width() <= 1. {
             return None;
         }
+        // Give short translations enough room for both shaped labels, including
+        // when a reference is attached later. Never discard a chosen zoom.
+        let ms_per_px = if dual { 8. } else { 15. };
+        let default_span = (ruler.width() as f64 * ms_per_px).clamp(4000., 30000.);
+        let change_scale = self.auto_zoom_for_dual == Some(!dual);
         if self.span <= 0. || self.ruler_width <= 0. {
-            self.span = (ruler.width() as f64 * 15.).clamp(4000., 30000.);
-        } else if !self.fit && ruler.width() != self.ruler_width && self.drag.is_none() {
+            self.span = default_span;
+            self.auto_zoom_for_dual = Some(dual);
+        } else if !self.fit
+            && (ruler.width() != self.ruler_width || change_scale)
+            && self.drag.is_none()
+        {
             // Preserve cue widths on resize. Keep the playhead anchored when
             // it is visible and preserve the center of a scrolled window.
             let pivot = (pb.position as f64 - self.left) / self.span;
@@ -236,7 +309,14 @@ impl Timeline {
             } else {
                 0.5
             };
-            self.zoom((ruler.width() / self.ruler_width) as f64, pivot, total);
+            let ratio = if change_scale {
+                default_span / self.span
+            } else {
+                (ruler.width() / self.ruler_width) as f64
+            };
+            let auto = self.auto_zoom_for_dual.is_some();
+            self.zoom(ratio, pivot, total);
+            self.auto_zoom_for_dual = auto.then_some(dual);
         }
         self.ruler_width = if end > 0 { ruler.width() } else { 0. };
         self.span = if self.fit {
@@ -285,12 +365,31 @@ impl Timeline {
         };
         let to_x = |t: u64| ruler.left() + ((t as f64 - origin) / scale) as f32;
         let active = Rect::from_min_size(ruler.min + vec2(0., 65.), vec2(ruler.width(), 32.));
+        let reference = active.translate(vec2(0., 35.));
+        let focused_reference = tracks.focused_reference();
         let target = |pt: Pos2| {
             if active.contains(pt) {
-                hit(tracks.cues, tracks.selected, time(pt.x), scale)
+                let selected = if focused_reference.is_some() {
+                    usize::MAX
+                } else {
+                    tracks.selected
+                };
+                hit(tracks.cues, selected, time(pt.x), scale)
             } else {
                 None
             }
+        };
+        let reference_target = |pt: Pos2| {
+            if !dual || !reference.contains(pt) {
+                return None;
+            }
+            hit(
+                tracks.reference,
+                focused_reference.unwrap_or(usize::MAX),
+                time(pt.x),
+                scale,
+            )
+            .map(|(i, _)| i)
         };
         let pointer = body
             .interact_pointer_pos()
@@ -301,6 +400,9 @@ impl Timeline {
                 if let Some((index, _)) = target(pt) {
                     pb.position = tracks.cues[index].start_ms.min(duration);
                     event = Some(Event::Select(index));
+                } else if let Some(index) = reference_target(pt) {
+                    pb.position = tracks.reference[index].start_ms.min(duration);
+                    event = Some(Event::Reference(index));
                 } else {
                     pb.position = time(pt.x).min(duration);
                 }
@@ -363,6 +465,7 @@ impl Timeline {
             self.drag = None;
         }
         let hover = body.hover_pos().and_then(target);
+        let hovered_reference = body.hover_pos().and_then(reference_target);
         let focus = self
             .drag
             .map(|d| d.part)
@@ -371,17 +474,12 @@ impl Timeline {
             ui.ctx().set_cursor_icon(match focus {
                 Some(Part::Body) => CursorIcon::Grab,
                 Some(_) => CursorIcon::ResizeHorizontal,
+                None if hovered_reference.is_some() && !body.dragged() => CursorIcon::PointingHand,
                 None => CursorIcon::Crosshair,
             });
         }
-        let hovering_reference = dual
-            && body
-                .hover_pos()
-                .is_some_and(|pt| active.translate(vec2(0., 35.)).contains(pt));
-        let tooltip = if hovering_reference {
-            body.hover_pos()
-                .and_then(|pt| hit(tracks.reference, usize::MAX, time(pt.x), scale))
-                .map(|(i, _)| (i, &tracks.reference[i]))
+        let tooltip = if let Some(i) = hovered_reference {
+            Some((i, &tracks.reference[i]))
         } else {
             hover.map(|(i, _)| (i, &tracks.cues[i]))
         };
@@ -394,8 +492,22 @@ impl Timeline {
                     clock(c.end_ms, true)
                 ));
                 subtitle_display::show(ui, &super::formatting::plain(&c.text), false);
-                ui.small(if hovering_reference {
-                    "Locked timing reference"
+                if let Some(link) = lookup(tracks.links, hovered_reference.is_none(), i) {
+                    let partners = if hovered_reference.is_some() {
+                        &link.main
+                    } else {
+                        &link.other
+                    };
+                    if let (Some(first), Some(last)) = (partners.first(), partners.last()) {
+                        ui.strong(if first == last {
+                            format!("Matched to #{}", first + 1)
+                        } else {
+                            format!("Matched to #{} – #{}", first + 1, last + 1)
+                        });
+                    }
+                }
+                ui.small(if hovered_reference.is_some() {
+                    "Locked reference. Click to select or drag to scrub."
                 } else {
                     "Drag to move or trim an edge. Hold Shift to bypass snapping."
                 });
@@ -407,21 +519,22 @@ impl Timeline {
         let text = ui.visuals().text_color();
         let p = ui.painter().with_clip_rect(ruler);
         let top = ruler.top();
-        let selected = ghost.map(|g| g.0).unwrap_or(tracks.selected);
-        let highlight = tracks
-            .cues
-            .get(selected)
-            .map(|c| ghost.map_or((c.start_ms, c.end_ms), |g| (g.1, g.2)));
+        let selected = tracks.selection(ghost.map(|(i, l, r, _)| (i, l, r)));
+        let tint = if selected.as_ref().is_some_and(|s| s.locked) {
+            reference_accent(dark)
+        } else {
+            accent
+        };
         let base = ui.visuals().panel_fill;
-        if let Some((start, end)) = highlight {
+        if let Some(s) = &selected {
             let bounds = Rect::from_min_max(
-                pos2(to_x(start), top + 28.),
-                pos2(to_x(end), ruler.bottom()),
+                pos2(to_x(s.start), top + 28.),
+                pos2(to_x(s.end), ruler.bottom()),
             )
             .intersect(ruler);
             if bounds.is_positive() {
-                p.rect_filled(bounds, 0, base.lerp_to_gamma(accent, 0.055));
-                line(&p, bounds.left_top(), bounds.right_top(), 2.5, accent);
+                p.rect_filled(bounds, 0, base.lerp_to_gamma(tint, 0.055));
+                line(&p, bounds.left_top(), bounds.right_top(), 2.5, tint);
             }
         }
         line(
@@ -472,7 +585,7 @@ impl Timeline {
         let waveform = Rect::from_min_size(ruler.min + vec2(0., 31.), vec2(ruler.width(), 30.));
         if !tracks.waveform.is_empty() {
             let samples = tracks.waveform;
-            let col = ui.visuals().weak_text_color().gamma_multiply(0.73);
+            let col = base.lerp_to_gamma(ui.visuals().weak_text_color(), 0.58);
             let bin = |x: f32| {
                 ((origin + x as f64 * scale) / duration as f64 * samples.len() as f64) as usize
             };
@@ -491,16 +604,16 @@ impl Timeline {
                     &p,
                     center - vec2(0., half),
                     center + vec2(0., half),
-                    1.4,
+                    2.,
                     col,
                 );
             }
         } else if ghost.is_none() {
             let x = to_x(pb.position);
             if x >= ruler.left() && x <= ruler.right() && waveform.width() >= 105. {
-                let label = tracks.cues.get(tracks.selected).map_or_else(
+                let label = selected.as_ref().map_or_else(
                     || clock(pb.position, true),
-                    |c| format!("{:+.3} s", (pb.position as f64 - c.start_ms as f64) / 1000.),
+                    |s| format!("{:+.3} s", (pb.position as f64 - s.start as f64) / 1000.),
                 );
                 let half = (label.len() as f32 * 3.45 + 6.).min(waveform.width() * 0.49);
                 let center = pos2(
@@ -510,14 +623,14 @@ impl Timeline {
                 p.rect_filled(
                     Rect::from_center_size(center, vec2(half * 2., 20.)),
                     4,
-                    base.lerp_to_gamma(accent, 0.12),
+                    base.lerp_to_gamma(tint, 0.12),
                 );
                 p.text(
                     center,
                     Align2::CENTER_CENTER,
                     label,
                     FontId::monospace(11.),
-                    accent,
+                    tint,
                 );
             }
         }
@@ -525,7 +638,7 @@ impl Timeline {
             if locked && !dual {
                 continue;
             }
-            let lane = active.translate(vec2(0., if locked { 35. } else { 0. }));
+            let lane = if locked { reference } else { active };
             let cues = if locked {
                 tracks.reference
             } else {
@@ -543,9 +656,11 @@ impl Timeline {
                 base.lerp_to_gamma(if locked { TEAL } else { accent }, 0.035),
             );
             // Draw the selected cue last, matching hit testing for overlaps.
-            let order = (0..cues.len())
-                .filter(|&i| locked || i != selected)
-                .chain((!locked && selected < cues.len()).then_some(selected));
+            let front = selected
+                .as_ref()
+                .filter(|s| s.locked == locked)
+                .map(|s| s.index);
+            let order = (0..cues.len()).filter(|&i| Some(i) != front).chain(front);
             let mut last_pixel = None;
             for i in order {
                 let c = &cues[i];
@@ -555,11 +670,9 @@ impl Timeline {
                 if r as f64 <= origin || l as f64 >= origin + self.span {
                     continue;
                 }
-                let on = if locked {
-                    highlight.is_some_and(|(a, b)| l < b && r > a)
-                } else {
-                    i == selected
-                };
+                let on = selected
+                    .as_ref()
+                    .is_some_and(|s| s.highlighted(locked, i, c));
                 let x = to_x(l);
                 let y = to_x(r);
                 if !on && y - x < 1. && last_pixel == Some(x.floor() as i32) {
@@ -663,7 +776,12 @@ impl Timeline {
             action(ui, rect, i, kind, name, on)
         };
         use Glyph::*;
-        let n = tracks.cues.len();
+        let reference = tracks.focused_reference();
+        let (selected, lane) = match reference {
+            Some(i) => (i, tracks.reference),
+            None => (tracks.selected, tracks.cues),
+        };
+        let n = lane.len();
         let prev = btn(0, Prev, "Previous subtitle", false);
         if btn(1, Back, "Back five seconds", false) {
             pb.position = pb.position.saturating_sub(5000);
@@ -689,13 +807,17 @@ impl Timeline {
         let next = btn(5, Next, "Next subtitle", false);
         if n > 0 && (prev || next) {
             let i = if prev {
-                tracks.selected.saturating_sub(1)
+                selected.saturating_sub(1)
             } else {
-                tracks.selected.saturating_add(1)
+                selected.saturating_add(1)
             }
             .min(n - 1);
-            pb.position = tracks.cues[i].start_ms.min(duration);
-            *event = Some(Event::Select(i));
+            pb.position = lane[i].start_ms.min(duration);
+            *event = Some(if reference.is_some() {
+                Event::Reference(i)
+            } else {
+                Event::Select(i)
+            });
         }
         if btn(6, Loop, "Loop selected subtitle", pb.loop_cue) {
             pb.loop_cue = !pb.loop_cue;
@@ -1041,16 +1163,17 @@ fn draw_block(
 ) {
     let dark = ui.visuals().dark_mode;
     let ink = if locked {
-        if dark {
-            Color::from_rgb(89, 227, 196)
-        } else {
-            TEAL
-        }
+        reference_accent(dark)
     } else {
         accent(dark)
     };
     let base = ui.visuals().panel_fill;
-    let fill = base.lerp_to_gamma(ink, if on { 0.23 } else { 0.09 });
+    let wash = if locked && !dark {
+        Color::from_rgb(0, 204, 148)
+    } else {
+        ink
+    };
+    let fill = base.lerp_to_gamma(wash, if on { 0.23 } else { 0.11 });
     let edge = if on {
         ink
     } else {
@@ -1119,7 +1242,7 @@ fn draw_block(
         };
         let mut job = egui::text::LayoutJob::simple_singleline(
             fragment.into(),
-            FontId::proportional(13.),
+            FontId::proportional(if on { 14. } else { 13. }),
             color,
         );
         job.wrap = egui::text::TextWrapping::truncate_at_width(inset.width());
@@ -1203,6 +1326,85 @@ mod tests {
     }
 
     #[test]
+    fn manual_groups_win_over_overlap_in_either_direction() {
+        let cues = [cue(500, 1400), cue(1500, 2100), cue(2800, 4800)];
+        let reference = [cue(500, 1200), cue(3100, 3700), cue(3800, 4200)];
+        let links = [Link {
+            main: vec![0, 1],
+            other: vec![1, 2],
+        }];
+        let mut tracks = Tracks {
+            cues: &cues,
+            reference: &reference,
+            selected: 0,
+            other_selected: None,
+            links: &links,
+            language: "DE",
+            reference_language: "AR",
+            waveform: &[],
+        };
+        for focus in [None, Some(2)] {
+            tracks.other_selected = focus;
+            let selected = tracks.selection(None).unwrap();
+            for (i, c) in cues.iter().enumerate() {
+                assert_eq!(selected.highlighted(false, i, c), i < 2);
+            }
+            for (i, c) in reference.iter().enumerate() {
+                assert_eq!(selected.highlighted(true, i, c), i > 0);
+            }
+        }
+        tracks.other_selected = Some(0);
+        let selected = tracks.selection(None).unwrap();
+        assert!(!selected.highlighted(false, 0, &cues[0]));
+        assert!(!selected.highlighted(false, 2, &cue(600, 900)));
+        tracks.links = &[];
+        let selected = tracks.selection(None).unwrap();
+        assert!(selected.highlighted(false, 0, &cues[0]));
+    }
+
+    #[test]
+    fn entering_dual_widens_short_labels_and_preserves_a_chosen_zoom() {
+        let ctx = egui::Context::default();
+        let mut t = Timeline::default();
+        let mut pb = Playback {
+            duration: 60_000,
+            position: 30_000,
+            ..Default::default()
+        };
+        let reference = [cue(30_000, 31_000)];
+        let mut frame = |t: &mut Timeline, dual| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1066., 300.))),
+                ..Default::default()
+            };
+            let _ = ctx.run_ui(input, |ui| {
+                t.show(
+                    ui,
+                    Tracks {
+                        cues: &reference,
+                        reference: if dual { &reference } else { &[] },
+                        selected: 0,
+                        other_selected: None,
+                        links: &[],
+                        language: "DE",
+                        reference_language: "AR",
+                        waveform: &[],
+                    },
+                    &mut pb,
+                );
+            });
+        };
+        frame(&mut t, false);
+        assert_eq!(t.span, 15_000.);
+        frame(&mut t, true);
+        assert_eq!(t.span, 8_000.);
+        assert_eq!(t.left + 0.4 * t.span, 30_000.);
+        t.zoom(0.5, 0.4, 60_000.);
+        frame(&mut t, false);
+        assert_eq!(t.span, 4_000.);
+    }
+
+    #[test]
     fn narrow_timeline_keeps_shaped_labels_after_context_change_and_resize() {
         let mut reference = [cue(20229, 21813)];
         reference[0].text = "سآخذ البطاقة الزرقاء.".to_owned();
@@ -1226,6 +1428,8 @@ mod tests {
                             cues: &[cue(20229, 21813)],
                             reference: &reference,
                             selected: 0,
+                            other_selected: None,
+                            links: &[],
                             language: "DE",
                             reference_language: "AR",
                             waveform: &[],
@@ -1254,7 +1458,10 @@ mod tests {
     #[test]
     fn gestures_commit_once_and_reference_drag_only_scrubs() {
         let ctx = egui::Context::default();
-        let mut t = Timeline::default();
+        let mut t = Timeline {
+            fit: true,
+            ..Default::default()
+        };
         let mut pb = Playback {
             duration: 10_000,
             snap: false,
@@ -1276,6 +1483,8 @@ mod tests {
                         cues: &cues,
                         reference: &reference,
                         selected: 0,
+                        other_selected: None,
+                        links: &[],
                         language: "DE",
                         reference_language: "AR",
                         waveform: &[0., 0.5, 0.8],
@@ -1308,6 +1517,14 @@ mod tests {
             egui::Event::PointerMoved(reference_point),
             pointer(reference_point, true),
         ]);
+        assert_eq!(
+            frame(vec![pointer(reference_point, false)]),
+            (Some(Event::Reference(0)), 1200)
+        );
+        frame(vec![
+            egui::Event::PointerMoved(reference_point),
+            pointer(reference_point, true),
+        ]);
         frame(vec![egui::Event::PointerMoved(dest)]);
         assert_eq!(frame(vec![pointer(dest, false)]), (None, 2400));
         let second = pos2(711., 80.);
@@ -1335,5 +1552,60 @@ mod tests {
         click(827.);
         assert!(pb.playing && pb.loop_cue);
         assert_eq!(pb.volume, 0.);
+    }
+
+    #[test]
+    fn reference_navigation_and_scrubbing_do_not_edit_the_locked_lane() {
+        let ctx = egui::Context::default();
+        let mut t = Timeline::default();
+        let mut pb = Playback {
+            duration: 8000,
+            ..Default::default()
+        };
+        let main = [cue(1000, 3000)];
+        let mut reference = [cue(1200, 2600), cue(3900, 6000)];
+        reference[0].text = "انتظر لحظة".into();
+        reference[1].text = "هل أنت مستعد؟".into();
+        let mut other_selected = Some(0);
+        let mut frame = |events: Vec<egui::Event>| {
+            let mut answer = None;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1066., 300.))),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run_ui(input, |ui| {
+                answer = t.show(
+                    ui,
+                    Tracks {
+                        cues: &main,
+                        reference: &reference,
+                        selected: 0,
+                        other_selected,
+                        links: &[],
+                        language: "DE",
+                        reference_language: "AR",
+                        waveform: &[],
+                    },
+                    &mut pb,
+                );
+            });
+            if let Some(Event::Reference(i)) = answer {
+                other_selected = Some(i);
+            }
+            (answer, pb.position)
+        };
+        frame(vec![]);
+        let mut click = |p| {
+            frame(vec![egui::Event::PointerMoved(p), pointer(p, true)]);
+            frame(vec![pointer(p, false)])
+        };
+        assert_eq!(click(pos2(187., 167.)), (Some(Event::Reference(1)), 3900));
+        assert_eq!(click(pos2(17., 167.)), (Some(Event::Reference(0)), 1200));
+        // A gap and the waveform seek freely, including past editable cues.
+        assert_eq!(click(pos2(461., 117.)), (None, 3200));
+        assert_eq!(click(pos2(811., 49.)), (None, 6000));
+        assert_eq!(click(pos2(760., 117.)), (Some(Event::Reference(1)), 3900));
+        assert_eq!(click(pos2(250., 82.)), (Some(Event::Select(0)), 1000));
     }
 }

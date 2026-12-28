@@ -25,9 +25,9 @@ Windows x64 builds use a per-user Inno Setup installer. The installer provides S
 
 ### Subtitle editor on dev
 
-Press **Ctrl+3** to open the editor. Open the track you want to edit, then add a locked timing reference with **Open**. Click a line to seek, drag a block to retime it and use **Sync → Auto** to preview a correction. Choose **Export** to write a new file. [See the complete button map](docs/editor-buttons.md).
+Press **Ctrl+3**, open the track to edit and select **Dual** (Ctrl+D). Choose a locked timing reference. Drag a subtitle onto its translation, even several rows away. For a group, hold Ctrl, click consecutive lines in each column and release Ctrl. **Smart Sync** previews the result. **Apply Sync** changes the working copy. **Export** writes a new file. [Try the German and Arabic example](docs/editor-buttons.md#match-lines-in-dual-mode).
 
-![German and Arabic captions in the desktop editor](docs/images/editor.png)
+![Matching the first German cue to the second Arabic cue in the desktop editor](docs/images/editor.png)
 
 The playback clock also works without media. Video and waveform preview use optional local FFmpeg and ffprobe executables. Audio playback also needs ffplay. No media tools are installed by SubLoader.
 
@@ -89,7 +89,7 @@ Databases are accessed read-only. Downloads are limited to 256 GiB. Database fil
 
 ## Smart Sync on dev
 
-Keep one subtitle track on time and adjust the other without rewriting its dialogue. Use **Editor → File utilities → Sync → Sync two tracks** on desktop or **Sync before playback** in the extension. [Smart Sync](docs/smart-sync.md) checks timing, then a small Arabic, German and English dictionary. Local Qwen3 is optional and off by default.
+Keep one subtitle track on time and adjust the other without rewriting its dialogue. Use **Dual → Smart Sync** in the desktop editor or **Sync before playback** in the extension. [Smart Sync](docs/smart-sync.md) checks timing, then a small Arabic, German and English dictionary. Local Qwen3 is optional and off by default.
 
 ## Browser subtitles on dev
 

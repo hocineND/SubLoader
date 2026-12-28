@@ -293,6 +293,38 @@ impl Tools {
         Ok(())
     }
 
+    fn replace_editable(&mut self, path: PathBuf, language: String) -> Result<(), String> {
+        self.can_change_track()?;
+        if self
+            .editor_reference
+            .as_ref()
+            .is_some_and(|p| same_file(p, &path))
+        {
+            return Err("Choose a different editable track or use Swap.".into());
+        }
+        let Preview::Editor(next, message) = load(
+            &path,
+            self.encoding,
+            filename(&path),
+            language,
+            String::new(),
+            None,
+            0,
+        )?
+        else {
+            return Err("Unable to open the editable subtitle.".into());
+        };
+        let mut next = *next;
+        next.set_reference(self.editor.reference_snapshot());
+        next.adopt_transport(&mut self.editor);
+        self.editor = next;
+        self.primary = Some(path);
+        self.library_edit = false;
+        self.editor_back = false;
+        self.status = message;
+        Ok(())
+    }
+
     fn add_reference(&mut self, path: PathBuf, language: String) -> Result<(), String> {
         if self.primary.as_ref().is_some_and(|p| same_file(p, &path)) {
             return Err("Choose a different file for the locked reference.".into());
@@ -301,6 +333,7 @@ impl Tools {
         if cues.is_empty() {
             return Err("The reference file has no cues.".into());
         }
+        self.editor.for_save()?;
         self.editor.set_reference(Some((language, cues)));
         self.status = format!("Locked reference · {}", filename(&path));
         self.editor_reference = Some(path);
@@ -333,7 +366,7 @@ impl Tools {
             Some(old),
             selected,
         )?;
-        next.adopt_transport(&mut self.editor);
+        next.swapped_from(&mut self.editor);
         self.editor = next;
         self.editor_reference = Some(primary);
         self.primary = Some(path);
@@ -346,8 +379,8 @@ impl Tools {
 
     fn navigate(&mut self, target: Destination, recent: &RecentTracks) -> Result<(), String> {
         match target {
-            Destination::Open | Destination::Reference => {
-                if target == Destination::Open {
+            Destination::Open | Destination::Reference | Destination::Secondary => {
+                if target != Destination::Reference {
                     self.can_change_track()?;
                 }
                 let is_reference = matches!(target, Destination::Reference);
@@ -361,6 +394,8 @@ impl Tools {
                 let language = recent.language(&path).unwrap_or_default().to_owned();
                 if is_reference {
                     self.add_reference(path, language)?
+                } else if target == Destination::Secondary {
+                    self.replace_editable(path, language)?
                 } else {
                     self.open_local(path, language)?
                 }
@@ -525,6 +560,15 @@ mod tests {
         assert!(tools.editor_active());
         assert!(tools.add_reference(working.clone(), "DE".into()).is_err());
         tools.add_reference(locked.clone(), "AR".into()).unwrap();
+        assert!(tools.replace_editable(locked.clone(), "AR".into()).is_err());
+        assert!(tools.replace_editable(broken.clone(), "DE".into()).is_err());
+        tools
+            .replace_editable(working.clone(), "DE".into())
+            .unwrap();
+        assert_eq!(
+            tools.editor.reference_snapshot().unwrap().1[0].text,
+            "صباح الخير"
+        );
         assert!(tools.open_local(broken.clone(), String::new()).is_err());
         assert!(tools.add_reference(broken, String::new()).is_err());
         assert_eq!(tools.primary.as_ref(), Some(&working));

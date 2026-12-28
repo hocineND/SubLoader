@@ -1,16 +1,26 @@
 //! Small edits store only the changed range. A complete synchronization or
 //! cleanup is a single undo step, bounded by the same memory budget.
-use super::{Cue, Editor};
+use super::{links::Link, Cue, Editor};
 pub(super) struct Change {
     at: usize,
     remove: usize,
     insert: Vec<Cue>,
     focus: usize,
+    links: Option<Vec<Link>>,
+    layout: Option<u64>,
 }
 
 impl Change {
     fn weight(&self) -> usize {
         self.insert.capacity() * std::mem::size_of::<Cue>()
+            + self.links.as_ref().map_or(0, |v| {
+                v.capacity() * std::mem::size_of::<Link>()
+                    + v.iter()
+                        .map(|l| {
+                            (l.main.capacity() + l.other.capacity()) * std::mem::size_of::<usize>()
+                        })
+                        .sum::<usize>()
+            })
             + self.insert.iter().map(|c| c.text.capacity()).sum::<usize>()
     }
 }
@@ -73,7 +83,16 @@ impl Editor {
             remove,
             insert,
             focus,
+            links,
+            layout,
         } = change;
+        self.session.pending = None;
+        self.session.proposal = None;
+        if layout.is_some() {
+            self.grid.cancel_gesture();
+        }
+        let old_layout = layout.map(|new| std::mem::replace(&mut self.book.layout, new));
+        let old_links = links.map(|next| std::mem::replace(&mut self.links, next));
         let n = insert.len();
         // An index no longer identifies the saved cue after a split, join,
         // insertion or whole-file operation. Only history is safe then.
@@ -85,7 +104,15 @@ impl Editor {
             remove: n,
             insert: old,
             focus: self.selected,
+            links: old_links,
+            layout: old_layout,
         };
+        if inverse.links.is_some() {
+            self.persist_links();
+        }
+        if n == 0 && remove == 0 {
+            return inverse;
+        }
         self.bytes = self.cues.iter().map(|c| c.text.len()).sum();
         self.changes = self.cues.len().abs_diff(self.baseline.len())
             + self
@@ -100,18 +127,65 @@ impl Editor {
         self.reindex();
         self.select(focus.min(self.cues.len() - 1));
         self.refresh_matches();
-        self.session.pending = None;
-        self.session.proposal = None;
         inverse
     }
 
     pub(super) fn splice(&mut self, at: usize, remove: usize, insert: Vec<Cue>, focus: usize) {
-        let change = self.apply_change(Change {
+        let structural = remove != insert.len()
+            || (remove > 1
+                && self.cues[at..at + remove]
+                    .iter()
+                    .zip(&insert)
+                    .any(|(a, b)| a.start_ms != b.start_ms && a.text != b.text));
+        let layout = structural.then(|| {
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        });
+        let links = structural.then(|| {
+            let mut list = self.links.clone();
+            for l in &mut list {
+                for i in &mut l.main {
+                    if *i >= at + remove {
+                        *i = *i - remove + insert.len();
+                    }
+                }
+            }
+            list
+        });
+        self.remember(Change {
             at,
             remove,
             insert,
             focus,
+            links,
+            layout,
         });
+    }
+
+    pub(super) fn forget_link_history(&mut self) {
+        // Cue history belongs to the editable track. Link history belongs to
+        // a particular pair, and must never leak into a replacement reference.
+        let keep = |c: &mut Change| {
+            c.links = c.layout.map(|_| vec![]);
+            c.remove != 0 || !c.insert.is_empty()
+        };
+        self.undo.retain_mut(keep);
+        self.redo.retain_mut(keep);
+    }
+
+    pub(super) fn edit_links(&mut self, links: Vec<Link>) {
+        self.remember(Change {
+            at: 0,
+            remove: 0,
+            insert: vec![],
+            focus: self.selected,
+            links: Some(links),
+            layout: None,
+        });
+    }
+
+    fn remember(&mut self, next: Change) {
+        let change = self.apply_change(next);
         self.undo.push_back(change);
         self.redo.clear();
         let mut cost: usize = self.undo.iter().map(Change::weight).sum();
@@ -127,6 +201,14 @@ impl Editor {
         rows: Vec<Cue>,
         focus: usize,
     ) -> Result<(), String> {
+        if rows.len() != n
+            && self
+                .links
+                .iter()
+                .any(|g| g.main[0] < at + n && *g.main.last().unwrap() >= at)
+        {
+            return Err("Unlink the affected match before splitting, merging, inserting inside it or deleting it.".into());
+        }
         if self.cues.len() + rows.len() - n == 0 {
             return Err("Keep at least one subtitle.".into());
         }

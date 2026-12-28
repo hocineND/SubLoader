@@ -3,9 +3,13 @@
 use crate::subtitle_text::{format_time, timestamp, Cue};
 use std::collections::VecDeque;
 
+mod anchored;
 mod dock;
+mod dual_bar;
 mod edits;
 mod formatting;
+mod grid;
+mod links;
 mod media;
 mod session;
 mod timeline;
@@ -31,6 +35,9 @@ pub(crate) struct Editor {
     undo: VecDeque<Change>,
     redo: Vec<Change>,
     session: Session,
+    links: Vec<links::Link>,
+    book: links::Book,
+    grid: grid::Grid,
     filter: String,
     edits_only: bool,
     matches: Vec<usize>,
@@ -101,6 +108,8 @@ impl Editor {
             cues,
             ..Self::default()
         };
+        editor.session.dual_open = editor.reference.is_some();
+        editor.bind_links(true);
         editor.reindex();
         editor.select(cue.min(editor.cues.len() - 1));
         editor.session.play.position = editor.cues[editor.selected].start_ms;
@@ -124,12 +133,14 @@ impl Editor {
         if self.cues != original {
             let aligned = std::mem::replace(&mut self.cues, original);
             self.baseline.clone_from(&self.cues);
+            self.bind_links(true);
             self.splice(0, self.cues.len(), aligned, self.selected);
         }
     }
 
     pub(crate) fn mark_saved(&mut self) {
         self.baseline.clone_from(&self.cues);
+        self.bind_links(false);
         self.changes = 0;
         self.structural_change = false;
         self.refresh_matches();
@@ -144,6 +155,7 @@ impl Editor {
     }
 
     fn select(&mut self, index: usize) {
+        self.grid.other_selected = None;
         self.selected = index;
         // Never reuse a text widget's selection or its native undo stack
         // for the next document, even at the same row number.
@@ -335,14 +347,11 @@ mod tests {
             cue(1600, "Less overlap"),
             cue(0, "Earlier"),
         ];
-        let index = session::Index::new(&refs);
-        assert_eq!(
-            index
-                .best(&refs, &cue(2000, "Text"))
-                .map(|c| c.text.as_str()),
-            Some("Exact")
-        );
-        assert_eq!(index.best(&refs, &cue(3000, "Missing")), None);
+        let mut editor = editor();
+        editor.cues = vec![cue(2000, "Text"), cue(3000, "Missing")];
+        editor.set_reference(Some(("AR".into(), refs.to_vec())));
+        assert_eq!(links::suggest(&editor, true, 0), Some((0, true)));
+        assert_eq!(links::suggest(&editor, true, 1), None);
     }
 }
 

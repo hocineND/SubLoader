@@ -2,6 +2,15 @@
 
 For the common Arabic/German case, choose the Arabic subtitles as the **timing reference** and let SubLoader move the German lines. The reference stays fixed. All timing work happens locally. The tool uses the words already in the files. It keeps the existing wording. Automatic matches are estimates, so check the preview before exporting.
 
+## Start with confirmed matches in the editor
+
+[Open the two example tracks](editor-buttons.md#match-lines-in-dual-mode) to try dragging a line or selecting a group. Matching records a relationship. It leaves the timestamps alone until you choose **Apply Sync**.
+
+- Equal-size groups take the reference intervals in order. With unequal groups, the editor fits the original speech and pauses proportionally into the full reference span. It keeps all original cue texts.
+- One confirmed pair supplies a delay. Two surrounding matches also determine the local change in speed. The editor can reuse a confirmed phrase where it recurs unambiguously near the predicted time.
+- For gaps where the timing still fits poorly, the editor tries timing patterns and the built-in dictionary. If enabled under **Sync settings**, the local Qwen3 fallback may sample one unresolved gap per preview. Manually matched cues are excluded. Review estimates around scene changes.
+- Linked groups override typed cue pairs in Smart Sync. Numbered pairs become active again after the last group is unlinked. The separate manual speed and delay tool always affects the whole editable track.
+
 ## Match recurring endings
 
 Keep the track that fits the video selected as **Timing reference**. A German line can start at the correct time and remain visible for a fraction of a second after the Arabic line disappears. That brief extra interval can look like missing dialogue in the comparison. The automatic end correction changes only the other track’s end time. It preserves all text and requires no model.

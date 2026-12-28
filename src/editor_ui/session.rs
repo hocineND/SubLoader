@@ -20,6 +20,7 @@ pub(crate) enum Destination {
     Files,
     Review,
     Open,
+    Secondary,
     Reference,
     RemoveReference,
     Swap,
@@ -57,6 +58,8 @@ pub(super) struct Session {
     pub cuts: bool,
     pub export_format: Format,
     pub dual: bool,
+    pub dual_open: bool,
+    pub dual_preview: bool,
     pub left: f32,
     pub upper: f32,
     pub fullscreen: bool,
@@ -78,6 +81,7 @@ pub(super) struct Proposal {
     pub summary: String,
     pub changed: Vec<usize>,
     pub removed: usize,
+    pub timing: bool,
 }
 
 impl Proposal {
@@ -99,6 +103,7 @@ impl Proposal {
             summary,
             changed,
             removed,
+            timing: false,
         })
     }
 }
@@ -137,11 +142,6 @@ impl Index {
             .take_while(move |&i| cues[i].start_ms < r)
             .filter(move |&i| cues[i].end_ms > l)
     }
-    pub fn best<'a>(&self, cues: &'a [Cue], cue: &Cue) -> Option<&'a Cue> {
-        self.active(cues, cue.start_ms, cue.end_ms)
-            .max_by_key(|&i| cues[i].end_ms.min(cue.end_ms) - cues[i].start_ms.max(cue.start_ms))
-            .map(|i| &cues[i])
-    }
 }
 impl Session {
     pub fn advance(&mut self, delta: u64, selected: &Cue) {
@@ -172,14 +172,18 @@ impl Editor {
         self.session.main = Index::new(&self.cues);
         self.session.other =
             Index::new(self.reference.as_ref().map_or(&[][..], |r| r.1.as_slice()));
-        self.session.max_end = self
-            .session
-            .main
-            .ends
-            .last()
-            .copied()
-            .unwrap_or(0)
-            .max(self.session.other.ends.last().copied().unwrap_or(0));
+        self.session.max_end =
+            self.session
+                .main
+                .ends
+                .last()
+                .copied()
+                .unwrap_or(0)
+                .max(if self.session.dual_open {
+                    self.session.other.ends.last().copied().unwrap_or(0)
+                } else {
+                    0
+                });
         self.session.play.duration = self
             .session
             .media
@@ -187,7 +191,11 @@ impl Editor {
             .unwrap_or(self.session.max_end);
     }
     pub(crate) fn set_reference(&mut self, reference: Option<(String, Vec<Cue>)>) {
+        self.forget_link_history();
+        self.grid = Default::default();
+        self.session.dual_open = reference.is_some();
         self.reference = reference;
+        self.bind_links(true);
         self.session.tray = Tray::Closed;
         self.session.pins.clear();
         self.session.ai = false;
@@ -203,9 +211,23 @@ impl Editor {
     pub(crate) fn reference_snapshot(&self) -> Option<(String, Vec<Cue>)> {
         self.reference.clone()
     }
+    pub(crate) fn swapped_from(&mut self, old: &mut Editor) {
+        self.adopt_transport(old);
+        self.links = old
+            .links
+            .iter()
+            .map(|g| super::links::Link {
+                main: g.other.clone(),
+                other: g.main.clone(),
+            })
+            .collect();
+        self.grid.matching = old.grid.matching;
+    }
     pub(crate) fn adopt_transport(&mut self, old: &mut Editor) {
         let s = &mut self.session;
         old.pause();
+        s.dual_open = true;
+        s.dual_preview = old.session.dual_preview;
         s.media_path = old.session.media_path.take();
         s.media = std::mem::take(&mut old.session.media);
         s.play = std::mem::take(&mut old.session.play);
@@ -240,7 +262,12 @@ impl Editor {
             let previous = s.last.unwrap_or(now);
             let dt = now.saturating_duration_since(previous).as_millis() as u64;
             s.last = Some(previous + Duration::from_millis(dt));
-            s.advance(dt, &self.cues[self.selected]);
+            let selected = self
+                .grid
+                .other_selected
+                .and_then(|i| self.reference.as_ref()?.1.get(i))
+                .unwrap_or(&self.cues[self.selected]);
+            s.advance(dt, selected);
             ctx.request_repaint_after(Duration::from_millis(16));
         } else {
             s.last = None;
@@ -250,6 +277,22 @@ impl Editor {
         let time = self.session.play.position;
         // Never steal the caret from a draft. The preview continues playing.
         if !self.dirty && !ctx.egui_wants_keyboard_input() && !self.session.play.loop_cue {
+            if let (Some(current), Some((_, track))) =
+                (self.grid.other_selected, self.reference.as_ref())
+            {
+                if let Some(i) = self
+                    .session
+                    .other
+                    .active(track, time, time.saturating_add(1))
+                    .next()
+                {
+                    if i != current {
+                        self.grid.other_selected = Some(i);
+                        self.reveal = true;
+                    }
+                }
+                return;
+            }
             let next = self
                 .session
                 .main
@@ -272,7 +315,12 @@ impl Editor {
     pub(super) fn sync(&mut self, ctx: &egui::Context, manual: bool) -> Result<(), String> {
         self.commit()?;
         let source = self.cues.clone();
-        let reference = self.reference.as_ref().map(|r| r.1.clone());
+        let reference = self
+            .reference
+            .as_ref()
+            .filter(|_| self.session.dual_open)
+            .map(|r| r.1.clone());
+        let links = if manual { vec![] } else { self.links.clone() };
         if !manual && reference.is_none() {
             return Err("Open a timing reference first.".into());
         }
@@ -301,10 +349,22 @@ impl Editor {
         std::thread::spawn(move || {
             let result = (|| {
                 let target = reference.as_deref().unwrap_or(&source);
-                let result = crate::time_fit::cascade(
-                    target, &source, mode, &pins, &factor, &offset, ai, ends,
-                )?;
-                Proposal::new(&source, result.cues, result.note)
+                let (out, summary) = if links.is_empty() {
+                    let result = crate::time_fit::cascade(
+                        target, &source, mode, &pins, &factor, &offset, ai, ends,
+                    )?;
+                    (result.cues, result.note)
+                } else {
+                    super::anchored::fit(target, &source, &links, ai, ends, mode == "adaptive")?
+                };
+                if out.len() != source.len()
+                    || out.iter().zip(&source).any(|(a, b)| a.text != b.text)
+                {
+                    return Err("Sync aborted because the dialogue changed.".into());
+                }
+                let mut proposal = Proposal::new(&source, out, summary)?;
+                proposal.timing = true;
+                Ok(proposal)
             })();
             let _ = tx.send(result);
             wake.request_repaint();
@@ -352,6 +412,9 @@ impl Editor {
             }
         }
         let (cleaned, stats) = subtitle_clean::clean(copy, self.session.clean);
+        if !self.links.is_empty() && (stats.reordered || cleaned.len() != self.cues.len()) {
+            return Err("Cleanup would move or remove matched cues. Disable sorting and removals or unlink first.".into());
+        }
         let note = format!(
             "{} trimmed · {} duplicates · {} lines remaining",
             stats.trimmed,

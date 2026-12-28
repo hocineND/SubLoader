@@ -11,6 +11,7 @@ use eframe::egui::{self, vec2, Align, Key, Layout, RichText, Ui};
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 enum Cmd {
     Close,
+    Dual,
     Undo,
     Redo,
     Export,
@@ -24,12 +25,13 @@ enum Cmd {
     Find,
 }
 use Cmd::*;
-const HEADER: [Cmd; 5] = [Close, Find, Undo, Redo, Export];
+const HEADER: [Cmd; 6] = [Close, Find, Dual, Undo, Redo, Export];
 const TOOLS: [Cmd; 7] = [Open, Fetch, Sync, Clean, Split, Merge, More];
 impl Cmd {
     fn label(self) -> &'static str {
         match self {
             Close => "Close",
+            Dual => "Dual",
             Undo => "Undo",
             Redo => "Redo",
             Export => "Export",
@@ -45,6 +47,7 @@ impl Cmd {
     }
     fn key(self) -> Option<Key> {
         Some(match self {
+            Dual => Key::D,
             Open => Key::O,
             Find => Key::F,
             Undo => Key::Z,
@@ -65,6 +68,7 @@ impl Cmd {
     }
     fn icon(self) -> Icon {
         match self {
+            Dual => Icon::Grid,
             Open => Icon::FolderOpen,
             Fetch => Icon::Search,
             Sync => Icon::ArrowSync,
@@ -114,6 +118,13 @@ impl Editor {
         }
         self.suspend(ui.ctx());
         match cmd {
+            Dual => {
+                if let Err(e) = self.set_dual(!self.session.dual_open) {
+                    *status = e;
+                } else {
+                    status.clear();
+                }
+            }
             Close if self.has_edits() => self.confirm_leave = true,
             Close => *action = Action::Leave,
             Undo => {
@@ -208,11 +219,23 @@ impl Editor {
             if icons::action(ui, Find.icon(), None, "Find in cues (Ctrl+F)", 30., true).clicked() {
                 clicked = Some(Find);
             }
+            let dual = if width >= 480. {
+                icons::choice(ui, Dual.icon(), "Dual", self.session.dual_open)
+            } else {
+                ui.add(egui::Button::new("Dual").selected(self.session.dual_open))
+            };
+            icons::named(ui, &dual, "Dual");
+            if dual
+                .on_hover_text("Toggle the dual subtitle editor (Ctrl+D)")
+                .clicked()
+            {
+                clicked = Some(Dual);
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let export = icons::primary(
                     ui,
                     Export.icon(),
-                    if width < 360. { "" } else { Export.label() },
+                    if width < 410. { "" } else { Export.label() },
                     true,
                     32.,
                 );
@@ -238,7 +261,7 @@ impl Editor {
                         clicked = Some(cmd);
                     }
                 }
-                if self.has_edits() && width > 490. {
+                if self.has_edits() && width > 555. {
                     ui.colored_label(ui.visuals().warn_fg_color, "Unsaved");
                 }
                 if ui.available_width() > 30. {
@@ -274,18 +297,6 @@ impl Editor {
         Ok(())
     }
     fn sync_tools(&mut self, ui: &mut Ui, status: &mut String, inline: bool) {
-        if ui
-            .add_enabled(self.reference.is_some(), egui::Button::new("Auto"))
-            .on_hover_text("Preview automatic track alignment")
-            .on_disabled_hover_text("Attach a timing reference in Open")
-            .clicked()
-        {
-            self.pause();
-            if let Err(e) = self.sync(ui.ctx(), false) {
-                *status = e;
-            }
-            self.session.tray = Tray::Closed;
-        }
         for (d, name) in [(-100, "−100 ms"), (100, "+100 ms")] {
             if ui
                 .button(name)
@@ -343,6 +354,9 @@ impl Editor {
                 4.,
             );
             for cmd in TOOLS {
+                if cmd == Sync && self.session.dual_open {
+                    continue;
+                }
                 let active = cmd.tray() != Tray::Closed && self.session.tray == cmd.tray();
                 let enabled = cmd != Merge || self.selected + 1 < self.cues.len();
                 let tip = match cmd {
@@ -442,26 +456,25 @@ impl Editor {
                     "Replace subtitle…",
                     Destination::Open,
                 );
-                navigate(
-                    ui,
-                    Icon::Clock,
-                    if self.reference.is_some() {
-                        "Replace timing reference…"
-                    } else {
-                        "Add timing reference…"
-                    },
-                    Destination::Reference,
-                );
+                if !self.session.dual_open {
+                    navigate(
+                        ui,
+                        Icon::Clock,
+                        if self.reference.is_some() {
+                            "Replace timing reference…"
+                        } else {
+                            "Add timing reference…"
+                        },
+                        Destination::Reference,
+                    );
+                }
                 if self.reference.is_some() {
-                    ui.horizontal_wrapped(|ui| {
-                        navigate(ui, Icon::ArrowSwap, "Swap tracks", Destination::Swap);
-                        navigate(
-                            ui,
-                            Icon::Dismiss,
-                            "Remove reference",
-                            Destination::RemoveReference,
-                        );
-                    });
+                    navigate(
+                        ui,
+                        Icon::Dismiss,
+                        "Remove reference",
+                        Destination::RemoveReference,
+                    );
                 }
                 if recent.count() > 0 {
                     ui.label("Use a downloaded track as reference");
@@ -541,9 +554,17 @@ impl Editor {
                     "Translate working copy",
                     Destination::Translate,
                 );
-                navigate(ui, Icon::Merge, "Dual subtitles", Destination::Review);
+                navigate(
+                    ui,
+                    Icon::Merge,
+                    "Bilingual export tools",
+                    Destination::Review,
+                );
                 navigate(ui, Icon::Toolbox, "File utilities", Destination::Files);
-                ui.weak("Dual subtitles and File utilities keep their own files. Your edits stay open here.");
+                ui.weak("Bilingual export tools and File utilities use separate files. Your edits stay open here.");
+                if self.session.dual_open {
+                    return Ok(());
+                }
                 ui.separator();
                 if ui.ctx().content_rect().width() > 775. {
                     ui.checkbox(&mut self.session.list_only, "Show only the cue list");
@@ -582,28 +603,39 @@ impl Editor {
                 }
             }
             Tray::Sync | Tray::Manual => {
-                if self.reference.is_some() {
-                    ui.strong("Automatic · match the locked reference");
+                if self.session.dual_open && self.reference.is_some() {
+                    ui.strong("Smart Sync · locked reference");
                     let s = &mut self.session;
                     ui.checkbox(&mut s.cuts, "Allow timing changes after cuts");
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("Cue pairs");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut s.pins)
-                                .desired_width(210.)
-                                .hint_text("12=15, 30=34"),
+                    if self.links.is_empty() {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label("Cue pairs");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut s.pins)
+                                    .desired_width(210.)
+                                    .hint_text("12=15, 30=34"),
+                            );
+                        });
+                        ui.weak("Optional pairs use reference number = editable number.");
+                    } else {
+                        ui.weak("Your manual matches take priority over numbered pairs. Matched groups use their reference interval.");
+                    }
+                    ui.add_enabled_ui(!self.links.is_empty() || s.pins.trim().is_empty(), |ui| {
+                        ui.checkbox(
+                            &mut s.keep_ends,
+                            "Skip automatic end correction for unmatched cues",
                         );
-                    });
-                    ui.weak("Optional pairs use reference number = editable number.");
-                    ui.add_enabled_ui(s.pins.trim().is_empty(), |ui| {
-                        ui.checkbox(&mut s.keep_ends, "Keep original end differences");
                         ui.checkbox(&mut s.ai, "Allow local Qwen3 if other methods fail");
                         if s.ai {
                             ui.weak("Sends sample dialogue to Ollama on this computer.");
                         }
                     });
+                    if icons::primary(ui, Icon::ArrowSync, "Preview Smart Sync", true, 0.).clicked()
+                    {
+                        self.sync(ui.ctx(), false)?;
+                    }
                 } else {
-                    ui.weak("For Auto, add a timing reference in Open.");
+                    ui.weak("Use Dual to match a timing reference.");
                 }
                 ui.horizontal_wrapped(|ui| self.sync_tools(ui, status, false));
                 ui.separator();
@@ -634,7 +666,7 @@ impl Editor {
                         ui.selectable_value(&mut s.export_format, f, f.ext().to_uppercase());
                     }
                 });
-                if self.reference.is_some() {
+                if s.dual_open && self.reference.is_some() {
                     ui.checkbox(&mut s.dual, "Include the reference as bilingual subtitles");
                 }
                 if s.export_format != Format::Srt {
@@ -697,7 +729,11 @@ impl Editor {
             let mut accept = false;
             let response = egui::Modal::new(egui::Id::new("preview-edits")).show(ui.ctx(), |ui| {
                 ui.set_width((ui.ctx().content_rect().width() - 55.).clamp(210., 680.));
-                ui.heading("Review changes");
+                ui.heading(if p.timing {
+                    "Review timing"
+                } else {
+                    "Review cleanup"
+                });
                 ui.label(&p.summary);
                 ui.weak(format!(
                     "{} changed positions · {} fewer cues",
@@ -746,7 +782,14 @@ impl Editor {
                     });
                 ui.separator();
                 ui.horizontal_wrapped(|ui| {
-                    accept = icons::primary(ui, Icon::CheckmarkCircle, "Apply", true, 0.).clicked();
+                    accept = icons::primary(
+                        ui,
+                        Icon::CheckmarkCircle,
+                        if p.timing { "Apply Sync" } else { "Apply" },
+                        true,
+                        0.,
+                    )
+                    .clicked();
                     if ui.button("Discard").clicked() {
                         ui.close();
                     }
@@ -789,7 +832,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(commands.len(), 12);
+        assert_eq!(commands.len(), 13);
     }
 
     #[test]
@@ -800,6 +843,8 @@ mod tests {
             ctx.enable_accesskit();
             let mut editor = super::super::tests_for_studio();
             editor.set_reference(Some(("AR".into(), editor.cues.clone())));
+            editor.set_dual(false).unwrap();
+            editor.list_open = false;
             if width > 1050. {
                 editor.session.tray = Tray::Sync;
             }
@@ -900,6 +945,8 @@ mod tests {
             ctx.enable_accesskit();
             let mut editor = super::super::tests_for_studio();
             editor.set_reference(Some(("AR".into(), editor.cues.clone())));
+            editor.set_dual(false).unwrap();
+            editor.list_open = true;
             let frame = |e: &mut Editor, events| {
                 ctx.run_ui(
                     egui::RawInput {

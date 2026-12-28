@@ -1,0 +1,324 @@
+//! Contextual tools for the editable file and the locked timing reference.
+use super::{session::Tray, Action, Destination, Editor};
+use crate::{
+    icons::{self, Icon},
+    theme,
+};
+use eframe::egui::{self, vec2, Align, Layout, RichText, Ui};
+
+impl Editor {
+    pub(super) fn set_dual(&mut self, open: bool) -> Result<(), String> {
+        self.commit()?;
+        self.session.dual_open = open;
+        self.list_open = !open;
+        self.session.tray = Tray::Closed;
+        self.session.dual = false;
+        self.session.fullscreen = false;
+        self.grid = Default::default();
+        self.reveal = true;
+        self.reindex();
+        Ok(())
+    }
+
+    pub(super) fn dual_bar(&mut self, ui: &mut Ui, status: &mut String, action: &mut Action) {
+        let w = ui.available_width();
+        let ready = self.reference.is_some();
+        let small = w < 530.;
+        let full = w >= 770.;
+        let side = if small { 28. } else { 32. };
+        let code = |lang: &str| crate::language::code(lang).unwrap_or("CC");
+        let main = if full {
+            format!("Editable  ·  {}", code(&self.language))
+        } else {
+            code(&self.language).to_string()
+        };
+        let reference = match &self.reference {
+            Some((lang, _)) if full => format!("Reference  ·  {}", code(lang)),
+            Some((lang, _)) => code(lang).to_owned(),
+            None if full => "Choose reference".to_owned(),
+            None => "Add".to_owned(),
+        };
+        let track = |ui: &mut Ui, text: &str, name: &str, tip: &str, locked: bool| {
+            let color = match (locked, ui.visuals().dark_mode) {
+                (true, true) => egui::Color32::from_rgb(89, 227, 196),
+                (true, false) => egui::Color32::from_rgb(0, 115, 98),
+                _ => theme::accent(ui.visuals().dark_mode),
+            };
+            let button = egui::Button::new(RichText::new(text).strong().color(color));
+            let response = ui.add(button.min_size(vec2(side, 30.)));
+            icons::named(ui, &response, name);
+            response.on_hover_text(tip).clicked()
+        };
+        ui.horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing.x = if small { 3. } else { 6. };
+            ui.spacing_mut().button_padding = vec2(if small { 3. } else { 7. }, 3.);
+            if track(
+                ui,
+                &main,
+                "Editable track",
+                "Choose the subtitle to retime",
+                false,
+            ) {
+                *action = Action::Navigate(Destination::Secondary);
+            }
+            if icons::action(ui, Icon::ArrowSwap, None, "Swap tracks", side, ready).clicked() {
+                *action = Action::Navigate(Destination::Swap);
+            }
+            let tip = "Choose the locked timing reference";
+            if track(ui, &reference, "Reference track", tip, true) {
+                *action = Action::Navigate(Destination::Reference);
+            }
+            if !small {
+                ui.separator();
+            }
+            self.match_control(ui, status, w, ready);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let sync = if small {
+                    icons::action(ui, Icon::ArrowSync, None, "Smart Sync", side, ready)
+                } else {
+                    icons::primary(ui, Icon::ArrowSync, "Smart Sync", ready, 0.)
+                };
+                icons::named(ui, &sync, "Smart Sync");
+                if sync
+                    .on_hover_text("Calculate and preview the editable track's timing")
+                    .on_disabled_hover_text("Choose a reference first")
+                    .clicked()
+                {
+                    self.pause();
+                    self.session.tray = Tray::Closed;
+                    status.clear();
+                    if let Err(e) = self.sync(ui.ctx(), false) {
+                        *status = e;
+                    }
+                }
+                if icons::action(ui, Icon::Options, None, "Sync settings", side, true).clicked() {
+                    self.session.tray = Tray::Manual;
+                }
+                let active = self.session.dual_preview && w >= 890.;
+                let preview = if w >= 940. {
+                    icons::choice(ui, Icon::MoviesAndTv, "Preview", active)
+                } else {
+                    icons::action(ui, Icon::MoviesAndTv, None, "Preview subtitles", side, true)
+                };
+                icons::named(ui, &preview, "Preview subtitles");
+                if preview
+                    .on_hover_text("Show or hide the media preview")
+                    .clicked()
+                {
+                    if w >= 890. {
+                        self.session.dual_preview = !active;
+                    } else {
+                        self.session.fullscreen = true;
+                    }
+                }
+            });
+        });
+        if !matches!(action, Action::Stay) {
+            self.suspend(ui.ctx());
+        }
+    }
+    fn match_control(&mut self, ui: &mut Ui, status: &mut String, width: f32, ready: bool) {
+        let matching = self.grid.matching;
+        let button = egui::Button::new("Match")
+            .selected(matching)
+            .min_size(vec2(0., 30.));
+        let response = ui.add_enabled(ready, button);
+        icons::named(ui, &response, "Match");
+        let hint = concat!(
+            "Drag text across columns or Ctrl-click a group and release Ctrl. ",
+            "Turn on Match to click two lines in succession."
+        );
+        if response.on_hover_text(hint).clicked() {
+            if let Err(e) = self.commit() {
+                *status = e;
+            } else {
+                self.pause();
+                self.grid.reset_gesture();
+                self.grid.matching = !matching;
+                status.clear();
+            }
+        }
+        if width >= 670. && ready {
+            let msg = match self.links.len() {
+                0 if width >= 1010. && self.grid.matching => "Click a cue on each side".into(),
+                0 if width >= 1010. => "Drag across or Ctrl-click".into(),
+                1 => "1 match".into(),
+                n => format!("{n} matches"),
+            };
+            ui.add(egui::Label::new(RichText::new(msg).weak()).truncate())
+                .on_hover_text(
+                    "Matches are kept locally for this pair. Right-click a cue to unlink.",
+                );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{accesskit::Role, Event, Pos2, RawInput, Rect};
+    use std::collections::HashMap;
+
+    struct TestUi {
+        ctx: egui::Context,
+        width: f32,
+        editor: Editor,
+        status: String,
+    }
+
+    impl TestUi {
+        fn new(width: f32) -> Self {
+            let ctx = egui::Context::default();
+            crate::theme::apply_theme(&ctx, false, false, true);
+            ctx.enable_accesskit();
+            Self {
+                ctx,
+                width,
+                editor: super::super::tests_for_studio(),
+                status: String::new(),
+            }
+        }
+        fn frame(&mut self, events: Vec<Event>) -> HashMap<String, Pos2> {
+            let out = self.ctx.run_ui(
+                RawInput {
+                    events,
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(self.width, 800.))),
+                    ..Default::default()
+                },
+                |ui| {
+                    self.editor
+                        .show(ui, false, &mut self.status, &Default::default());
+                },
+            );
+            let mut buttons = HashMap::new();
+            for (_, n) in out.platform_output.accesskit_update.unwrap().nodes {
+                if !matches!(n.role(), Role::Button | Role::CheckBox) {
+                    continue;
+                }
+                let (Some(name), Some(bounds)) = (n.label(), n.bounds()) else {
+                    continue;
+                };
+                if name.is_empty() {
+                    continue;
+                }
+                if [
+                    "Dual",
+                    "Reference track",
+                    "Editable track",
+                    "Swap tracks",
+                    "Smart Sync",
+                    "Match",
+                    "Sync settings",
+                    "Preview subtitles",
+                ]
+                .contains(&name)
+                {
+                    assert!(
+                        bounds.x0 >= -1. && bounds.x1 <= self.width as f64 + 1.,
+                        "{} {name}: {bounds:?}",
+                        self.width
+                    );
+                    assert!(!buttons.contains_key(name), "repeated {name}");
+                }
+                buttons.insert(
+                    name.to_string(),
+                    egui::pos2(
+                        (bounds.x0 + bounds.x1) as f32 * 0.5,
+                        (bounds.y0 + bounds.y1) as f32 * 0.5,
+                    ),
+                );
+            }
+            buttons
+        }
+        fn click(&mut self, label: &str) {
+            self.frame(vec![]);
+            self.frame(vec![]);
+            let buttons = self.frame(vec![]);
+            let pos = *buttons.get(label).unwrap_or_else(|| {
+                panic!("{label} missing at {}: {:?}", self.width, buttons.keys())
+            });
+            for pressed in [true, false] {
+                self.frame(vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ]);
+            }
+        }
+        fn load_reference(&mut self) {
+            let mut other = self.editor.cues.clone();
+            for c in &mut other {
+                c.start_ms += 1400;
+                c.end_ms += 1400;
+            }
+            self.editor.set_reference(Some(("AR".into(), other)));
+        }
+    }
+
+    #[test]
+    fn toggle_reveals_context_without_losing_matches_or_drafts() {
+        for width in [295., 390., 530., 690., 790., 980., 1260.] {
+            let mut ui = TestUi::new(width);
+            let first = ui.frame(vec![]);
+            assert!(!first.contains_key("Match"));
+            ui.click("Dual");
+            let buttons = ui.frame(vec![]);
+            for name in [
+                "Reference track",
+                "Editable track",
+                "Swap tracks",
+                "Smart Sync",
+                "Match",
+                "Sync settings",
+                "Preview subtitles",
+            ] {
+                assert!(buttons.contains_key(name), "{}: {name}", width);
+            }
+            ui.load_reference();
+            ui.click("Match");
+            assert!(ui.editor.grid.matching);
+            ui.editor.link(vec![0], vec![0]).unwrap();
+            ui.editor.draft.text = "Meine Änderung".to_owned();
+            ui.editor.dirty = true;
+            ui.click("Dual");
+            assert!(!ui.frame(vec![]).contains_key("Match"));
+            ui.click("Dual");
+            assert!(ui.editor.session.dual_open);
+            assert_eq!(ui.editor.cues[0].text, "Meine Änderung");
+            assert_eq!(ui.editor.links.len(), 1);
+        }
+    }
+
+    #[test]
+    fn smart_sync_button_waits_for_apply_and_discard_is_non_destructive() {
+        let mut ui = TestUi::new(1150.);
+        ui.load_reference();
+        ui.editor.link(vec![0], vec![0]).unwrap();
+        let before = ui.editor.cues.clone();
+        let reference = ui.editor.reference.clone();
+        for button in ["Discard", "Apply Sync"] {
+            ui.click("Smart Sync");
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while ui.editor.session.pending.is_some() {
+                ui.frame(vec![]);
+                assert!(std::time::Instant::now() < deadline);
+            }
+            assert!(ui.editor.session.proposal.is_some(), "{}", ui.status);
+            assert_eq!(ui.editor.cues, before);
+            ui.click(button);
+            assert!(ui.editor.session.proposal.is_none());
+            if button == "Discard" {
+                assert_eq!(ui.editor.cues, before);
+            }
+        }
+        assert_eq!(ui.editor.cues[0].start_ms, 1400);
+        ui.click("Undo");
+        assert_eq!(ui.editor.cues, before);
+        assert_eq!(ui.editor.reference, reference);
+        assert_eq!(ui.editor.links.len(), 1);
+    }
+}

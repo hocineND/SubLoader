@@ -92,16 +92,11 @@ fn cell(ui: &mut Ui, r: Rect, text: &str, ink: Color32, bold: bool) {
         );
     }
 }
-fn heading(ui: &mut Ui, r: Rect, code: &str, locked: bool) {
-    let dark = ui.visuals().dark_mode;
-    let col = if locked {
-        Color32::from_rgb(0, 123, 106)
-    } else {
-        Color32::from_rgb(12, 85, 200)
-    };
+fn heading(ui: &mut Ui, r: Rect, code: &str) {
+    let col = Color32::from_rgb(12, 85, 200);
     let badge = Rect::from_center_size(pos2(r.left() + 21., r.center().y), vec2(32., 21.));
     let name = language::name(code);
-    let label = if locked { "Reference" } else { "Editable" };
+    let label = "Editable";
     let start = if code.is_empty() {
         6.
     } else {
@@ -117,32 +112,14 @@ fn heading(ui: &mut Ui, r: Rect, code: &str, locked: bool) {
     };
     let mut rect = r;
     rect.min.x += start;
-    let text: String = if locked {
-        if rect.width() > 218. {
-            format!("{name}  ·  Reference · read-only")
-        } else if rect.width() > 132. {
-            "Reference · read-only".into()
-        } else {
-            "Reference".into()
-        }
-    } else if code.is_empty() {
+    let text: String = if code.is_empty() {
         label.into()
     } else if rect.width() > 143. {
         format!("{name}  ·  {label}")
     } else {
         name.into()
     };
-    cell(
-        ui,
-        rect,
-        &text,
-        if locked && !dark {
-            col
-        } else {
-            ui.visuals().strong_text_color()
-        },
-        true,
-    );
+    cell(ui, rect, &text, ui.visuals().strong_text_color(), true);
 }
 
 impl Editor {
@@ -157,6 +134,9 @@ impl Editor {
             return Action::Stay;
         }
         self.poll(status);
+        if let Some(message) = self.book.warning.take() {
+            *status = message;
+        }
         let ctx = ui.ctx().clone();
         let busy =
             self.session.pending.is_some() || self.session.proposal.is_some() || self.confirm_leave;
@@ -171,10 +151,10 @@ impl Editor {
         let r = ui.available_rect_before_wrap();
         let narrow = r.width() < 755.;
         let full = self.session.fullscreen;
-        let t = self
-            .session
-            .timeline
-            .height(self.reference.is_some(), r.width());
+        let t = self.session.timeline.height(
+            self.session.dual_open && self.reference.is_some(),
+            r.width(),
+        );
         let timeline =
             Rect::from_min_max(pos2(r.left(), (r.bottom() - t).max(r.top() + 116.)), r.max);
         let dock = Rect::from_min_max(
@@ -200,6 +180,9 @@ impl Editor {
                 } else if self.session.find_open {
                     self.toggle_find();
                 }
+                if self.session.dual_open {
+                    self.grid.cancel_gesture();
+                }
             }
             if !ctx.egui_wants_keyboard_input()
                 && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space))
@@ -213,12 +196,20 @@ impl Editor {
                 self.header(
                     ui,
                     library,
-                    compact.then_some(list),
+                    (compact && !self.session.dual_open).then_some(list),
                     status,
                     &mut action,
                     busy,
                 )
             });
+            if self.session.dual_open {
+                let bar = Rect::from_min_size(body.min, vec2(body.width(), 40.));
+                card(ui, bar);
+                pane(ui, "dual-tools", bar.shrink2(vec2(5., 2.)), |ui| {
+                    self.dual_bar(ui, status, &mut action)
+                });
+                body.min.y += 46.;
+            }
             if !status.is_empty() {
                 let notice = Rect::from_min_size(body.min, vec2(body.width(), 28.));
                 pane(ui, "notice", notice, |ui| {
@@ -237,7 +228,15 @@ impl Editor {
                 });
                 body.min.y += 29.;
             }
-            if compact || self.session.list_only {
+            if self.session.dual_open {
+                if self.session.dual_preview && body.width() >= 900. {
+                    let mut preview = body;
+                    preview.min.x += (body.width() * 0.66).max(570.);
+                    body.max.x = preview.left() - 8.;
+                    pane(ui, "dual-video", preview, |ui| self.preview(ui));
+                }
+                pane(ui, "dual-grid", body, |ui| self.dual_grid(ui, status));
+            } else if compact || self.session.list_only {
                 if list {
                     pane(ui, "table", body, |ui| self.list(ui));
                 } else {
@@ -277,6 +276,7 @@ impl Editor {
             let (lang, other) = self
                 .reference
                 .as_ref()
+                .filter(|_| self.session.dual_open)
                 .map_or(("", &[][..]), |(l, c)| (l.as_str(), c.as_slice()));
             let s = &mut self.session;
             event = s.timeline.show(
@@ -284,6 +284,8 @@ impl Editor {
                 Tracks {
                     cues: &self.cues,
                     reference: other,
+                    links: if s.dual_open { &self.links } else { &[] },
+                    other_selected: self.grid.other_selected,
                     selected: self.selected,
                     language: &self.language,
                     reference_language: lang,
@@ -293,6 +295,18 @@ impl Editor {
             );
         });
         match event {
+            Some(Event::Reference(i)) => {
+                self.pause();
+                if let Err(e) = self.commit() {
+                    self.cue_seek();
+                    *status = e;
+                } else {
+                    self.grid.reset_gesture();
+                    self.grid.other_selected = Some(i);
+                    self.reveal = true;
+                    self.session.media.seek();
+                }
+            }
             Some(Event::Select(i)) => {
                 self.go_to(i);
                 if self.dirty {
@@ -349,28 +363,24 @@ impl Editor {
                 }
             });
         }
-        let dual = self.reference.is_some();
         let columns = |r: Rect| {
             let time = if r.width() > 450. { 99. } else { 74. };
-            let w = (r.width() - time - 8.) / if dual { 2. } else { 1. };
+            let w = (r.width() - time - 8.).max(1.);
             let first = pos2(r.left() + time, r.top());
             (
                 Rect::from_min_max(r.min, pos2(first.x, r.bottom())),
                 Rect::from_min_size(first, vec2(w, r.height())),
-                Rect::from_min_size(first + vec2(w, 0.), vec2(w, r.height())),
             )
         };
         let (header, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.), Sense::hover());
-        let (time, a, b) = columns(header);
+        let (time, a) = columns(header);
         let ink = ui.visuals().text_color();
         let dim = theme::secondary(ui.visuals().dark_mode);
         let edge = ui.visuals().widgets.noninteractive.bg_stroke;
         let blue = theme::accent(ui.visuals().dark_mode);
         cell(ui, time.shrink(5.), "Time", ink, true);
-        heading(ui, a, &self.language, false);
-        if let Some((code, _)) = &self.reference {
-            heading(ui, b, code, true);
-        }
+        heading(ui, a, &self.language);
+
         ui.painter().hline(area.x_range(), header.bottom(), edge);
         if self.matches.is_empty() {
             ui.weak("No matching cues");
@@ -417,7 +427,7 @@ impl Editor {
                         .rect_filled(Rect::from_min_size(r.min, vec2(4., row)), 2., blue);
                 }
                 ui.painter().hline(r.x_range(), r.bottom(), edge);
-                let (time, a, b) = columns(r);
+                let (time, a) = columns(r);
                 for (start, t) in [(true, cue.start_ms), (false, cue.end_ms)] {
                     ui.painter().text(
                         pos2(
@@ -442,13 +452,6 @@ impl Editor {
                     if selected { blue } else { ink },
                     selected,
                 );
-                if let Some((_, track)) = &self.reference {
-                    if let Some(other) = self.session.other.best(track, cue) {
-                        cell(ui, b.shrink(5.), &other.text, ink, selected);
-                    } else {
-                        cell(ui, b.shrink(5.), "–", dim, false);
-                    }
-                }
                 response.widget_info(|| {
                     egui::WidgetInfo::selected(
                         egui::WidgetType::Button,
@@ -463,12 +466,7 @@ impl Editor {
                 icons::focus(ui, &response);
             }
         });
-        for x in [a.left(), b.left()]
-            .into_iter()
-            .take(if dual { 2 } else { 1 })
-        {
-            ui.painter().vline(x, area.y_range(), edge);
-        }
+        ui.painter().vline(a.left(), area.y_range(), edge);
         if let Some(i) = click {
             self.pause();
             self.go_to(i);
@@ -543,7 +541,7 @@ impl Editor {
         {
             lines.push(&self.draft.text);
         }
-        if let Some((_, track)) = &self.reference {
+        if let Some((_, track)) = self.reference.as_ref().filter(|_| s.dual_open) {
             lines.extend(
                 s.other
                     .active(track, t, t.saturating_add(1))

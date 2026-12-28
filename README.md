@@ -44,6 +44,10 @@ Bundled Microsoft Fluent System Icons, collapsible navigation, responsive contro
 
 Choose **Settings → Appearance → Control size** for Standard, Touch or Compact controls. Ctrl+1 through Ctrl+6 retain their original shortcuts. Ctrl+7 opens Dual subtitles and Ctrl+8 opens Downloads. Ctrl+F focuses the title field on Search. See the [interface and accessibility review](docs/ui-accessibility.md) for the ISO 9241 design references, checks and known limits.
 
+## Match a video on dev
+
+In **Search**, drop one movie or episode or press **Ctrl+O**. Check the detected title and year, choose **DE** and **AR**, then select **Find subtitles**. A unique matching pair opens a reversible timing review when you choose **Save 2 and review** or **Review pair**. [How video matching works](docs/user-flows.md#match-a-video).
+
 ## Getting started
 
 See the [navigation map](docs/README.md#where-each-sidebar-button-goes) and [button reference](docs/interactions.md) for shortcuts, destinations and recovery steps.

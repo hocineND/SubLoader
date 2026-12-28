@@ -36,6 +36,19 @@ flowchart TD
 
 With catalog metadata, a movie saves under `Title (Year)/`. Episode 3 of season 2 saves under `Title (Year)/Season 02/S02E03/`. Without a known year the year is omitted. When a listing conflicts with the filename, review the episode before accepting a destination.
 
+## Match a video
+
+1. Open **Search** and drop one video, click **Choose video** or press **Ctrl+O**. The app reads the filename and checks the file type. It does not open the video stream, upload a video or scan its folder. Only the subtitle sources configured in Settings are searched.
+2. Check the title, type and year. For TV, check the season and episode. For example, `North.S02E03.1080p.WEB-DL-Atlas.mkv` selects episode 3 of season 2. Season zero is for specials. For packs or multi-episode files, search by title instead.
+3. Choose exactly two languages for pairing, such as **DE** and **AR**. Press **Enter** or choose **Find subtitles**. This skips the poster catalog. Online sources receive the displayed search title, type, language and applicable episode fields. The year helps rank results and name folders locally. The original path is never a search parameter.
+4. Look for **Video release** in the results. **Save 2 and review** downloads the pair. **Save 1 and review** reuses a saved track. **Review pair** uses two existing files. You can always check individual rows yourself.
+
+An automatic suggestion requires a single matching release for both languages, including the same cut, resolution, source and group. Movies require a year. Series require the same episode. Editing the detected identity or finding ambiguous releases leaves the choice to you. Filtering the results cannot turn an ambiguous pair into a recommendation.
+
+**Timing review.** Each result must provide one distinct SRT. The app checks the saved filenames again. When timing evidence is strong, the preview can move the lower track or correct gradual drift. With German and Arabic, German sets the timeline. This aligns the two subtitle tracks with each other. Check the video separately for lip sync.
+
+Automatic corrections require at least eight timing matches covering at least 60% of the longer cue list, at least a minute of dialogue span on both tracks, an offset within 30 seconds, and a timing tolerance of 200 ms or less. Corrected overlap must reach 90% and improve by at least ten percentage points. **Undo shift** or **Undo correction** restores the baseline preview. Export to a new file only after review.
+
 ## Save and preview results
 
 Use the square language badge beside **Save** to check the language. A successful download changes **Save** to **Preview**. Preview shows up to 400 lines, 512 characters per line, with a file picker for packs. A ZIP saved without extraction shows its path. Missing files bring back **Save**. **Retry** repeats a failed download.

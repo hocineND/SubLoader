@@ -45,6 +45,11 @@ struct Record {
     source: String,
 }
 type History = VecDeque<Record>;
+pub(crate) struct PendingPair {
+    pub tracks: [(String, String); 2],
+    pub video: Option<crate::video::Video>,
+}
+
 #[derive(Default)]
 pub struct Downloads {
     history: History,
@@ -52,7 +57,7 @@ pub struct Downloads {
     retry: VecDeque<(String, DownloadJob)>,
     pub pending: VecDeque<(String, DownloadJob)>,
     pub failed: HashSet<String>,
-    pub pair: Option<[(String, String); 2]>,
+    pub pair: Option<PendingPair>,
     pub errors: Vec<String>,
     pub total: usize,
     preview: Option<Preview>,
@@ -157,7 +162,7 @@ pub fn advance(app: &mut App, ctx: &egui::Context) {
     }
     if let Some(pair) = d.pair.take() {
         let mut tracks = vec![];
-        for (key, lang) in pair {
+        for (key, lang) in pair.tracks {
             let Some([p]) = d.files(&key) else { break };
             if p.extension().is_none_or(|x| !x.eq_ignore_ascii_case("srt")) {
                 break;
@@ -168,10 +173,22 @@ pub fn advance(app: &mut App, ctx: &egui::Context) {
             let mut tracks = tracks.into_iter();
             let (a, mut first) = tracks.next().unwrap();
             let (b, mut second) = tracks.next().unwrap();
+            let auto = pair.video.as_ref().is_some_and(|video| {
+                crate::video_match::consistent_file(video, &first[0], &a)
+                    && crate::video_match::consistent_file(video, &second[0], &b)
+            });
             app.recent
                 .select_pair(app.search_generation, (a, first.remove(0)), (b, second.remove(0)));
-            if app.page == 0 && !app.settings && app.dual.load_downloads(&app.recent) {
-                app.page = 6;
+            if pair.video.is_some() && !auto {
+                d.errors.push("Check the saved filenames against the video before merging. Automatic alignment skipped.".into());
+            }
+            if app.page == 0 && !app.settings {
+                let opened = if auto {
+                    app.dual.load_video_pair(&app.recent)
+                } else {
+                    app.dual.load_downloads(&app.recent)
+                };
+                if opened { app.page = 6; }
             }
         } else if d.errors.is_empty() {
             d.errors
@@ -360,7 +377,7 @@ mod tests {
         std::fs::write(&de, "1\n00:00:01,000 --> 00:00:02,000\nHallo").unwrap();
         std::fs::write(&ar, "1\n00:00:01,000 --> 00:00:02,000\nمرحبا").unwrap();
         app.downloads.record("a".into(), vec![de.clone()]);
-        app.downloads.pair = Some(pair.clone());
+        app.downloads.pair = Some(PendingPair { tracks: pair.clone(), video: None });
         advance(&mut app, &ctx);
         assert_eq!(app.page, 0);
         app.downloads.errors.clear();
@@ -375,7 +392,7 @@ mod tests {
             .unwrap()
             .iter()
             .any(|line| line == "مرحبا"));
-        app.downloads.pair = Some(pair);
+        app.downloads.pair = Some(PendingPair { tracks: pair, video: None });
         advance(&mut app, &ctx);
         assert_eq!(app.page, 6);
         assert_eq!(app.recent.suggestion(), (Some(de), Some(ar)));

@@ -1,3 +1,5 @@
+pub(crate) mod video_input;
+
 use crate::{
     app::App,
     feedback::Feedback,
@@ -237,6 +239,7 @@ fn search_form(app: &mut App, ui: &mut egui::Ui, choices: &[Provider]) -> bool {
 
 fn clear_results(app: &mut App) {
     // Drop the receiver so a late reply cannot replace the restored gallery.
+    app.video_error.clear();
     app.search_pending = None;
     app.search_running = false;
     app.searched = false;
@@ -266,6 +269,7 @@ fn start_search(app: &mut App, ui: &egui::Ui, season: String, episode: String) {
             .chosen
             .as_ref()
             .map(|t| t.year.clone())
+            .or_else(|| app.video.as_ref().map(|d| d.year.clone()))
             .unwrap_or_default(),
         imdb: app.posters.chosen.as_ref().map(|t| t.imdb.clone()),
         media: app.media,
@@ -296,10 +300,10 @@ fn start_search(app: &mut App, ui: &egui::Ui, season: String, episode: String) {
     };
     clear_results(app);
     app.result_title = job.title.trim().to_owned();
-    if let Some(t) = &app.posters.chosen {
-        if !t.year.is_empty() && !app.result_title.ends_with(&format!("({})", t.year)) {
-            app.result_title = format!("{} ({})", app.result_title, t.year);
-        }
+    let video = app.video.as_ref()
+        .and_then(|draft| draft.original(&job.title, job.media, &job.season, &job.episode)).cloned();
+    if !job.year.is_empty() && !app.result_title.ends_with(&format!("({})", job.year)) {
+        app.result_title = format!("{} ({})", app.result_title, job.year);
     }
     app.result_media = job.media;
     app.result_language = job.language.clone();
@@ -310,7 +314,7 @@ fn start_search(app: &mut App, ui: &egui::Ui, season: String, episode: String) {
     app.search_running = true;
     app.search_feedback = Feedback::Running("Searching subtitle sources…".into());
     let wake = ui.ctx().clone();
-    app.search_pending = Some(workers::search(job, move || wake.request_repaint()));
+    app.search_pending = Some(workers::search(job, video, move || wake.request_repaint()));
 }
 
 fn valid_number(value: &str, max: u32) -> bool {
@@ -391,7 +395,7 @@ fn result_controls(app: &mut App, ui: &mut egui::Ui, available: bool) {
     }
     let mut target = None;
     let mut editing = false;
-    if app.result_media == Media::Series && available {
+    if app.result_media == Media::Series && available && app.video.is_none() {
         ui.horizontal_wrapped(|ui| {
             app.results_view.episode_filters(ui);
             target = more_episodes(app, ui);
@@ -465,7 +469,11 @@ fn subtitle_detail(app: &mut App, ui: &mut egui::Ui, choices: &[Provider]) {
         let back = ui
             .horizontal(|ui| {
                 let response = icons::action(ui, Icon::ChevronLeft, None, "Back to search", 38., true);
-                ui.heading(&app.result_title);
+                if app.video.is_some() && app.result_media == Media::Series {
+                    ui.heading(format!("{} · S{:0>2}E{:0>2}", app.result_title, app.result_season, app.result_episode));
+                } else {
+                    ui.heading(&app.result_title);
+                }
                 response.clicked()
             })
             .inner;
@@ -510,7 +518,15 @@ fn subtitle_detail(app: &mut App, ui: &mut egui::Ui, choices: &[Provider]) {
 }
 
 fn discover(app: &mut App, ui: &mut egui::Ui, choices: &[Provider]) {
+    if app.video.is_some() {
+        video_input::form(app, ui, choices);
+        return;
+    }
     let submit = search_form(app, ui, choices);
+    if !app.posters.browsing() && !submit {
+        video_input::picker(app, ui);
+        if app.video.is_some() { return; }
+    }
     let catalog = catalog_allowed(app.prefs.poster_search, app.search_provider, choices);
     app.posters.reset_if_changed(&app.title, app.media, catalog);
     if choices.is_empty() {
@@ -590,6 +606,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
         clear_results(app);
         app.focus_search = true;
     }
+    video_input::receive(app, ui);
     let height = if app.results.is_empty() {
         ui.available_height()
     } else {
@@ -669,10 +686,11 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
 fn download_selection(app: &mut App, ui: &egui::Ui, selection: Selection) {
     use crate::downloads::{advance, key};
     ui.ctx().request_repaint();
+    let matched = matches!(selection, Selection::VideoPair(_));
     let (indices, dual) = match selection {
         Selection::One(i) => (vec![i], false),
         Selection::Save(ids) => (ids, false),
-        Selection::Dual(ids) => (ids.to_vec(), true),
+        Selection::Dual(ids) | Selection::VideoPair(ids) => (ids.to_vec(), true),
         Selection::Preview(i) => {
             let s = &app.results[i];
             if let Some(file) = &s.local {
@@ -709,14 +727,24 @@ fn download_selection(app: &mut App, ui: &egui::Ui, selection: Selection) {
         if !crate::downloads::compatible(&app.results[ids[0]], &app.results[ids[1]]) {
             return;
         }
-        if app.posters.chosen.is_none() && rfd::MessageDialog::new()
+        let video = if matched {
+            let Some(v) = app.video.as_ref().and_then(|draft|
+                draft.original(&app.title, app.result_media, &app.result_season, &app.result_episode))
+                else { return };
+            if !app.results_view.is_video_pair(ids) { return; }
+            Some(v.clone())
+        } else { None };
+        if !matched && app.posters.chosen.is_none() && rfd::MessageDialog::new()
             .set_title("Check the title")
             .set_description("Text search can include different titles. Do both releases belong to the same movie or episode?")
             .set_buttons(rfd::MessageButtons::YesNo).show()!=rfd::MessageDialogResult::Yes{return;}
         if app.results[ids[0]].language == "AR" && app.results[ids[1]].language == "DE" {
             ids.swap(0, 1);
         }
-        pair = Some(ids.map(|i| (key(&app.results[i]), app.results[i].language.clone())));
+        pair = Some(crate::downloads::PendingPair {
+            tracks: ids.map(|i| (key(&app.results[i]), app.results[i].language.clone())),
+            video,
+        });
     }
     let mut jobs = std::collections::VecDeque::new();
     let mut root = app.prefs.destination.clone();
@@ -943,6 +971,8 @@ mod tests {
 pub(crate) fn retry_title(app: &mut App, title: String, media: Media, lang: String) {
     clear_results(app);
     app.posters = Default::default();
+    app.video = None;
+    app.video_error.clear();
     app.title = title;
     app.media = media;
     app.lang = lang;

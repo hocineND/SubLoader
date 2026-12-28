@@ -8,7 +8,7 @@ These batches group the remaining work by user task. Assign release numbers when
 
 | Batch | Scope | Acceptance check |
 | --- | --- | --- |
-| 1 · Match a video | Drop in a movie or episode, identify the release, select a compatible German–Arabic pair and synchronize it. | Try two different cuts of the same film. Recommend the matching pair and ask for review when timing evidence is weak. |
+| 1 · [Match a video](user-flows.md#match-a-video) | Implemented on dev. Identify one movie or episode by filename, suggest a unique pair and preview timing corrections. | Offline two-cut test passed. [Windows checks](windows-acceptance.md#video-matching-on-dev) remain open. |
 | 2 · Automate a library | Download whole seasons and watch selected folders for new videos. Reuse the matching rules from batch 1. | Process a season twice, then add an episode. Download only missing subtitles, preserve existing files and flag uncertain matches. |
 | 3 · Review and polish | Preview video with both tracks, edit timing on a visual timeline and refine layout, accessibility and performance. | Use the keyboard to correct a timing issue, preview Arabic and German together and export a new file without changing the originals. |
 

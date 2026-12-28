@@ -205,6 +205,23 @@ impl Review {
         })
     }
 
+    // A suggested correction is useful for manual review even when the evidence
+    // is too weak to choose it as the initial preview of a video-matched pair.
+    pub fn strong_correction(&self) -> bool {
+        let Some((hint, corrected)) = &self.alternative else { return false };
+        let bottom = &self.baseline.bottom;
+        let span = |track: &[Cue]| match (track.first(), track.last()) {
+            (Some(first), Some(last)) => last.start_ms.saturating_sub(first.start_ms),
+            _ => 0,
+        };
+        hint.anchors >= 8
+            && hint.anchors * 5 >= self.top.len().max(bottom.len()) * 3
+            && span(&self.top).min(span(bottom)) >= 60_000
+            && hint.shift_ms.unsigned_abs() <= 30_000
+            && corrected.overlap() >= 90.
+            && corrected.overlap() >= self.baseline.overlap() + 10.
+    }
+
     pub fn current(&self, shifted: bool) -> &Variant {
         match (shifted, &self.alternative) {
             (true, Some((_, alternative))) => alternative,
@@ -366,6 +383,7 @@ mod tests {
         }
         let review = Review::build(top, bottom, 200).unwrap();
         let (hint, shifted) = review.alternative.as_ref().unwrap();
+        assert!(review.strong_correction());
         assert_eq!(hint.shift_ms, -2500);
         assert_eq!(shifted.overlap(), 100.);
         assert_eq!(shifted.adjusted, 0);
@@ -379,6 +397,30 @@ mod tests {
                 .iter()
                 .any(|c| c.start_ms == 6500 && c.text.contains("مرحبًا")));
         }
+    }
+
+    #[test]
+    fn video_preview_accepts_gradual_drift_and_stops_at_an_inserted_scene() {
+        let top: Vec<_> = (0..18)
+            .map(|i| {
+                let t = 5000 + i * 12000 + (i * i % 11) * 450;
+                cue(t, t + 1500, "Hallo")
+            })
+            .collect();
+        let mut bottom = top.clone();
+        for c in &mut bottom {
+            c.start_ms = c.start_ms * 101 / 100;
+            c.end_ms = c.end_ms * 101 / 100;
+        }
+        let review = Review::build(top.clone(), bottom.clone(), 200).unwrap();
+        assert!(review.drift && review.strong_correction());
+        for cue in &mut bottom[9..] {
+            cue.start_ms += 6000;
+            cue.end_ms += 6000;
+        }
+        let cut = Review::build(top, bottom, 200).unwrap();
+        assert!(!cut.strong_correction());
+        assert!(cut.alternative.is_none());
     }
 
     #[test]

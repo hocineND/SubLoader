@@ -24,6 +24,8 @@ mod coming_soon;
 mod workers;
 mod feedback;
 mod search_ui;
+mod video;
+mod video_match;
 mod posters;
 mod pairing;
 mod recent_tracks;

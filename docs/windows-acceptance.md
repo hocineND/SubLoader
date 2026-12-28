@@ -37,6 +37,14 @@ A test worker is not evidence of neural translation quality. Do not publish a re
 
 The dev CI setup check installs the locally built package, replaces a placeholder in the same folder and verifies uninstall on a disposable runner. It does not cover the interactive Windows prompts, credentials, or upgrading from a different version.
 
+## Video matching on dev
+
+- [ ] Drag a single MKV from Explorer onto Search. Repeat with Ctrl+O. Check title, type, year, keyboard focus and the layout at minimum width. Confirm that no provider request runs before submission.
+- [ ] Use a local subtitle folder containing DE and AR files for both `North.2024.1080p.WEB-DL-Atlas` and `North.2024.Extended.1080p.WEB-DL-Atlas`. Add language suffixes such as `.de.srt`. Drop each corresponding video in turn. Only the matching cut should appear in **Review pair**.
+- [ ] Test an episode, a special, an ambiguous pair, a wrong year and a different release group. Edit the detected title and verify manual selection remains available. Check that filtering never promotes an unrelated pair.
+- [ ] With an online provider, verify a two-track download, a partial failure, a pack and a conflicting extracted filename. Only two distinct matching SRTs qualify for automatic alignment.
+- [ ] Repeat the [longer pair check](acceptance-tests.md#check-a-longer-pair) with a matched release. Check the automatic preview and Undo, confirm weak evidence keeps the baseline, and verify both source files remain unchanged.
+
 ## Local neural models on dev
 
 - [ ] Start without Ollama. Check the missing-service message and confirm manual review and extensions still work.

@@ -11,7 +11,12 @@ use std::{
         Arc,
     },
 };
-pub(crate) type SearchResult = Result<(Vec<Subtitle>, String), String>;
+pub(crate) struct SearchOutput {
+    pub rows: Vec<Subtitle>,
+    pub warning: String,
+    pub video_pair: Option<[usize; 2]>,
+}
+pub(crate) type SearchResult = Result<SearchOutput, String>;
 pub(crate) struct DownloadResult {
     pub generation: u64,
     pub tracks: Vec<(String, Vec<PathBuf>)>,
@@ -85,10 +90,14 @@ impl<T> Drop for PendingQuery<T> {
     }
 }
 
-pub(crate) fn search(job: SearchJob, wake: impl FnOnce() + Send + 'static) -> PendingQuery<SearchResult> {
+pub(crate) fn search(
+    job: SearchJob,
+    video: Option<crate::video::Video>,
+    wake: impl FnOnce() + Send + 'static,
+) -> PendingQuery<SearchResult> {
     PendingQuery::start(
         move |cancel| {
-            search_all(
+            let (mut rows, warning) = search_all(
                 job.ss.trim(),
                 job.local,
                 &job.year,
@@ -102,7 +111,26 @@ pub(crate) fn search(job: SearchJob, wake: impl FnOnce() + Send + 'static) -> Pe
                 &job.season,
                 &job.episode,
                 cancel,
-            )
+            )?;
+            // Release identifiers stay local. Decide uniqueness against the full result set
+            // before a display filter could hide a second candidate.
+            let video_pair = video.as_ref().and_then(|v| {
+                crate::video_match::rank(v, &mut rows);
+                let codes = crate::search_ui::language_codes(&job.language);
+                if codes.len() != 2 {
+                    return None;
+                }
+                let pair =
+                    crate::video_match::suggested(v, &rows, &(0..rows.len()).collect::<Vec<_>>())?;
+                pair.iter()
+                    .all(|&i| codes.contains(&rows[i].language.as_str()))
+                    .then_some(pair)
+            });
+            Ok(SearchOutput {
+                rows,
+                warning,
+                video_pair,
+            })
         },
         wake,
     )

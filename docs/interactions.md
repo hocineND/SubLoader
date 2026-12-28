@@ -6,6 +6,7 @@
 
 | Action | What changes | How to recover |
 | --- | --- | --- |
+| Choose video or Ctrl+O | Opens one local video for [filename matching](user-flows.md#match-a-video). Dropping one file on Search does the same. | Check or edit the fields. Use Back to return to title search. |
 | Back arrow | Returns to the gallery or direct search. Late replies cannot replace the restored screen. | Use Ctrl+F on Search to edit the title. |
 | Language chip | Changes the requested languages. At least one stays selected. | In results, use the pencil to edit the selection. Closing a changed selection requests fresh results. |
 | Language count | Filters the existing rows to one language. | Choose the same count again to show all languages and see possible pairs. |

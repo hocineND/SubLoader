@@ -6,7 +6,7 @@ Looking for two languages on the same video? [Follow a search from title to expo
 
 | Destination | Windows shortcut | What you can do there |
 | --- | --- | --- |
-| [Search](user-flows.md#find-a-movie-or-an-episode) | Ctrl+1 | Choose a movie or series, narrow the results and save subtitles. Ctrl+F returns to the title field. |
+| [Search](user-flows.md#find-a-movie-or-an-episode) | Ctrl+1 | Choose a movie or series, narrow the results and save subtitles. Ctrl+F returns to the title field. Ctrl+O [matches a video](user-flows.md#match-a-video). |
 | [Dual subtitles](user-flows.md#combine-two-tracks) | Ctrl+7 | Preview two SRTs together and export SRT, WebVTT or ASS. |
 | [Downloads](interactions.md#downloads) | Ctrl+8 | Pause, retry, preview and review episode pairs. |
 | [Library](interactions.md#local-files-and-translation) | Ctrl+2 | Select a local search index and archive, detect files or verify a database download. Return to Search to query it. |

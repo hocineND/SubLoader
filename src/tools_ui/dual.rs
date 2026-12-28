@@ -1,5 +1,5 @@
 //! Dual subtitles keeps its own preview, independent of the single-file tools.
-use super::{encoding_picker, read, save_new, Preview, Tools};
+use super::{encoding_picker, read, save_new, PairRequest, Preview, Tools};
 use crate::{
     dual_subtitles::{Export, Review, Variant},
     icons::{self, Icon},
@@ -298,7 +298,9 @@ impl Tools {
         });
         if files_changed || settings_changed {
             self.clear_preview();
-            self.preview_pair = files_changed;
+            if files_changed {
+                self.preview_pair = PairRequest::Preview;
+            }
         }
     }
 
@@ -392,7 +394,28 @@ impl Tools {
         });
     }
 
-    fn start_pair(&mut self, ui: &egui::Ui, top: PathBuf, bottom: PathBuf, reference: Option<PathBuf>) {
+    pub(super) fn accept_pair(&mut self, review: Box<Review>, request: PairRequest) {
+        self.shifted = false;
+        self.status.clear();
+        if request == PairRequest::VideoMatch {
+            // A broad manual tolerance can inflate overlap on unrelated tracks.
+            let safe = self.primary.as_ref().zip(self.secondary.as_ref())
+                .is_some_and(|(a, b)| a != b && episode_warning(a, b).is_none());
+            self.shifted = safe && self.merge_tolerance.unwrap_or(200) <= 200
+                && review.strong_correction();
+            self.status = if self.shifted {
+                "Auto-aligned the two subtitle tracks for preview. Check playback before export."
+            } else if safe && review.baseline.overlap() >= 90. {
+                "The subtitle tracks already overlap closely. Check playback before export."
+            } else {
+                "Review timing manually. No automatic shift was applied."
+            }.into();
+        }
+        self.review = Some(review);
+        self.reset_scroll = true;
+    }
+
+    fn start_pair(&mut self, ui: &egui::Ui, top: PathBuf, bottom: PathBuf, reference: Option<PathBuf>, request: PairRequest) {
         let tolerance = self.merge_tolerance.unwrap_or(200);
         let (a, b) = (self.encoding, self.secondary_encoding);
         self.clear_preview();
@@ -408,7 +431,7 @@ impl Tools {
                     Some(c) => Review::compare(upper, lower, tolerance, Some(&c)),
                     None => Review::build(upper, lower, tolerance),
                 }
-                .map(|p| Preview::Merged(Box::new(p)))
+                .map(|p| Preview::Merged(Box::new(p), request))
             })();
             let _ = tx.send(result);
             wake.request_repaint();
@@ -661,7 +684,7 @@ impl Tools {
                 });
                 return;
             }
-            let automatic = std::mem::take(&mut self.preview_pair);
+            let request = std::mem::take(&mut self.preview_pair);
             let (Some(top), Some(bottom)) = (&self.primary, &self.secondary) else {
                 ui.weak("Choose two SRT files to preview them together.");
                 return;
@@ -687,10 +710,10 @@ impl Tools {
                 );
             }
             if self.review.is_none() {
-                if automatic
+                if request != PairRequest::Manual
                     || icons::primary(ui, Icon::DocumentSearch, "Generate preview", true, 0.).clicked()
                 {
-                    self.start_pair(ui, top.clone(), bottom.clone(),None);
+                    self.start_pair(ui, top.clone(), bottom.clone(),None, request);
                     ui.ctx().request_repaint();
                 }
                 if !self.status.is_empty() {
@@ -714,7 +737,7 @@ impl Tools {
             ui.weak("Already have a translation of the top track? Compare SRT files without a model.");
             if ui.button("Compare translated dialogue…").on_hover_text("Choose an SRT translation of the top track in the bottom language. Keep timestamps unchanged. Comparison stays on this device.").clicked(){
                 if let Some(path)=rfd::FileDialog::new().add_filter("Translated SRT",&["srt"]).pick_file(){
-                    self.start_pair(ui,top.clone(),bottom.clone(),Some(path));return;
+                    self.start_pair(ui,top.clone(),bottom.clone(),Some(path),PairRequest::Manual);return;
                 }
             }
             if ui.link("Rank other SRTs by translated dialogue…").on_hover_text("First choose the translated top SRT. Then choose up to eight candidate bottom files. All comparisons are local.").clicked(){
@@ -735,7 +758,7 @@ impl Tools {
             if let Some(path)=selected{
                 if self.reference.is_none(){self.compare_files(ui,top.clone(),None,vec![path],true);return;}
                 self.secondary=Some(path.clone());self.secondary_encoding=Encoding::Auto;
-                self.start_pair(ui,top.clone(),path,self.reference.clone());return;
+                self.start_pair(ui,top.clone(),path,self.reference.clone(),PairRequest::Manual);return;
             }
             let lang=recent.language(&top);
             if matches!(lang,Some("DE"|"EN")) && recent.language(&bottom)==Some("AR")
@@ -807,12 +830,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn preview_button_is_optional_reversible_and_hidden_for_conflicting_episodes() {
-        let ctx = egui::Context::default();
-        let mut tools = Tools::dual();
-        let mut recent = RecentTracks::default();
-        let track = |delay| {
+    fn shifted_pair() -> Box<Review> {
+        let track = |delay: u64| -> Vec<Cue> {
             [0, 5, 14, 22, 29, 39, 49, 56, 62, 70, 83, 91]
                 .into_iter()
                 .enumerate()
@@ -826,7 +845,52 @@ mod tests {
                 })
                 .collect()
         };
-        tools.review = Some(Box::new(Review::build(track(0u64), track(2500u64), 200).unwrap()));
+        Box::new(Review::build(track(0), track(2500), 200).unwrap())
+    }
+
+    #[test]
+    fn only_a_strong_video_match_preselects_the_corrected_preview() {
+        let mut tools = Tools::dual();
+        let mut recent = RecentTracks::default();
+        assert!(!tools.load_video_pair(&recent));
+        recent.select_pair(1, ("DE".into(), "Show.S02E03.de.srt".into()),
+                            ("AR".into(), "Show.S02E03.ar.srt".into()));
+        assert!(tools.load_video_pair(&recent));
+        let request = std::mem::take(&mut tools.preview_pair);
+        assert!(request == PairRequest::VideoMatch);
+        tools.accept_pair(shifted_pair(), request);
+        assert!(tools.shifted && tools.status.contains("Auto-aligned"));
+        assert!(tools.preview_pair == PairRequest::Manual);
+
+        assert!(tools.load_downloads(&recent));
+        let manual = std::mem::take(&mut tools.preview_pair);
+        tools.accept_pair(shifted_pair(), manual);
+        assert!(!tools.shifted && tools.status.is_empty());
+
+        let mut weak = shifted_pair();
+        weak.alternative.as_mut().unwrap().0.anchors = 7;
+        tools.accept_pair(weak, request);
+        assert!(!tools.shifted && tools.status.contains("manually"));
+        assert!(tools.review.as_ref().unwrap().alternative.is_some());
+        tools.merge_tolerance = Some(650);
+        tools.accept_pair(shifted_pair(), request);
+        assert!(!tools.shifted);
+        tools.merge_tolerance = None;
+        tools.secondary = Some("Show.S02E04.ar.srt".into());
+        tools.accept_pair(shifted_pair(), request);
+        assert!(!tools.shifted && tools.status.contains("manually"));
+
+        assert!(tools.load_video_pair(&recent));
+        tools.clear_preview();
+        assert!(tools.preview_pair == PairRequest::Manual && tools.status.is_empty());
+    }
+
+    #[test]
+    fn preview_button_is_optional_reversible_and_hidden_for_conflicting_episodes() {
+        let ctx = egui::Context::default();
+        let mut tools = Tools::dual();
+        let mut recent = RecentTracks::default();
+        tools.review = Some(shifted_pair());
         tools.primary = Some("Show.S02E03.de.srt".into());
         tools.secondary = Some("Show.S02E04.ar.srt".into());
         let mut frame = |tools: &mut Tools, events| {

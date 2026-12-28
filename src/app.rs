@@ -3,6 +3,8 @@ use crate::{preferences, settings_ui, icons::navigation_button, model::Subtitle,
 use eframe::egui;
 use std::{sync::mpsc::{self,Receiver},time::{Duration,Instant}};
 pub(crate) struct App {
+    pub(crate) video:Option<crate::search_ui::video_input::Draft>,
+    pub(crate) video_error:String,
     pub(crate) recent:crate::recent_tracks::RecentTracks,
     pub(crate) posters:crate::posters::Picker,
     pub(crate) dual:crate::tools_ui::Tools,
@@ -28,7 +30,7 @@ impl Default for App {
         let prefs=preferences::load();
         let key=preferences::load_key("SubDL");
         let ss_key=preferences::load_key("SubSource");let os_key=preferences::load_key("OpenSubtitles");
-        Self {downloads:crate::downloads::Downloads::load(),recent:Default::default(),posters:Default::default(),dual:crate::tools_ui::Tools::dual(),tools:crate::tools_ui::Tools::default(),extensions:crate::extensions_ui::Extensions::default(),translation:crate::translation_ui::Translation::default(),library:crate::library_ui::Library::default(),close_confirm:false,mica_active:false,backdrop_state:None,media:Default::default(),result_media:Default::default(),search_generation:0,focus_search:true,search_running:false,search_provider:crate::search_ui::Provider::All,result_language:String::new(),settings:false,sidebar_collapsed:false,result_language_filter:String::new(),dark:prefs.theme!="Light",styled:false,searched:false,result_filter:String::new(),
+        Self {video:None,video_error:String::new(),downloads:crate::downloads::Downloads::load(),recent:Default::default(),posters:Default::default(),dual:crate::tools_ui::Tools::dual(),tools:crate::tools_ui::Tools::default(),extensions:crate::extensions_ui::Extensions::default(),translation:crate::translation_ui::Translation::default(),library:crate::library_ui::Library::default(),close_confirm:false,mica_active:false,backdrop_state:None,media:Default::default(),result_media:Default::default(),search_generation:0,focus_search:true,search_running:false,search_provider:crate::search_ui::Provider::All,result_language:String::new(),settings:false,sidebar_collapsed:false,result_language_filter:String::new(),dark:prefs.theme!="Light",styled:false,searched:false,result_filter:String::new(),
             settings_page:0,page:0,saved_key:key.clone(),saved_os_key:os_key.clone(),saved_ss_key:ss_key.clone(),ss_key,
             index:prefs.index.clone(),blob:prefs.blob.clone(),lang:crate::search_ui::normalized_languages(&prefs.language),prefs:prefs.clone(),saved_prefs:prefs.clone(),prefs_observed:prefs,prefs_changed_at:Instant::now(),
             key,os_key,title:String::new(),season:String::new(),episode:String::new(),
@@ -37,6 +39,36 @@ impl Default for App {
     }
 }
 impl App {
+    pub(crate) fn poll_search(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.search_pending else { return };
+        let result = match rx.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Disconnected) => Err("Search worker stopped. Try searching again.".into()),
+            Err(mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(100));
+                return;
+            }
+        };
+        self.search_pending = None;
+        self.search_running = false;
+        match result {
+            Ok(crate::workers::SearchOutput { rows, warning, video_pair }) => {
+                let found = format!("{} subtitles found", rows.len());
+                self.search_feedback = if warning.is_empty() {
+                    Feedback::Success(found)
+                } else {
+                    Feedback::Partial(format!("{found}. {warning}"))
+                };
+                self.results_view.reset(&rows);
+                if self.video.is_some() {
+                    self.results_view.for_video(video_pair);
+                }
+                self.results = rows;
+            }
+            Err(e) => self.search_feedback = Feedback::Error(e),
+        }
+    }
+
     fn persist(&mut self,force:bool,ctx:Option<&egui::Context>){
         self.prefs.language=self.lang.clone();self.prefs.index=self.index.clone();self.prefs.blob=self.blob.clone();
         if self.prefs!=self.prefs_observed{
@@ -114,23 +146,7 @@ impl eframe::App for App {
         if self.dark!=desired_dark{self.dark=desired_dark;self.styled=false;}
         if let Some(rect)=ctx.input(|i|i.viewport().inner_rect){let size=[rect.width(),rect.height()];if size[0]>0.0&&size[1]>0.0{self.prefs.window_size=size;}}
         self.persist(false,Some(ctx));
-        if let Some(rx)=&self.search_pending{
-            match rx.try_recv(){
-                Ok(result)=>{
-                    self.search_pending=None;self.search_running=false;
-                    match result{
-                        Ok((rows,warning))=>{
-                            
-                            self.search_feedback=if warning.is_empty(){Feedback::Success(format!("{} subtitles found",rows.len()))}else{Feedback::Partial(format!("{} subtitles found. {warning}",rows.len()))};
-                            self.results_view.reset(&rows);self.results=rows;
-                        }
-                        Err(e)=>{self.search_feedback=Feedback::Error(e);}
-                    }
-                }
-                Err(mpsc::TryRecvError::Disconnected)=>{self.search_pending=None;self.search_running=false;self.search_feedback=Feedback::Error("Search worker stopped. Try searching again.".into());}
-                Err(mpsc::TryRecvError::Empty)=>ctx.request_repaint_after(Duration::from_millis(100)),
-            }
-        }
+        self.poll_search(ctx);
         if let Some(rx)=&self.download_pending{
             match rx.try_recv(){
                 Ok(result)=>{

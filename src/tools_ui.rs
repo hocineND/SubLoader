@@ -3,6 +3,13 @@ use eframe::egui;
 use std::{path::PathBuf,io::{Read,Write},sync::mpsc::{self,Receiver}};
 use crate::{subtitle_text::{Cue,parse_srt,write_srt},subtitle_ops,subtitle_encoding::{self,Encoding},theme::surface};
 mod dual;
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum PairRequest {
+    #[default]
+    Manual,
+    Preview,
+    VideoMatch,
+}
 #[derive(Default)]
 pub(crate) struct Tools{
     pub(crate) gap_translation:Option<(PathBuf,bool)>,
@@ -11,7 +18,7 @@ pub(crate) struct Tools{
     comparisons:Vec<(PathBuf,usize,String)>,
     reference:Option<PathBuf>,
     rtl_marks:bool,
-    preview_pair:bool,
+    preview_pair:PairRequest,
     review:Option<Box<crate::dual_subtitles::Review>>,
     shifted:bool,
     stacked:bool,
@@ -31,7 +38,7 @@ fn save_new(path:&std::path::Path,bytes:&[u8])->std::io::Result<()>{
     if result.is_err(){let _=std::fs::remove_file(path);}
     result
 }
-enum Preview{Semantic(PathBuf,Encoding,Box<crate::dual_subtitles::Review>),Compared(Option<PathBuf>,Vec<(PathBuf,usize,String)>),Merged(Box<crate::dual_subtitles::Review>),Synced(Vec<Cue>,crate::subtitle_sync::Estimate),Validated(crate::subtitle_validate::Report),Cues(Vec<Cue>),Cleaned(Vec<Cue>,crate::subtitle_clean::Stats),Converted{original:String,encoding:Encoding,cues:Vec<Cue>}}
+enum Preview{Semantic(PathBuf,Encoding,Box<crate::dual_subtitles::Review>),Compared(Option<PathBuf>,Vec<(PathBuf,usize,String)>),Merged(Box<crate::dual_subtitles::Review>,PairRequest),Synced(Vec<Cue>,crate::subtitle_sync::Estimate),Validated(crate::subtitle_validate::Report),Cues(Vec<Cue>),Cleaned(Vec<Cue>,crate::subtitle_clean::Stats),Converted{original:String,encoding:Encoding,cues:Vec<Cue>}}
 pub(crate) fn read_text(path:&PathBuf,encoding:Encoding)->Result<(String,Encoding),String>{
     let mut bytes=Vec::new();
     std::fs::File::open(path).map_err(|e|e.to_string())?.take(4*1024*1024+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
@@ -82,18 +89,26 @@ impl Tools{
     pub(crate) fn load_downloads(&mut self,recent:&crate::recent_tracks::RecentTracks) -> bool {
         if !self.can_load_downloads() || recent.count()==0 {return false;}
         let (top,bottom)=recent.suggestion();
+        self.clear_preview();
         self.page=1;
         self.primary=top;
-        self.preview_pair=bottom.is_some();
+        if bottom.is_some() {self.preview_pair=PairRequest::Preview;}
         self.secondary=bottom;
         self.encoding=Encoding::Auto;
         self.secondary_encoding=Encoding::Auto;
         self.discard_confirm=false;
-        self.clear_preview();
+        true
+    }
+
+    pub(crate) fn load_video_pair(&mut self, recent:&crate::recent_tracks::RecentTracks) -> bool {
+        let (Some(top), Some(bottom)) = recent.suggestion() else { return false };
+        if top == bottom || !self.load_downloads(recent) { return false; }
+        self.preview_pair = PairRequest::VideoMatch;
         true
     }
 
     fn clear_preview(&mut self) {
+        self.preview_pair=PairRequest::Manual;
         self.output.clear();
         self.comparisons.clear();self.reference=None;self.review=None;
         self.shifted=false;
@@ -115,11 +130,7 @@ impl Tools{
                         self.review=Some(review);
                     }
                     Ok(Preview::Compared(reference,results))=>{self.reference=reference;self.comparisons=results;self.status.clear();}
-                    Ok(Preview::Merged(review))=>{
-                        self.review=Some(review);
-                        self.status.clear();
-                        self.reset_scroll=true;
-                    }
+                    Ok(Preview::Merged(review,request))=>self.accept_pair(review,request),
                     Ok(Preview::Validated(report))=>{self.status=format!("{} blocks · {} errors · {} warnings",report.cues,report.errors,report.warnings);self.validation=Some(report);}
                     Ok(Preview::Cues(cues))=>{self.status=format!("{} cues ready.",cues.len());self.output=cues;}
                     Ok(Preview::Cleaned(cues,stats))=>{self.status=format!("{} cues · {} trimmed · {} duplicates removed{}",cues.len(),stats.trimmed,stats.duplicates,if stats.reordered{" · sorted by start time"}else{""});self.output=cues;}

@@ -12,6 +12,7 @@ pub(crate) enum Selection {
     One(usize),
     Save(Vec<usize>),
     Dual([usize; 2]),
+    VideoPair([usize; 2]),
     Preview(usize),
     Translate(usize),
 }
@@ -66,6 +67,9 @@ pub(crate) struct ResultsView {
     sources: Vec<Provider>,
     source: Provider,
     suggested: Option<[usize; 2]>,
+    // A video with insufficient evidence must never fall back to a text-only pair.
+    video_search: bool,
+    video_pair: Option<[usize; 2]>,
 }
 fn name(sub: &Subtitle) -> &str {
     if sub.release_name.is_empty() {
@@ -78,6 +82,16 @@ fn provider(sub: &Subtitle) -> &'static str {
     Provider::for_subtitle(sub).label()
 }
 impl ResultsView {
+    pub(crate) fn for_video(&mut self, pair: Option<[usize; 2]>) {
+        self.video_search = true;
+        self.video_pair = pair;
+        self.dirty = true;
+    }
+
+    pub(crate) fn is_video_pair(&self, pair: [usize; 2]) -> bool {
+        self.video_pair == Some(pair) && self.suggested == Some(pair)
+    }
+
     pub fn has_selection(&self) -> bool {
         !self.checked.is_empty()
     }
@@ -239,8 +253,12 @@ impl ResultsView {
             })
             .map(|(i, _)| i)
             .collect();
-        self.suggested = crate::pairing::suggested(subs, &matching)
-            .filter(|pair| pair.iter().all(|&i| !subs[i].rank_conflict));
+        self.suggested = if self.video_search {
+            self.video_pair.filter(|pair| pair.iter().all(|i| matching.contains(i)))
+        } else {
+            crate::pairing::suggested(subs, &matching)
+                .filter(|pair| pair.iter().all(|&i| !subs[i].rank_conflict))
+        };
         self.visible = matching.len();
         self.rows.clear();
         let mut seasons: BTreeMap<u32, BTreeMap<Group, Vec<usize>>> = BTreeMap::new();
@@ -422,11 +440,18 @@ impl ResultsView {
                             let ready=!busy&&missing.iter().all(|&i|download_ready(&subs[i]));
                             if crate::icons::primary(ui,crate::icons::Icon::Merge,label,ready,0.)
                             .on_hover_text(format!("{} downloads\n{}\n{}",missing.len(),name(&subs[a]),name(&subs[b])))
-                            .clicked(){selected=Some(Selection::Dual([a,b]));}
-                            ui.add(
-                                egui::Label::new(egui::RichText::new("Release match · Timing unchecked").weak())
-                                    .extend(),
-                            );
+                            .clicked(){
+                                selected=Some(if self.video_search {
+                                    Selection::VideoPair([a,b])
+                                } else {
+                                    Selection::Dual([a,b])
+                                });
+                            }
+                            ui.weak(if self.video_search {
+                                "Video release match · Check timing in preview"
+                            } else {
+                                "Release match · Timing unchecked"
+                            });
                         });
                     }
                 }
@@ -438,6 +463,9 @@ impl ResultsView {
                 ui.ctx().request_discard("Anchor result actions after wrapping");
             }
             reserve = measured + 8.;
+        }
+        if self.video_search && self.video_pair.is_none() && !selection && self.visible > 0 {
+            ui.weak("No unique video pair. Choose two languages or select matching releases manually.");
         }
         if self.visible == subs.len() {
             ui.label(if self.visible == 1 {
@@ -679,6 +707,35 @@ mod tests {
         assert!(v.selected_group.is_none());
         v.rebuild(&subs, "", "", false, "", "");
         assert!(matches!(v.rows.as_slice(), [Row::Subtitle(1, 0)]));
+    }
+
+    #[test]
+    fn video_filters_never_substitute_a_different_pair() {
+        let mut rows = vec![];
+        for name in ["Film.2025.1080p.WEB-DL-Atlas", "Film.2025.Extended.1080p.WEB-DL-Atlas"] {
+            for lang in ["DE", "AR"] {
+                let mut row = sub(name, lang);
+                row.os_id = Some(rows.len() as u64 + 1);
+                row.media = crate::model::Media::Movie;
+                rows.push(row);
+            }
+        }
+        let mut view = ResultsView::default();
+        view.reset(&rows);
+        view.for_video(Some([0,1]));
+        view.rebuild(&rows, "", "", false, "", "");
+        assert!(view.is_video_pair([0,1]));
+        view.rebuild(&rows, "extended", "", false, "", "");
+        assert_eq!(view.suggested, None);
+        view.rebuild(&rows, "", "DE", false, "", "");
+        assert_eq!(view.suggested, None);
+        view.for_video(None);
+        view.rebuild(&rows, "extended", "", false, "", "");
+        assert_eq!(view.suggested, None);
+        view.reset(&rows);
+        view.rebuild(&rows, "extended", "", false, "", "");
+        assert_eq!(view.suggested, Some([2,3]));
+        assert!(!view.is_video_pair([2,3]));
     }
 
     #[test]

@@ -44,4 +44,23 @@ Name: "{autoprograms}\SubLoader"; Filename: "{app}\subloader.exe"
 Name: "{autodesktop}\SubLoader"; Filename: "{app}\subloader.exe"; Tasks: desktopicon
 [Run]
 Filename: "{app}\subloader.exe"; Description: "Launch SubLoader"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\subloader.exe"; WorkingDir: "{app}"; Flags: nowait skipifnotsilent runasoriginaluser; Check: RestartAfterUpdate
 ; Do not remove %APPDATA%\SubLoader, credentials, downloaded subtitles or user databases.
+
+[Code]
+var
+  UpdatingExistingCopy: Boolean;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  { Record this before copying files. A fresh silent installation must stay closed. }
+  UpdatingExistingCopy := WizardSilent and
+    (ExpandConstant('{param:SUBLOADERUPDATE|0}') = '1') and
+    FileExists(ExpandConstant('{app}\subloader.exe'));
+  Result := '';
+end;
+
+function RestartAfterUpdate: Boolean;
+begin
+  Result := UpdatingExistingCopy;
+end;

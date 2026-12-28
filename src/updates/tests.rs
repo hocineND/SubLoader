@@ -193,9 +193,9 @@ fn a_failed_source_does_not_hide_other_updates_or_report_current() {
 fn no_background_checks_without_consent_or_when_preferences_change_mid_session() {
     let mut updater = Updater::default();
     let ctx = egui::Context::default();
-    updater.on_launch(&ctx, false, Channel::Stable);
+    updater.schedule(&ctx, false, false, Channel::Stable);
     assert!(updater.startup_handled && updater.pending.is_none());
-    updater.on_launch(&ctx, true, Channel::Development);
+    updater.schedule(&ctx, true, false, Channel::Development);
     assert!(updater.pending.is_none());
 }
 
@@ -216,4 +216,91 @@ fn switching_channel_clears_the_build_notice_and_downloads() {
     assert!(updater.notice && updater.build.is_some() && updater.available.is_some());
     updater.clear_check();
     assert!(!updater.notice && updater.build.is_none() && updater.available.is_none());
+}
+
+#[test]
+fn only_automatic_mode_starts_a_verified_download() {
+    let candidate = || release("v1.1.0", false).candidate();
+    let mut updater = Updater::default();
+    let published = || Report { available: candidate(), ..Default::default() };
+    assert!(updater.checked(published()).is_none());
+    assert!(updater.notice);
+    updater.automatic = true;
+    assert!(matches!(updater.checked(published()), Some(Package::Release(_, tag)) if tag=="v1.1.0"));
+    assert!(updater.checked(Report::default()).is_none());
+
+    let dev = |build| Report { build: Some(build), ..Default::default() };
+    let mut build = package(47);
+    assert!(updater.checked(dev(package(47))).is_none());
+    build.artifact.digest = candidate().unwrap().installer.digest;
+    build.artifact.size = MAX_BYTES + 1;
+    assert!(updater.checked(dev(build)).is_none());
+    let mut build = package(48);
+    build.artifact.digest = candidate().unwrap().installer.digest;
+    let both = Report { available: candidate(), ..dev(build) };
+    assert!(matches!(updater.checked(both), Some(Package::Test(_, 48, _))));
+    updater.pause();
+    assert!(updater.checked(published()).is_none());
+}
+
+#[test]
+fn countdown_requires_thirty_visible_idle_seconds() {
+    let mut countdown = Countdown::default();
+    let start = Instant::now();
+    let at = |s| start + Duration::from_secs(s);
+    assert_eq!(countdown.tick(start, true), Some(30));
+    assert_eq!(countdown.tick(at(1), true), Some(29));
+    assert_eq!(countdown.tick(at(2), false), None);
+    assert_eq!(countdown.tick(at(4), true), Some(30));
+    assert_eq!(countdown.tick(at(5), true), Some(29));
+    assert_eq!(countdown.tick(at(100), true), Some(30));
+    for second in 1..=30 {
+        assert_eq!(countdown.tick(at(100+second), true), Some(30-second));
+    }
+}
+
+fn queued_installer(label: &str) -> (Updater, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("subloader-queued-{label}-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join(SETUP);
+    let asset = release("v1.0.1", false).candidate().unwrap().installer;
+    download::save(DATA, &asset, &path, &Progress::default()).unwrap();
+    let (tx, rx) = mpsc::channel();
+    tx.send(Ok(Job::Saved(install::Ready { path: path.clone(), asset }))).ok().unwrap();
+    let mut updater = Updater::default();
+    updater.automatic = true;
+    updater.next_check = Some(Instant::now() + INTERVAL);
+    updater.pending = Some(rx);
+    updater.transfer = Some((Arc::new(Progress::default()), DATA.len() as u64));
+    (updater, path)
+}
+
+#[test]
+fn late_cancel_discards_a_queued_success_instead_of_launching() {
+    let (mut updater, path) = queued_installer("cancel");
+    updater.cancel();
+    updater.poll(&egui::Context::default());
+    assert!(updater.ready.is_none() && updater.pending.is_none());
+    assert!(!updater.automatic && updater.next_check.is_none());
+    assert!(!path.exists());
+}
+
+#[test]
+fn busy_and_postponed_updates_cannot_install() {
+    let (mut updater, path) = queued_installer("later");
+    let ctx = egui::Context::default();
+    updater.poll(&ctx);
+    assert!(updater.ready.is_some() && updater.automatic);
+    updater.install_blocked = true;
+    updater.install(&ctx, true);
+    assert!(updater.ready.is_some());
+    updater.install_blocked = false;
+    updater.countdown.tick(Instant::now(), true);
+    updater.prompt(&ctx, true);
+    assert!(updater.countdown.last.is_none());
+    updater.pause();
+    updater.install(&ctx, true);
+    assert!(updater.ready.is_some() && updater.next_check.is_none());
+    updater.clear_check();
+    assert!(updater.ready.is_none() && !path.exists());
 }

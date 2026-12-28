@@ -1,4 +1,4 @@
-//! Release and opt-in test build discovery. Downloads require explicit user action.
+//! Manual and opt-in automatic updates for stable releases and development builds.
 mod builds;
 mod download;
 mod install;
@@ -15,7 +15,7 @@ use std::{
         mpsc::{self, Receiver},
         Arc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const PROJECT: &str = "https://github.com/hocineND/SubLoader";
@@ -160,7 +160,9 @@ fn metadata<T: serde::de::DeserializeOwned>(
     path: &str,
 ) -> Result<T, String> {
     let response = client
-        .get(format!("https://api.github.com/repos/hocineND/SubLoader/{path}"))
+        .get(format!(
+            "https://api.github.com/repos/hocineND/SubLoader/{path}"
+        ))
         .header("Accept", "application/vnd.github+json")
         .send()
         .map_err(|_| "GitHub update request failed")?;
@@ -214,7 +216,8 @@ fn report(
         }
         Ok(Outcome::NoCompatibleRelease) if channel == Channel::Stable => {
             result.message =
-                "No compatible stable release. Select Development to check for Windows test builds.".into()
+                "No compatible stable release. Select Development to check for Windows test builds."
+                    .into()
         }
         Err(e) => {
             result.error = true;
@@ -282,12 +285,68 @@ struct Progress {
     bytes: AtomicU64,
 }
 
+const INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+const GRACE: Duration = Duration::from_secs(30);
+
+enum Package {
+    Test(Asset, u64, String),
+    Release(Asset, String),
+}
+
+impl Package {
+    fn asset(&self) -> &Asset {
+        match self {
+            Self::Test(asset, ..) | Self::Release(asset, _) => asset,
+        }
+    }
+
+    fn fetch(self, progress: &Progress) -> Result<Job, String> {
+        match self {
+            Self::Test(asset, run, sha) => install::test_build(asset, run, sha, progress),
+            Self::Release(asset, tag) => install::release(asset, tag, progress),
+        }
+        .map(Job::Saved)
+    }
+}
+
+// Do not consume the grace period while the window is hidden or the machine sleeps.
+#[derive(Default)]
+struct Countdown {
+    last: Option<Instant>,
+    elapsed: Duration,
+}
+
+impl Countdown {
+    fn tick(&mut self, now: Instant, visible: bool) -> Option<u64> {
+        if !visible {
+            *self = Self::default();
+            return None;
+        }
+        if let Some(last) = self.last.replace(now) {
+            let delta = now.saturating_duration_since(last);
+            if delta > Duration::from_secs(3) {
+                self.elapsed = Duration::ZERO;
+            } else {
+                self.elapsed += delta;
+            }
+        }
+        Some(GRACE.as_secs().saturating_sub(self.elapsed.as_secs()))
+    }
+}
+
+fn supports_automatic() -> bool {
+    cfg!(windows) && installed_run() > 0 && env!("SUBLOADER_BUILD_SHA") != "unknown"
+}
+
 #[derive(Default)]
 pub(crate) struct Updater {
     pending: Option<Receiver<Result<Job, String>>>,
     available: Option<Candidate>,
     build: Option<builds::Build>,
     startup_handled: bool,
+    automatic: bool,
+    countdown: Countdown,
+    next_check: Option<Instant>,
     notice: bool,
     transfer: Option<(Arc<Progress>, u64)>,
     message: String,
@@ -298,7 +357,11 @@ pub(crate) struct Updater {
 }
 
 impl Updater {
-    fn start(&mut self, ctx: &egui::Context, job: impl FnOnce() -> Result<Job, String> + Send + 'static) {
+    fn start(
+        &mut self,
+        ctx: &egui::Context,
+        job: impl FnOnce() -> Result<Job, String> + Send + 'static,
+    ) {
         let wake = ctx.clone();
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
@@ -309,8 +372,17 @@ impl Updater {
         });
     }
 
+    fn pause(&mut self) {
+        self.automatic = false;
+        self.next_check = None;
+        self.countdown = Countdown::default();
+    }
+
     fn clear_check(&mut self) {
-        self.ready = None;
+        self.pause();
+        if let Some(ready) = self.ready.take() {
+            ready.discard();
+        }
         self.available = None;
         self.build = None;
         self.notice = false;
@@ -318,36 +390,102 @@ impl Updater {
         self.error = false;
     }
 
-    fn check_now(&mut self, ctx: &egui::Context, channel: Channel) {
+    fn check_now(&mut self, ctx: &egui::Context, channel: Channel, automatic: bool) {
         if self.pending.is_some() {
             return;
         }
         self.clear_check();
+        self.automatic = automatic && supports_automatic();
+        if self.automatic {
+            self.next_check = Some(Instant::now() + INTERVAL);
+        }
         self.message = "Checking GitHub…".into();
         self.start(ctx, move || check(channel));
     }
 
-    pub(crate) fn on_launch(&mut self, ctx: &egui::Context, enabled: bool, channel: Channel) {
-        if !std::mem::replace(&mut self.startup_handled, true) && enabled {
-            self.check_now(ctx, channel);
+    pub(crate) fn schedule(
+        &mut self,
+        ctx: &egui::Context,
+        notify: bool,
+        automatic: bool,
+        channel: Channel,
+    ) {
+        let first = !std::mem::replace(&mut self.startup_handled, true);
+        let automatic = automatic && supports_automatic();
+        if first && (notify || automatic) {
+            self.check_now(ctx, channel, automatic);
+        }
+        if automatic && self.pending.is_none() && self.ready.is_none() {
+            if let Some(due) = self.next_check {
+                let left = due.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    self.check_now(ctx, channel, true);
+                } else {
+                    ctx.request_repaint_after(left);
+                }
+            }
         }
     }
 
-    // Only the user can navigate away from the active workspace.
+    fn package(&self) -> Option<Package> {
+        let package = if let Some(build) = &self.build {
+            Package::Test(build.artifact.clone(), build.run, build.sha.clone())
+        } else {
+            let release = self.available.as_ref()?;
+            Package::Release(release.installer.clone(), release.tag.clone())
+        };
+        let asset = package.asset();
+        asset.checksum()?;
+        (asset.id > 0 && (1..=MAX_BYTES).contains(&asset.size)).then_some(package)
+    }
+
+    fn download(&mut self, ctx: &egui::Context, package: Package) {
+        let progress = Arc::new(Progress::default());
+        self.transfer = Some((progress.clone(), package.asset().size));
+        self.message = "Downloading update…".into();
+        self.start(ctx, move || package.fetch(&progress));
+    }
+
+    fn cancel(&mut self) {
+        self.pause();
+        if let Some((progress, _)) = &self.transfer {
+            progress.cancel.store(true, Ordering::Release);
+            self.message = "Cancelling after the current network read…".into();
+        }
+    }
+
     pub(crate) fn show_notice(&mut self, ui: &mut egui::Ui) -> bool {
-        if !self.notice {
+        if !self.notice && self.transfer.is_none() {
             return false;
         }
         let mut open = false;
         ui.horizontal_wrapped(|ui| {
-            let text = if self.available.is_some() {
-                "Update available"
+            if let Some((progress, size)) = &self.transfer {
+                let bytes = progress.bytes.load(Ordering::Relaxed);
+                ui.strong(format!("Downloading update · {}%", bytes * 100 / size));
+                if ui
+                    .add_enabled(
+                        !progress.cancel.load(Ordering::Acquire),
+                        egui::Button::new("Cancel"),
+                    )
+                    .clicked()
+                {
+                    self.cancel();
+                }
             } else {
-                "New Windows test build"
-            };
-            ui.strong(text);
+                ui.strong(if self.error {
+                    "Update needs attention"
+                } else if self.ready.is_some() {
+                    "Update ready"
+                } else {
+                    "Update available"
+                });
+                if ui.button("Dismiss").clicked() {
+                    self.notice = false;
+                }
+            }
             open = ui.link("Review").clicked();
-            if ui.button("Dismiss").clicked() || open {
+            if open {
                 self.notice = false;
             }
         });
@@ -368,12 +506,16 @@ impl Updater {
         let Some(rx) = &self.pending else { return };
         let result = match rx.try_recv() {
             Ok(result) => result,
-            Err(mpsc::TryRecvError::Disconnected) => Err("Update worker stopped. Try again.".into()),
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Err("Update worker stopped. Try again.".into())
+            }
             Err(mpsc::TryRecvError::Empty) => {
                 if self.exit_after_cancel {
                     let dialog = egui::Modal::new(egui::Id::new("cancel_update")).show(ctx, |ui| {
                         ui.heading("Cancelling update download");
-                        ui.label("Waiting for the current network request to finish before closing.");
+                        ui.label(
+                            "Waiting for the current network request to finish before closing.",
+                        );
                         if ui.button("Keep SubLoader open").clicked() {
                             ui.close();
                         }
@@ -387,31 +529,124 @@ impl Updater {
             }
         };
         self.pending = None;
-        self.transfer = None;
+        let cancelled = self
+            .transfer
+            .take()
+            .is_some_and(|(p, _)| p.cancel.load(Ordering::Acquire));
         if std::mem::take(&mut self.exit_after_cancel) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        self.error = result.is_err();
-        self.message = match result {
+        if cancelled {
+            // Cancellation can race with the final verification or a queued success.
+            if let Ok(Job::Saved(ready)) = result {
+                ready.discard();
+            }
+            self.pause();
+            self.notice = false;
+            self.message = "Download cancelled.".into();
+            return;
+        }
+        match result {
             Ok(Job::Checked(result)) => {
-                self.available = result.available;
-                self.build = result.build;
-                self.error = result.error;
-                self.notice = self.available.is_some()
-                    || (self.build.is_some()
-                        && installed_run() > 0
-                        && env!("SUBLOADER_BUILD_SHA") != "unknown");
-                result.message
+                if let Some(package) = self.checked(result) {
+                    self.download(ctx, package);
+                }
             }
             Ok(Job::Saved(ready)) => {
                 self.ready = Some(ready);
-                "Installer verified. Ready to install.".into()
+                self.notice = true;
+                self.message = "Installer verified. Ready to install.".into();
             }
-            Err(message) => message,
-        };
+            Err(message) => {
+                self.error = true;
+                self.notice = self.automatic;
+                self.message = message;
+            }
+        }
+        ctx.request_repaint();
     }
 
-    pub(crate) fn show(&mut self, ui: &mut egui::Ui, channel: &mut Channel, on_startup: &mut bool) {
+    fn checked(&mut self, result: Report) -> Option<Package> {
+        self.available = result.available;
+        self.build = result.build;
+        self.error = result.error;
+        self.message = result.message;
+        self.notice = self.available.is_some()
+            || (self.build.is_some()
+                && installed_run() > 0
+                && env!("SUBLOADER_BUILD_SHA") != "unknown")
+            || (self.automatic && self.error);
+        self.automatic.then(|| self.package()).flatten()
+    }
+
+    fn install(&mut self, ctx: &egui::Context, automatic: bool) {
+        if self.install_blocked || (automatic && !self.automatic) {
+            return;
+        }
+        let Some(ready) = self.ready.take() else {
+            return;
+        };
+        self.pause();
+        match ready.launch(automatic) {
+            Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Err(e) => {
+                self.error = true;
+                self.notice = true;
+                self.message = e;
+                ready.discard();
+            }
+        }
+    }
+
+    pub(crate) fn prompt(&mut self, ctx: &egui::Context, hold: bool) {
+        if !self.automatic || self.ready.is_none() {
+            return;
+        }
+        let visible = !hold
+            && !self.install_blocked
+            && ctx.input(|i| {
+                i.focused && i.viewport().minimized != Some(true) && !i.viewport().close_requested()
+            });
+        let Some(seconds) = self.countdown.tick(Instant::now(), visible) else {
+            return;
+        };
+        let mut now = false;
+        let mut later = false;
+        let modal = egui::Modal::new(egui::Id::new("automatic_update")).show(ctx, |ui| {
+            ui.set_max_width(360.);
+            ui.heading(format!("SubLoader will restart in {seconds} s"));
+            if let Some(build) = &self.build {
+                ui.label(format!(
+                    "Windows test build #{} · {}",
+                    build.number,
+                    &build.sha[..12]
+                ));
+            } else if let Some(release) = &self.available {
+                ui.label(format!("Version {}", release.tag));
+            }
+            ui.label("The download is verified. Windows may ask about the unsigned installer.");
+            ui.horizontal_wrapped(|ui| {
+                now = ui.button("Install now").clicked();
+                later = ui.button("Later").clicked();
+            });
+        });
+        if later || modal.should_close() {
+            self.pause();
+            self.message = "Postponed until next launch. You can install manually now.".into();
+        } else if now || seconds == 0 {
+            self.install(ctx, true);
+        } else {
+            ctx.request_repaint_after(Duration::from_secs(1));
+        }
+    }
+
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        channel: &mut Channel,
+        on_startup: &mut bool,
+        automatic: &mut bool,
+    ) {
         self.notice = false;
         ui.heading("Software updates");
         let sha = env!("SUBLOADER_BUILD_SHA");
@@ -421,6 +656,7 @@ impl Updater {
         } else {
             ui.weak("Local build · Unknown commit");
         }
+        let mut changed = false;
         ui.add_enabled_ui(self.pending.is_none(), |ui| {
             let old = *channel;
             ui.horizontal_wrapped(|ui| {
@@ -428,104 +664,100 @@ impl Updater {
                 ui.radio_value(channel, Channel::Development, "Development");
             });
             if old != *channel {
+                changed = *automatic;
+                *automatic = false;
                 self.clear_check();
             }
             ui.weak(match channel {
                 Channel::Stable => "Published stable releases only.",
-                Channel::Development => "Prereleases and Windows test builds from the dev branch.",
+                Channel::Development => {
+                    "Prereleases and Windows test builds from the dev branch via nightly.link."
+                }
             });
-            ui.checkbox(on_startup, "Check GitHub at startup");
-            if ui
-                .add(icons::button(ui, Icon::ArrowSync, "Check for updates"))
-                .clicked()
-            {
-                self.check_now(ui.ctx(), *channel);
-            }
         });
-        if let Some(build) = &self.build {
-            let kind = if installed_run() == 0 || sha == "unknown" {
-                "Latest"
+        if changed {
+            self.message = "Enable automatic updates again to use the new channel.".into();
+        }
+        let supported = supports_automatic();
+        let toggle = ui.add_enabled(
+            supported && (*automatic || self.pending.is_none()),
+            egui::Checkbox::new(automatic, "Automatic updates"),
+        );
+        if toggle.changed() {
+            if *automatic {
+                self.check_now(ui.ctx(), *channel, true);
             } else {
-                "New"
-            };
+                self.cancel();
+            }
+        }
+        if supported {
+            ui.weak("Check now, at startup and every 6 hours. Automatically download, verify and install unsigned updates. SubLoader reopens after setup. You have 30 seconds to postpone.");
+        } else {
+            ui.weak("Automatic updates require a Windows build with a known GitHub run.");
+        }
+        if !*automatic || !supported {
+            ui.checkbox(on_startup, "Check GitHub at startup");
+        }
+        if ui
+            .add_enabled(
+                self.pending.is_none(),
+                icons::button(ui, Icon::ArrowSync, "Check for updates"),
+            )
+            .clicked()
+        {
+            self.check_now(ui.ctx(), *channel, *automatic);
+        }
+        if let Some(build) = &self.build {
             ui.strong(format!(
-                "{kind} Windows test build #{} · {}",
+                "Windows test build #{} · {}",
                 build.number,
                 &build.sha[..12]
             ))
             .on_hover_text(&build.sha);
-            ui.weak("Unsigned test build via nightly.link. The archive is verified against GitHub.");
-            let asset = &build.artifact;
-            if asset.checksum().is_none() {
-                ui.label("Missing GitHub checksum. This build cannot be installed.");
-            } else if self.ready.is_none()
-                && ui
-                    .add_enabled(
-                        self.pending.is_none(),
-                        icons::button(
-                            ui,
-                            Icon::ArrowDownload,
-                            &format!("Download update · {:.1} MiB", asset.size as f64 / 1048576.),
-                        ),
-                    )
-                    .clicked()
-            {
-                let (package, run, sha) = (asset.clone(), build.run, build.sha.clone());
-                let progress = Arc::new(Progress::default());
-                self.transfer = Some((progress.clone(), package.size));
-                self.message = "Downloading Windows test build…".into();
-                self.start(ui.ctx(), move || {
-                    install::test_build(package, run, sha, &progress).map(Job::Saved)
-                });
-            }
         } else if let Some(release) = &self.available {
             ui.strong(format!("Available · {}", release.tag));
-            ui.hyperlink_to("Release notes", format!("{PROJECT}/releases/tag/{}", release.tag));
-            let asset = &release.installer;
-            if self.ready.is_none()
-                && ui
-                    .add_enabled(
-                        self.pending.is_none(),
-                        icons::button(
-                            ui,
-                            Icon::ArrowDownload,
-                            &format!("Download update · {:.1} MiB", asset.size as f64 / 1048576.),
-                        ),
-                    )
+            ui.hyperlink_to(
+                "Release notes",
+                format!("{PROJECT}/releases/tag/{}", release.tag),
+            );
+        }
+        if self.ready.is_none() && self.pending.is_none() {
+            if let Some(package) = self.package() {
+                let size = package.asset().size as f64 / 1048576.;
+                if ui
+                    .add(icons::button(
+                        ui,
+                        Icon::ArrowDownload,
+                        &format!("Download update · {size:.1} MiB"),
+                    ))
                     .clicked()
-            {
-                let (asset, tag) = (asset.clone(), release.tag.clone());
-                let progress = Arc::new(Progress::default());
-                self.transfer = Some((progress.clone(), asset.size));
-                self.message = "Downloading installer…".into();
-                self.start(ui.ctx(), move || {
-                    install::release(asset, tag, &progress).map(Job::Saved)
-                });
+                {
+                    self.download(ui.ctx(), package);
+                }
+            } else if self.build.is_some() {
+                ui.label("The GitHub checksum or package size is missing or invalid. Installation is blocked.");
             }
         }
-        if let Some(ready) = &self.ready {
-            ui.label(
-                "Setup will close SubLoader. Leave Launch SubLoader checked to reopen after installation.",
-            );
+        if self.ready.is_some() {
             if self.install_blocked {
                 ui.weak("Save edits and finish active tasks before installing.");
+            } else if self.automatic {
+                ui.weak("Automatic restart waits for active work and open previews. You can install manually after saving.");
+            } else {
+                ui.weak("Leave Launch SubLoader checked to reopen after setup.");
             }
             if ui
                 .add_enabled(!self.install_blocked, egui::Button::new("Install update…"))
                 .clicked()
             {
-                let confirm=rfd::MessageDialog::new().set_title("Install SubLoader update?")
+                let confirm = rfd::MessageDialog::new()
+                    .set_title("Install SubLoader update?")
                     .set_description("Start the unsigned Windows installer and close SubLoader? Save any previews you want to keep first. Follow Windows security prompts.")
                     .set_buttons(rfd::MessageButtons::YesNo).show();
                 if confirm == rfd::MessageDialogResult::Yes {
-                    match ready.launch() {
-                        Ok(()) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
-                        Err(e) => {
-                            self.error = true;
-                            self.message = e;
-                            self.ready = None;
-                        }
-                    }
+                    self.install(ui.ctx(), false);
+                } else {
+                    self.pause();
                 }
             }
         }
@@ -544,8 +776,7 @@ impl Updater {
                 )
                 .clicked()
             {
-                progress.cancel.store(true, Ordering::Release);
-                self.message = "Cancelling after the current network read…".into();
+                self.cancel();
             }
         } else if self.pending.is_some() {
             ui.spinner();
@@ -564,8 +795,9 @@ impl Updater {
 
 impl Drop for Updater {
     fn drop(&mut self) {
-        if let Some((progress, _)) = &self.transfer {
-            progress.cancel.store(true, Ordering::Release);
+        self.cancel();
+        if let Some(ready) = self.ready.take() {
+            ready.discard();
         }
     }
 }

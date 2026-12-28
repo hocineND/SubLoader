@@ -109,7 +109,7 @@ pub(super) fn show(app:&mut App,ui:&mut egui::Ui,busy:bool){
                     _ => {
                         about_header(ui);
                         surface(ui, |ui| app.updater.show(ui, &mut app.prefs.update_channel,
-                            &mut app.prefs.check_updates_on_startup));
+                            &mut app.prefs.check_updates_on_startup, &mut app.prefs.automatic_updates));
                         surface(ui, |ui| {
                             ui.label("Native Rust · Fluent-egui · SQLite · GPL-3.0");
                             ui.hyperlink_to("Source code","https://github.com/hocineND/SubLoader");

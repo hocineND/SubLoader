@@ -7,11 +7,11 @@ pub struct Preferences {
     pub theme:String, pub mica_alt:bool, pub compact:bool, pub touch:bool, pub language:String, pub group_results:bool,
     pub index:Option<PathBuf>, pub blob:Option<PathBuf>, pub destination:Option<PathBuf>,
     pub extract_archives:bool, pub update_channel:crate::updates::Channel,
-    pub check_updates_on_startup:bool,
+    pub check_updates_on_startup:bool, pub automatic_updates:bool,
     pub poster_search:bool, pub online:bool, pub window_size:[f32;2],
 }
 impl Default for Preferences {
-    fn default()->Self {Self{local_folder:None,theme:"System".into(),mica_alt:false,compact:false,touch:false,language:"DE".into(),group_results:true,index:None,blob:None,destination:None,extract_archives:true,update_channel:crate::updates::Channel::Stable,check_updates_on_startup:false,poster_search:true,online:false,window_size:[900.0,690.0]}}
+    fn default()->Self {Self{local_folder:None,theme:"System".into(),mica_alt:false,compact:false,touch:false,language:"DE".into(),group_results:true,index:None,blob:None,destination:None,extract_archives:true,update_channel:crate::updates::Channel::Stable,check_updates_on_startup:false,automatic_updates:false,poster_search:true,online:false,window_size:[900.0,690.0]}}
 }
 fn config_path(name:&str)->Result<PathBuf,String>{
     let base=std::env::var_os("APPDATA").or_else(||std::env::var_os("XDG_CONFIG_HOME")).map(PathBuf::from).or_else(||std::env::var_os("HOME").map(|p|PathBuf::from(p).join(".config"))).ok_or("No local configuration directory")?;
@@ -58,7 +58,10 @@ mod tests{
         let mut prefs: super::Preferences = serde_json::from_str(r#"{"update_channel":"Development"}"#).unwrap();
         assert!(!prefs.check_updates_on_startup);
         assert_eq!(super::Preferences::default().update_channel, crate::updates::Channel::Stable);
-        prefs.check_updates_on_startup = true;
+        assert!(!prefs.automatic_updates);
+        let old: super::Preferences = serde_json::from_str(r#"{"check_updates_on_startup":true}"#).unwrap();
+        assert!(old.check_updates_on_startup && !old.automatic_updates);
+        prefs.automatic_updates = true;
         let saved = serde_json::to_string(&prefs).unwrap();
         assert_eq!(serde_json::from_str::<super::Preferences>(&saved).unwrap(), prefs);
     }

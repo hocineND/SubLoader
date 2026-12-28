@@ -10,6 +10,9 @@ pub(crate) struct Extensions{
     url:String,download_cancel:Option<crate::extension_worker::Cancel>,download_progress:std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 impl Extensions{
+    pub(crate) fn busy(&self)->bool {
+        self.pending.is_some() || self.test.is_some() || self.package_job.is_some()
+    }
     fn refresh(&mut self,ctx:&egui::Context){
         let (tx,rx)=mpsc::channel();self.pending=Some(rx);self.status="Scanning local extensions…".into();
         let ctx=ctx.clone();std::thread::spawn(move||{

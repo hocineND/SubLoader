@@ -144,6 +144,9 @@ impl Translation {
         self.encoding = Encoding::Auto;
         true
     }
+    pub(crate) fn has_preview(&self) -> bool {
+        !self.output.is_empty()
+    }
     pub(crate) fn active(&self) -> bool {
         self.pending.is_some() || self.model_job.is_some()
     }

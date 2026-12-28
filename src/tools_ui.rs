@@ -80,6 +80,9 @@ fn picker(ui:&mut egui::Ui,label:&str,path:&mut Option<PathBuf>,all_formats:bool
 impl Tools{
     pub(crate) fn dual()->Self {Self{page:1,rtl_marks:true,..Default::default()}}
 
+    pub(crate) fn has_preview(&self)->bool {
+        self.review.is_some() || !self.output.is_empty() || self.converted.is_some()
+    }
     pub(crate) fn has_unsaved_edits(&self)->bool{self.editor.has_edits()}
     pub(crate) fn discard_edits(&mut self){self.editor.reset();self.output.clear();self.discard_confirm=false;self.status="Edits discarded. Reload the source file.".into();}
     pub(crate) fn can_load_downloads(&self) -> bool {

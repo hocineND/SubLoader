@@ -63,4 +63,4 @@ Open **Tools** with Ctrl+3. Use **Dual subtitles** with Ctrl+7 for a two-languag
 | Downloads | Extract archives, choose a default folder or ask every time. |
 | Offline library | Review or change the index and archive paths used by Library. |
 | Advanced | Read privacy and network information. |
-| About | Select Stable or Development and check for updates. Enable **Check GitHub at startup** for a launch notice. [Review test builds or download a published release](update-distribution.md). |
+| About | Choose Stable or Development. **Check for updates** checks now. **Check GitHub at startup** offers a launch notice. **Automatic updates** downloads, verifies, installs and reopens the app. **Later** postpones installation for this session. [Update guide](update-distribution.md). |

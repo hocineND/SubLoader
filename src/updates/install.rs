@@ -1,4 +1,4 @@
-//! Only a user-confirmed, verified installer can reach Windows ShellExecute.
+//! Verify the installer again immediately before requesting a Windows launch.
 use super::{download, Asset, Progress, MAX_BYTES, SETUP, USER_AGENT};
 use sha2::{Digest, Sha256};
 use std::{io::Read, path::PathBuf, time::Duration};
@@ -128,6 +128,9 @@ pub(super) fn test_build(
         .and_then(|f| extract(f, run, &sha, &Progress::default(), dir.join(SETUP)));
     let _ = std::fs::remove_file(archive);
     if progress.cancel.load(std::sync::atomic::Ordering::Acquire) {
+        if let Ok(ready) = result {
+            ready.discard();
+        }
         return Err("Download cancelled.".into());
     }
     result
@@ -144,7 +147,8 @@ fn verified_file(path: &std::path::Path, asset: &Asset) -> Result<std::fs::File,
     }
     let mut file = options.open(path).map_err(|e| e.to_string())?;
     let mut hash = Sha256::new();
-    let size = std::io::copy(&mut (&mut file).take(MAX_BYTES + 1), &mut hash).map_err(|e| e.to_string())?;
+    let size = std::io::copy(&mut (&mut file).take(MAX_BYTES + 1), &mut hash)
+        .map_err(|e| e.to_string())?;
     if size != asset.size
         || !format!("{:x}", hash.finalize())
             .eq_ignore_ascii_case(asset.checksum().ok_or("Missing checksum")?)
@@ -161,7 +165,21 @@ impl Ready {
         }
         verified_file(&self.path, &self.asset)
     }
-    pub(super) fn launch(&self) -> Result<(), String> {
+    pub(super) fn discard(self) {
+        // Remove only the unchanged file that this transfer staged.
+        if self.verified().is_err() {
+            return;
+        }
+        if std::fs::remove_file(&self.path).is_ok() {
+            if let Some(dir) = self.path.parent() {
+                let _ = std::fs::remove_dir(dir);
+            }
+        }
+    }
+
+    pub(super) fn launch(&self, automatic: bool) -> Result<(), String> {
+        #[cfg(not(windows))]
+        let _ = automatic;
         let _guard = self.verified()?;
         #[cfg(windows)]
         {
@@ -179,13 +197,21 @@ impl Ready {
             }
             let file: Vec<u16> = self.path.as_os_str().encode_wide().chain([0]).collect();
             let verb: Vec<u16> = "open".encode_utf16().chain([0]).collect();
-            // NUL-terminated buffers live through the synchronous call. No shell command or silent flags.
+            // Use fixed setup options only. Keep the Windows shell and security prompts.
+            let args: Vec<u16> = "/SILENT /SP- /NORESTART /NOCLOSEAPPLICATIONS /SUBLOADERUPDATE=1"
+                .encode_utf16()
+                .chain([0])
+                .collect();
             let result = unsafe {
                 ShellExecuteW(
                     0,
                     verb.as_ptr(),
                     file.as_ptr(),
-                    std::ptr::null(),
+                    if automatic {
+                        args.as_ptr()
+                    } else {
+                        std::ptr::null()
+                    },
                     std::ptr::null(),
                     1,
                 )

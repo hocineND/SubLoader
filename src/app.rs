@@ -69,6 +69,12 @@ impl App {
         }
     }
 
+    fn update_blocked(&self) -> bool {
+        !self.downloads.pending.is_empty() || self.download_pending.is_some() || self.search_pending.is_some()
+            || self.translation.active() || !self.tools.can_load_downloads() || !self.dual.can_load_downloads()
+            || self.extensions.busy() || self.library.busy() || self.close_confirm
+    }
+
     fn persist(&mut self,force:bool,ctx:Option<&egui::Context>){
         self.prefs.language=self.lang.clone();self.prefs.index=self.index.clone();self.prefs.blob=self.blob.clone();
         if self.prefs!=self.prefs_observed{
@@ -98,10 +104,9 @@ impl eframe::App for App {
     fn ui(&mut self, root: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx=&root.ctx().clone();
         if ctx.input(|i|i.viewport().close_requested()) && !self.downloads.pending.is_empty(){ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);self.settings=false;self.page=7;}
-        self.updater.on_launch(ctx, self.prefs.check_updates_on_startup, self.prefs.update_channel);
+        self.updater.schedule(ctx, self.prefs.check_updates_on_startup, self.prefs.automatic_updates, self.prefs.update_channel);
         self.updater.poll(ctx);
-        self.updater.install_blocked=!self.downloads.pending.is_empty() || self.search_pending.is_some()
-            || self.translation.active() || !self.tools.can_load_downloads() || !self.dual.can_load_downloads();
+        self.updater.install_blocked = self.update_blocked();
         if ctx.input(|i|i.viewport().close_requested()) && !self.tools.has_unsaved_edits()
             && !self.translation.active() && self.updater.defer_exit()
         {
@@ -236,6 +241,11 @@ impl eframe::App for App {
             }
             crate::search_ui::show(self,ui);
         });
+        // Recheck after handling input. A user may have started work this frame.
+        let hold = self.update_blocked() || self.tools.has_preview() || self.dual.has_preview()
+            || self.translation.has_preview() || self.prefs != self.saved_prefs
+            || self.key != self.saved_key || self.os_key != self.saved_os_key || self.ss_key != self.saved_ss_key;
+        self.updater.prompt(ctx, hold);
     }
 }
 impl Drop for App {fn drop(&mut self){self.persist(true,None);self.persist_keys();}}

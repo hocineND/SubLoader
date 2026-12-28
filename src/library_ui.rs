@@ -22,6 +22,7 @@ fn scan(folder:&Path)->Result<Found,String>{
     found.index.sort();found.archive.sort();Ok(found)
 }
 impl Library{
+    pub(crate) fn busy(&self)->bool { self.job.is_some() || self.download.is_some() }
     pub(crate) fn show(&mut self,ui:&mut egui::Ui,index:&mut Option<PathBuf>,blob:&mut Option<PathBuf>,busy:bool){
         if let Some(rx)=&self.job{match rx.try_recv(){
             Ok(result)=>{self.job=None;match result{Ok(found)=>{self.status=format!("{} compatible search indexes · {} archive databases",found.index.len(),found.archive.len());self.found=Some(found);}Err(e)=>self.status=e}}

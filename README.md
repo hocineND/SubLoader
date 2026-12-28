@@ -8,7 +8,7 @@ A Windows subtitle downloader and toolbox written in Rust, with a Fluent-inspire
 
 ## Download
 
-SubLoader v1.0.0 is the first stable-core release candidate. The release candidate is frozen pending acceptance and security review. This handbook also describes later features on `dev`. The published v0.7.0 prerelease retains the former name. Authorized repository users can download current Windows test builds from Actions.
+SubLoader v1.0.0 is the first stable-core release candidate. The release candidate is frozen pending acceptance and security review. This handbook also describes later features on `dev`. The published v0.7.0 prerelease retains the former name. [Windows test builds](docs/update-distribution.md#upgrade-an-older-copy) can be downloaded without a GitHub account.
 
 Windows x64 builds use a per-user Inno Setup installer. The installer provides Start menu and optional desktop shortcuts plus standard Windows uninstall support. Uninstall preserves user configuration, credentials, databases, extensions and downloads. No Python, Electron or WebView2 is required by the core application. Publication remains on hold pending resolution of the reported Defender detection and manual acceptance tests. Builds are unsigned; do not bypass operating-system security warnings.
 
@@ -110,7 +110,7 @@ Workers run with your user permissions. A separate process is not a security san
 - Existing SubHunter-RS preferences are migrated if the new settings file does not exist.
 - API keys are stored in Windows Credential Manager, not plaintext settings.
 - Extensions: `%APPDATA%/SubLoader/extensions/`.
-- Use **Settings → About → Check for updates**. Stable checks published versions. Development also finds Windows test builds on `dev` and offers anonymous downloads via nightly.link. **Check GitHub at startup** is optional and off by default. Choose **Download update**, then **Install update** to confirm and open Windows Setup. SubLoader verifies size and SHA-256 before launch. See [update distribution](docs/update-distribution.md).
+- In **Settings → About**, choose **Stable** for published releases or **Development** for prereleases and Windows test builds. **Automatic updates** checks immediately, at launch and every six hours while open. SubLoader downloads and verifies the installer, gives you 30 seconds to postpone, then upgrades and reopens. For notifications alone, use **Check GitHub at startup**. Both options default to off. See [update options and verification](docs/update-distribution.md).
 
 ## Limits and compatibility
 

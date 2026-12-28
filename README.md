@@ -79,6 +79,10 @@ The Library workspace supports manual selection, folder scanning for compatible 
 
 Databases are accessed read-only. Downloads are limited to 256 GiB. Database files are not bundled; a predefined download catalogue, torrent handling and raw TSV index generation are not included.
 
+## Browser subtitles on dev
+
+Play a bilingual export or two local subtitle files in Edge or Chrome. Choose **Extensions → Save browser extension ZIP…** and follow the [installation guide](docs/browser.md). Only use trusted pages because the player can read added captions.
+
 ## Extensions and offline translation
 
 Extensions can be discovered locally or installed from a ZIP file or HTTPS URL with an independently verified SHA-256 checksum. Packages are limited to 256 entries and 2 GiB compressed/expanded.
@@ -136,7 +140,7 @@ The [project roadmap](docs/roadmap.md) tracks planned work and acceptance tests.
 | 1.0.2 | Automatic bilingual pairing and smarter synchronization |
 | 1.0.3 | Additional subtitle providers and quality ranking |
 | 1.1.x | Local translation, downloadable models and multilingual dialogue matching |
-| 1.2.0 | Optional browser integration |
+| 1.2.0 | [Browser subtitles](docs/browser.md) on dev, Windows verification pending |
 | 1.3.0 | Media discovery and richer metadata |
 
 ## License and credits

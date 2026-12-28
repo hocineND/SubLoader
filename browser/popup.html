@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SubLoader</title>
+<link rel="stylesheet" href="popup.css">
+<script type="module" src="popup.mjs"></script>
+</head>
+<body>
+<header><img src="icon.png" alt="" width="28" height="28"><strong>SubLoader</strong><button id="refresh">Refresh</button></header>
+<p id="status" role="status">Finding videos…</p>
+<fieldset id="controls" disabled>
+<label for="video">Player</label>
+<select id="video"></select>
+<div id="session" hidden>
+  <div class="row"><strong id="active"></strong><button id="toggle">Hide</button><button id="swap">Swap</button><button id="remove">Remove</button></div>
+  <div class="row"><span>Timing</span><button id="earlier" aria-label="Show subtitles 250 milliseconds earlier">−250 ms</button><button id="reset" title="Reset timing">0 ms</button><button id="later" aria-label="Show subtitles 250 milliseconds later">+250 ms</button></div>
+</div>
+<label for="first">Top track or bilingual file</label>
+<input id="first" type="file" accept=".srt,.vtt">
+<label for="second">Bottom track <small>Optional</small></label>
+<input id="second" type="file" accept=".srt,.vtt">
+<p>Choose UTF-8 SRT or WebVTT. The selected page can read captions you add. SubLoader does not upload them.</p>
+<button id="apply" disabled>Add subtitles</button>
+</fieldset>
+</body>
+</html>

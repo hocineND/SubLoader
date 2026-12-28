@@ -48,6 +48,7 @@ Open **Tools** with Ctrl+3. Use **Dual subtitles** with Ctrl+7 for a two-languag
 ## Local files and translation
 
 - **Library** — browse for the index and archive or use **Scan database folder…** and select detected files. Clearing a selection forgets the path. **Download and verify…** needs a direct HTTPS database URL and an independently obtained SHA-256 digest.
+- **Extensions → Save browser extension ZIP…** — [install browser subtitles](browser.md) separately in Edge or Chrome.
 - **Extensions** — **Scan local extensions** lists packages. **Test worker…** asks before launching the executable for a protocol check. Workers can access files with your user permissions. Only run a worker you trust.
 - **Translate** — choose [Ollama](user-flows.md#local-models) or **Extension worker**, select an SRT and check the language route. **Find installed workers** lists valid packages. Authorize the selected engine before starting. **Keep original dialogue** produces bilingual SRT output. **Save translated SRT…** writes a new file. No translation engine or model is bundled. See [supported routes](../README.md#extensions-and-offline-translation).
 

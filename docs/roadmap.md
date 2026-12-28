@@ -75,11 +75,16 @@ These items describe the implementation on `dev`. See [model setup](user-flows.m
 - [x] Support optional RTL punctuation protection for Dual subtitles and Translate exports.
 - [ ] Verify on-device inference, cancellation, memory use and multilingual ranking with real models on Windows. Complete the [acceptance checklist](windows-acceptance.md) before release.
 
+## 1.2.0 — Optional browser integration
+
+- [x] Export the [Edge and Chrome extension](browser.md) from Extensions or load it from source.
+- [x] Play one or two local tracks with native captions, per-line text direction, swap and timing controls.
+- [ ] Verify permissions, installation and fullscreen playback in both browsers on Windows using the [acceptance checks](browser.md#acceptance-checks).
+
 ## Later milestones
 
 | Target | Planned scope |
 | --- | --- |
-| 1.2.0 | Optional browser integration |
 | 1.3.0 | Media discovery and richer metadata |
 
 See the [UI roadmap](ui-redesign-roadmap.md) for interaction details and performance targets.

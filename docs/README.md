@@ -12,7 +12,7 @@ Looking for two languages on the same video? [Follow a search from title to expo
 | [Library](interactions.md#local-files-and-translation) | Ctrl+2 | Select a local search index and archive, detect files or verify a database download. Return to Search to query it. |
 | [Tools](interactions.md#subtitle-tools) | Ctrl+3 | Shift, convert, edit, clean, validate or synchronize one subtitle. |
 | [Translate](interactions.md#local-files-and-translation) | Ctrl+4 | Choose [local models](user-flows.md#local-models) or a trusted extension worker. Keep the original dialogue for bilingual output. |
-| [Extensions](interactions.md#local-files-and-translation) | Ctrl+5 | Discover, install, test or remove local workers. |
+| [Extensions](interactions.md#local-files-and-translation) | Ctrl+5 | Manage local workers or export [browser subtitles](browser.md). |
 | [Settings](interactions.md#settings) | Ctrl+6 | Configure sources, downloads, appearance and updates. |
 
 The sidebar collapses to icons when the window is narrow. Hover over an icon for its destination and shortcut. The number keys keep their original assignments even though Dual subtitles appears second.

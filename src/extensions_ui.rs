@@ -3,6 +3,7 @@ use std::sync::mpsc::{self,Receiver};
 use crate::{extension_registry::{self,Inventory},theme::surface};
 #[derive(Default)]
 pub(crate) struct Extensions{
+    browser_status:String,
     inventory:Option<Inventory>,pending:Option<Receiver<Result<Inventory,String>>>,status:String,
     approval:Option<String>,test:Option<Receiver<Result<(),String>>>,cancel:Option<crate::extension_worker::Cancel>,test_status:String,
     package:Option<std::path::PathBuf>,checksum:String,package_job:Option<Receiver<Result<String,String>>>,package_status:String,remove_confirm:Option<String>,
@@ -42,7 +43,25 @@ impl Extensions{
             Err(mpsc::TryRecvError::Empty)=>{ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));}
         }}
         crate::theme::page_heading(ui,"Extensions");
-        ui.label("Optional local processing components. Discovery never starts a worker.");
+        surface(ui,|ui|{
+            ui.strong("Browser subtitles · Edge and Chrome");
+            ui.label("Play one or two local SRT or WebVTT files on a video. The page can read the captions you add.");
+            if ui.button("Save browser extension ZIP…").clicked(){
+                if let Some(path)=rfd::FileDialog::new().set_file_name("SubLoader-Browser.zip").add_filter("ZIP",&["zip"]).save_file(){
+                    self.browser_status=match crate::browser::save(&path){
+                        Ok(())=>"Saved. Extract the ZIP and use Load unpacked in your browser.".into(),
+                        Err(e)=>format!("Could not save browser extension. {e}"),
+                    };
+                }
+            }
+            ui.collapsing("How to install",|ui|{
+                ui.label("Extract to a permanent folder. Visit edge://extensions or chrome://extensions, enable Developer mode, then choose Load unpacked and select that folder.");
+                ui.label("Open a video and choose SubLoader from the browser toolbar. This ZIP is for your browser only.");
+            });
+            crate::theme::task_status(ui,&self.browser_status);
+        });
+        ui.heading("Translation workers");
+        ui.label("Discovery never starts a worker.");
         surface(ui,|ui|{
             ui.strong("Extension directory");
             match extension_registry::root(){Ok(p)=>{ui.label(p.display().to_string());}Err(e)=>{ui.label(e);}}

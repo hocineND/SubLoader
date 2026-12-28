@@ -54,6 +54,9 @@ jobs:
       - name: Run Rust tests
         if: github.event_name != 'schedule'
         run: cargo test --locked --all-targets
+      - name: Test browser captions
+        if: github.event_name != 'schedule'
+        run: node --test tests/browser.test.mjs
       - name: Verify anonymous dev download without launching setup
         if: env.PACKAGE == 'true' && github.ref == 'refs/heads/dev'
         continue-on-error: true

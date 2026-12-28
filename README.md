@@ -88,7 +88,7 @@ Workers run with your user permissions. A separate process is not a security san
 - Existing SubHunter-RS preferences are migrated if the new settings file does not exist.
 - API keys are stored in Windows Credential Manager, not plaintext settings.
 - Extensions: `%APPDATA%/SubLoader/extensions/`.
-- Manual public GitHub update checks under Settings → About support Stable and opt-in Development channels without a token. Development releases use immutable build identifiers. In-app installation remains gated by security and rollback review.
+- In **Settings → About**, select Stable or Development and choose **Check for updates**. When a compatible newer release is available, choose **Download installer** or **Download portable** and pick a local NTFS folder. SubLoader verifies the size and SHA-256 before saving a new file. Installation remains manual. See [update distribution](docs/update-distribution.md) for channel rules and release checks.
 
 ## Limits and compatibility
 
@@ -107,7 +107,7 @@ cargo run
 cargo build --release
 ```
 
-The optimized executable is `target/release/subloader.exe`. GitHub Actions runs Windows compilation and tests. Release publication is tag-driven, with a portable executable, optional Windows installer, SHA-256 checksums, resolved Cargo.lock and build metadata. To build the installer locally, install [Inno Setup 6](https://jrsoftware.org/isinfo.php), run `cargo build --release`, then run `./installer/build.ps1` in PowerShell. Installer output is placed in `dist/`.
+The optimized executable is `target/release/subloader.exe`. [Windows CI](.github/workflows/ci.yml) runs checks and prepares review artifacts. The [release workflow](.github/workflows/release.yml) publishes the approved files from a successful main run after a matching tag is created. The [distribution checklist](docs/update-distribution.md) explains the required review record. To build the installer locally, install [Inno Setup 6](https://jrsoftware.org/isinfo.php), run `cargo build --release`, then run `./installer/build.ps1` in PowerShell. Installer output is placed in `dist/`.
 
 See the [Windows acceptance checklist](docs/windows-acceptance.md) and [v1.0.0 release notes](docs/release-v1.0.0.md).
 

@@ -18,7 +18,7 @@ pub(crate) struct App {
     pub(crate) index: Option<std::path::PathBuf>, pub(crate) blob: Option<std::path::PathBuf>,
     pub(crate) key: String, pub(crate) os_key: String, pub(crate) title: String, pub(crate) lang: String, pub(crate) season: String, pub(crate) episode: String,
     pub(crate) result_title: String, pub(crate) result_season: String, pub(crate) result_episode: String,
-    pub(crate) update_status:String, pub(crate) update_pending:Option<Receiver<Result<crate::updates::Outcome,String>>>,
+    pub(crate) updater:crate::updates::Updater,
     pub(crate) results: Vec<Subtitle>,pub(crate) results_view:crate::results_ui::ResultsView, pub(crate) search_pending: Option<Receiver<SearchResult>>,pub(crate) download_pending:Option<Receiver<DownloadResult>>,pub(crate) search_feedback:Feedback,pub(crate) download_feedback:Feedback,pub(crate) credential_feedback:Feedback,preference_feedback:Feedback,prefs_observed:preferences::Preferences,prefs_changed_at:Instant,
 }
 impl Default for App {
@@ -30,7 +30,7 @@ impl Default for App {
             settings_page:0,page:0,saved_key:key.clone(),saved_os_key:os_key.clone(),
             index:prefs.index.clone(),blob:prefs.blob.clone(),lang:crate::search_ui::normalized_languages(&prefs.language),prefs:prefs.clone(),saved_prefs:prefs.clone(),prefs_observed:prefs,prefs_changed_at:Instant::now(),
             key,os_key,title:String::new(),season:String::new(),episode:String::new(),
-            update_status:String::new(),update_pending:None,
+            updater:Default::default(),
             result_title:String::new(),result_season:String::new(),result_episode:String::new(),results:vec![],results_view:Default::default(),search_pending:None,download_pending:None,search_feedback:Feedback::Idle,download_feedback:Feedback::Idle,credential_feedback:Feedback::Idle,preference_feedback:Feedback::Idle}
     }
 }
@@ -62,6 +62,12 @@ impl eframe::App for App {
     fn clear_color(&self,_:&egui::Visuals)->[f32;4]{if self.mica_active{[0.0,0.0,0.0,0.0]}else if self.dark{[0.10,0.10,0.10,1.0]}else{[0.98,0.98,0.98,1.0]}}
     fn ui(&mut self, root: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx=&root.ctx().clone();
+        self.updater.poll(ctx);
+        if ctx.input(|i|i.viewport().close_requested()) && !self.tools.has_unsaved_edits()
+            && !self.translation.active() && self.updater.defer_exit()
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
         if ctx.input(|i|i.viewport().close_requested())&&self.translation.active(){self.translation.cancel();ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);self.settings=false;self.page=4;}
         let opening=!self.close_confirm && ctx.input(|i|i.viewport().close_requested()) && self.tools.has_unsaved_edits();
         if ctx.input(|i|i.viewport().close_requested())&&self.tools.has_unsaved_edits(){ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);self.close_confirm=true;}
@@ -77,7 +83,9 @@ impl eframe::App for App {
                     if ui.button("Discard and exit").clicked() {
                         self.tools.discard_edits();
                         self.close_confirm=false;
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        if !self.updater.defer_exit() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
                     }
                 });
             });
@@ -117,18 +125,6 @@ impl eframe::App for App {
                 },Err(e)=>Feedback::Error(e)};}
                 Err(mpsc::TryRecvError::Disconnected)=>{self.download_pending=None;self.download_feedback=Feedback::Error("Download worker stopped. Check the destination before retrying.".into());}
                 Err(mpsc::TryRecvError::Empty)=>ctx.request_repaint_after(Duration::from_millis(100)),
-            }
-        }
-        if let Some(rx)=&self.update_pending{
-            match rx.try_recv(){
-                Ok(result)=>{self.update_pending=None;self.update_status=match result{
-                    Ok(crate::updates::Outcome::Current)=>"You are up to date.".into(),
-                    Ok(crate::updates::Outcome::Available(tag))=>format!("Update available: {tag}. Open releases to download."),
-                    Ok(crate::updates::Outcome::NoCompatibleRelease)=>"No compatible release found for this channel.".into(),
-                    Err(e)=>e,
-                };}
-                Err(mpsc::TryRecvError::Disconnected)=>{self.update_pending=None;self.update_status="Update worker stopped".into();}
-                Err(mpsc::TryRecvError::Empty)=>{ctx.request_repaint_after(Duration::from_millis(100));}
             }
         }
         let requested=(self.prefs.mica_alt,self.dark);

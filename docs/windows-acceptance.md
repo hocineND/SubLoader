@@ -8,7 +8,9 @@ Record the executable commit, Windows version, display scaling and results. Do n
 - [ ] Install as a standard user without administrator access; verify Start menu and optional desktop shortcuts, launch and version.
 - [ ] Upgrade over the same installation, then uninstall; confirm preferences, credentials, databases, extensions and downloaded subtitles remain untouched.
 - [ ] Verify both executable hashes and review antivirus assessment for exact release artifacts.
-- [ ] Record reviewed security and acceptance clearance in docs/release-clearance-v1.0.0.md before creating the release tag.
+- [ ] In Settings → About, verify a legacy-only feed offers no download. Check channel changes and newer approved Stable and Development releases with an older client.
+- [ ] Download both variants to a fresh NTFS folder. Compare their hashes with the approved manifest and check the Internet zone. Confirm nothing runs automatically.
+- [ ] Check cancellation, closing during a transfer with unsaved edits, an interrupted connection, a wrong digest and an existing destination. No partial executable or overwritten file should result.
 - [ ] Check System, Light, Dark and optional Mica Alt (solid fallback).
 - [ ] Resize from minimum to maximized; toggle sidebar; confirm controls remain visible.
 - [ ] Search a movie and a series in DE/EN/AR; test Tree, Compact, Cards, Grid, filters and title alignment.
@@ -21,7 +23,7 @@ Record the executable commit, Windows version, display scaling and results. Do n
 - [ ] Test subtitle tools, export and unsaved editor close confirmation.
 - [ ] Check memory and responsiveness during network/file jobs.
 - [ ] Confirm all CI checks pass for exact release candidate commit.
-- [ ] After acceptance, merge candidate into main and create tag v1.0.0 at merged commit to trigger release.
+- [ ] Follow the [distribution checklist](update-distribution.md). Review the exact main CI files and record their source, run and manifest hash in a later clearance commit on main. Only after approval, tag the original reviewed source commit.
 
 A test worker is not evidence of neural translation quality. Do not publish a release claiming bundled AI models.
 - [ ] Verify secondary Settings navigation has no separate background or separator in all themes and Mica states; verify collapsed primary navigation has no idle button boxes, and keyboard focus is visible.

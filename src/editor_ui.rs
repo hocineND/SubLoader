@@ -1,9 +1,18 @@
-//! Single-file SRT workspace. The current cue can have an incomplete draft,
+//! Single- and dual-track media workspace. The current cue can have an incomplete draft,
 //! but the working copy and every entry in the history are always valid.
 use crate::subtitle_text::{format_time, timestamp, Cue};
 use std::collections::VecDeque;
 
+mod dock;
+mod edits;
+mod formatting;
+mod media;
+mod session;
+mod timeline;
 mod view;
+use edits::Change;
+pub(crate) use session::Destination;
+use session::Session;
 
 #[derive(Default)]
 pub(crate) struct Editor {
@@ -17,16 +26,17 @@ pub(crate) struct Editor {
     draft: Draft,
     dirty: bool,
     changes: usize,
+    structural_change: bool,
     bytes: usize,
-    undo: VecDeque<(usize, Cue)>,
-    redo: Vec<(usize, Cue)>,
+    undo: VecDeque<Change>,
+    redo: Vec<Change>,
+    session: Session,
     filter: String,
     edits_only: bool,
     matches: Vec<usize>,
     reveal: bool,
     list_open: bool,
     confirm_leave: bool,
-    reset_fields: bool,
 }
 
 #[derive(Default)]
@@ -40,6 +50,8 @@ pub(crate) enum Action {
     Stay,
     Leave,
     Save { leave: bool },
+    Navigate(Destination),
+    ReferenceDownload(std::path::PathBuf),
 }
 
 fn validated(start: &str, end: &str, text: &str) -> Result<Cue, String> {
@@ -66,19 +78,6 @@ fn validated(start: &str, end: &str, text: &str) -> Result<Cue, String> {
     })
 }
 
-// Use the largest actual time overlap. Reference files can be unsorted,
-// contain gaps, or split one line across multiple intervals.
-fn reference_at<'a>(cues: &'a [Cue], cue: &Cue) -> Option<&'a str> {
-    cues.iter()
-        .filter_map(|other| {
-            let start = cue.start_ms.max(other.start_ms);
-            let end = cue.end_ms.min(other.end_ms);
-            (end > start).then(|| (end - start, other.text.as_str()))
-        })
-        .max_by_key(|(duration, _)| *duration)
-        .map(|(_, text)| text)
-}
-
 impl Editor {
     pub(crate) fn new(
         cues: Vec<Cue>,
@@ -102,7 +101,9 @@ impl Editor {
             cues,
             ..Self::default()
         };
+        editor.reindex();
         editor.select(cue.min(editor.cues.len() - 1));
+        editor.session.play.position = editor.cues[editor.selected].start_ms;
         Ok(editor)
     }
 
@@ -119,9 +120,18 @@ impl Editor {
         *self = Self::default();
     }
 
+    pub(crate) fn set_original(&mut self, original: Vec<Cue>) {
+        if self.cues != original {
+            let aligned = std::mem::replace(&mut self.cues, original);
+            self.baseline.clone_from(&self.cues);
+            self.splice(0, self.cues.len(), aligned, self.selected);
+        }
+    }
+
     pub(crate) fn mark_saved(&mut self) {
         self.baseline.clone_from(&self.cues);
         self.changes = 0;
+        self.structural_change = false;
         self.refresh_matches();
     }
 
@@ -135,6 +145,10 @@ impl Editor {
 
     fn select(&mut self, index: usize) {
         self.selected = index;
+        // Never reuse a text widget's selection or its native undo stack
+        // for the next document, even at the same row number.
+        static NEXT_FIELD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        self.session.generation = NEXT_FIELD.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let cue = &self.cues[index];
         self.draft = Draft {
             start: format_time(cue.start_ms),
@@ -142,9 +156,7 @@ impl Editor {
             text: cue.text.clone(),
         };
         self.dirty = false;
-        self.reset_fields = true;
         self.reveal = true;
-        self.list_open = false;
     }
 
     fn proposal(&self) -> Result<Cue, String> {
@@ -160,7 +172,7 @@ impl Editor {
         self.matches.clear();
         self.matches
             .extend(self.cues.iter().enumerate().filter_map(|(i, c)| {
-                if self.edits_only && c == &self.baseline[i] {
+                if self.edits_only && self.baseline.get(i) == Some(c) {
                     return None;
                 }
                 (query.is_empty() || c.text.to_lowercase().contains(&query)).then_some(i)
@@ -168,26 +180,9 @@ impl Editor {
         self.reveal = true;
     }
 
-    fn replace(&mut self, index: usize, new: Cue) -> Cue {
-        let old = std::mem::replace(&mut self.cues[index], new);
-        self.bytes = self.bytes - old.text.len() + self.cues[index].text.len();
-        self.changes -= usize::from(old != self.baseline[index]);
-        self.changes += usize::from(self.cues[index] != self.baseline[index]);
-        if self.edits_only || !self.filter.is_empty() {
-            self.refresh_matches();
-        }
-        old
-    }
-
     fn record(&mut self, cue: Cue) {
         if self.cues[self.selected] != cue {
-            let old = self.replace(self.selected, cue);
-            // At most 128 × 64 KiB of historical text, regardless of track length.
-            if self.undo.len() == 128 {
-                self.undo.pop_front();
-            }
-            self.undo.push_back((self.selected, old));
-            self.redo.clear();
+            self.splice(self.selected, 1, vec![cue], self.selected);
         }
         self.dirty = false;
     }
@@ -202,10 +197,9 @@ impl Editor {
     fn go_to(&mut self, index: usize) {
         if self.commit().is_ok() {
             self.select(index);
-        } else {
-            // Keep the draft and bring its inline validation message into view.
-            self.list_open = false;
         }
+        self.list_open = false;
+        self.session.detail = true;
     }
 
     fn undo(&mut self) {
@@ -213,10 +207,9 @@ impl Editor {
             self.select(self.selected);
             return;
         }
-        if let Some((index, prior)) = self.undo.pop_back() {
-            let current = self.replace(index, prior);
-            self.redo.push((index, current));
-            self.select(index);
+        if let Some(change) = self.undo.pop_back() {
+            let inverse = self.apply_change(change);
+            self.redo.push(inverse);
         }
     }
 
@@ -224,18 +217,20 @@ impl Editor {
         if self.dirty {
             return;
         }
-        if let Some((index, next)) = self.redo.pop() {
-            let prior = self.replace(index, next);
-            self.undo.push_back((index, prior));
-            self.select(index);
+        if let Some(change) = self.redo.pop() {
+            let inverse = self.apply_change(change);
+            self.undo.push_back(inverse);
         }
     }
 
     fn revert(&mut self) {
-        // Discard any partial typing on this cue only. A complete valid edit is
-        // also recoverable via Undo even if the user hasn't left the cue yet.
+        if self.structural_change {
+            return;
+        }
         let _ = self.commit();
-        self.record(self.baseline[self.selected].clone());
+        if let Some(old) = self.baseline.get(self.selected).cloned() {
+            self.record(old);
+        }
         self.select(self.selected);
     }
 }
@@ -340,7 +335,27 @@ mod tests {
             cue(1600, "Less overlap"),
             cue(0, "Earlier"),
         ];
-        assert_eq!(reference_at(&refs, &cue(2000, "Text")), Some("Exact"));
-        assert_eq!(reference_at(&refs, &cue(3000, "Missing")), None);
+        let index = session::Index::new(&refs);
+        assert_eq!(
+            index
+                .best(&refs, &cue(2000, "Text"))
+                .map(|c| c.text.as_str()),
+            Some("Exact")
+        );
+        assert_eq!(index.best(&refs, &cue(3000, "Missing")), None);
     }
+}
+
+#[cfg(test)]
+fn tests_for_studio() -> Editor {
+    let cues = ["Alpha beta", "Second line"]
+        .into_iter()
+        .enumerate()
+        .map(|(i, text)| Cue {
+            start_ms: i as u64 * 2000,
+            end_ms: i as u64 * 2000 + 1000,
+            text: text.into(),
+        })
+        .collect();
+    Editor::new(cues, "Film".into(), "DE".into(), "".into(), None, 0).unwrap()
 }

@@ -2,14 +2,13 @@
 use crate::neural::{self, Local, Progress};
 use crate::{
     extension_worker::{self, Cancel},
-    subtitle_encoding::{self, Encoding},
+    subtitle_encoding::Encoding,
     subtitle_text::{parse_srt, write_srt, Cue},
     theme::surface,
 };
 use eframe::egui;
 use std::{
-    io::{Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver},
@@ -50,28 +49,58 @@ enum Engine {
     Local(&'static str, &'static str),
     Worker(String, bool),
 }
+// Source identity travels with the dialogue. An editor path is a display
+// label and a suggested output name only. Never reopen it or write a temp SRT.
+#[derive(Clone)]
+enum Source {
+    File(PathBuf),
+    Editor { path: PathBuf, cues: Arc<[Cue]> },
+}
+
+impl Source {
+    fn as_path(&self) -> &Path {
+        match self {
+            Self::File(path) | Self::Editor { path, .. } => path,
+        }
+    }
+
+    fn cues(self, encoding: Encoding) -> Result<Arc<[Cue]>, String> {
+        let cues = match self {
+            Self::File(path) => {
+                let (text, _) = crate::tools_ui::read_text(&path, encoding)?;
+                Arc::from(parse_srt(&text)?)
+            }
+            Self::Editor { cues, .. } => cues,
+        };
+        if cues.is_empty() || cues.len() > 5000 || cues.iter().any(|c| c.text.len() > 4096) {
+            return Err("Translation supports 1–5000 cues, each up to 4096 bytes".into());
+        }
+        Ok(cues)
+    }
+}
+
+fn save_copy(path: &Path, cues: &[Cue], marks: bool) -> Result<(), String> {
+    if path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_none_or(|e| !e.eq_ignore_ascii_case("srt"))
+    {
+        return Err("Choose an SRT filename.".into());
+    }
+    let encoded = write_srt(&crate::rtl::protect(cues, marks)?);
+    crate::tools_ui::save_new(path, encoded.as_bytes())
+        .map_err(|e| format!("Choose a new file. {e}"))
+}
+
 fn run(
-    path: PathBuf,
+    source: Source,
     engine: Engine,
     bilingual: bool,
     encoding: Encoding,
     cancel: Cancel,
     progress: Arc<std::sync::atomic::AtomicUsize>,
 ) -> Result<Vec<Cue>, String> {
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .map_err(|e| e.to_string())?
-        .take(4 * 1024 * 1024 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    if bytes.len() > 4 * 1024 * 1024 {
-        return Err("Input exceeds 4 MiB".into());
-    }
-    let (text, _) = subtitle_encoding::decode(&bytes, encoding)?;
-    let cues = parse_srt(&text)?;
-    if cues.is_empty() || cues.len() > 5000 || cues.iter().any(|c| c.text.len() > 4096) {
-        return Err("Translation supports 1–5000 cues, each up to 4096 bytes".into());
-    }
+    let cues = source.cues(encoding)?;
     let (id, german) = match engine {
         Engine::Local(from, to) => {
             let translated = Local::new(cancel)?.translate(&cues, from, to, &progress)?;
@@ -112,9 +141,8 @@ pub(crate) struct Translation {
     model_job: Option<Receiver<Result<[bool; 2], String>>>,
     model_status: String,
     installed: Vec<(String, String)>,
-    source: Option<PathBuf>,
+    source: Option<Source>,
     id: String,
-    german: bool,
     bilingual: bool,
     encoding: Encoding,
     pending: Option<Receiver<Result<Vec<Cue>, String>>>,
@@ -125,25 +153,60 @@ pub(crate) struct Translation {
     approved: bool,
 }
 impl Translation {
-    pub(crate) fn load_download(&mut self, path: PathBuf, code: &str) -> bool {
-        if self.active() || !self.output.is_empty() {
-            return false;
-        }
-        let Some(index) = SOURCES.iter().position(|&s| s == code) else {
-            return false;
-        };
-        self.source = Some(path);
-        self.german = code == "DE";
-        if !matches!(code, "EN" | "DE") {
+    fn set_source(&mut self, source: Source, code: Option<&str>) {
+        self.source = Some(source);
+        self.from = SOURCES
+            .iter()
+            .position(|&s| Some(s) == code)
+            .unwrap_or(SOURCES.len());
+        self.to = usize::from(code == Some("AR"));
+        if code.is_some_and(|s| !matches!(s, "EN" | "DE")) {
             self.worker = false;
         }
-        self.from = index;
-        self.to = usize::from(code == "AR");
+        self.encoding = Encoding::Auto;
+        self.output.clear();
         self.approved = false;
         self.status.clear();
-        self.encoding = Encoding::Auto;
+    }
+
+    pub(crate) fn load_editor(&mut self, code: String, cues: Vec<Cue>, path: PathBuf) -> bool {
+        if self.active() || self.has_preview() {
+            return false;
+        }
+        self.set_source(
+            Source::Editor {
+                path,
+                cues: cues.into(),
+            },
+            crate::language::code(&code),
+        );
         true
     }
+
+    pub(crate) fn load_download(&mut self, path: PathBuf, code: &str) -> bool {
+        if self.active() || self.has_preview() {
+            return false;
+        }
+        let Some(code) = crate::language::code(code) else {
+            return false;
+        };
+        self.set_source(Source::File(path), Some(code));
+        true
+    }
+
+    fn engine(&self) -> Option<Engine> {
+        let from = *SOURCES.get(self.from)?;
+        if self.worker {
+            if self.id.trim().is_empty() || !matches!(from, "EN" | "DE") {
+                return None;
+            }
+            Some(Engine::Worker(self.id.trim().to_owned(), from == "DE"))
+        } else {
+            let to = *TARGETS.get(self.to)?;
+            (from != to).then_some(Engine::Local(from, to))
+        }
+    }
+
     pub(crate) fn has_preview(&self) -> bool {
         !self.output.is_empty()
     }
@@ -180,7 +243,10 @@ impl Translation {
             if ui.button("Check installed").clicked() {
                 self.manage(ui, None);
             }
-            ui.hyperlink_to("Get Ollama for Windows", "https://ollama.com/download/windows");
+            ui.hyperlink_to(
+                "Get Ollama for Windows",
+                "https://ollama.com/download/windows",
+            );
         });
         ui.weak("Start Ollama on this PC. Downloads use the internet and are stored by Ollama. Installed models work offline.");
         for (i, (tag, label, size)) in [
@@ -195,7 +261,10 @@ impl Translation {
                 if self.models.is_some_and(|m| m[i]) {
                     ui.label("Installed");
                 } else if ui
-                    .add_enabled(!self.active(), egui::Button::new(format!("Download · {size}")))
+                    .add_enabled(
+                        !self.active(),
+                        egui::Button::new(format!("Download · {size}")),
+                    )
                     .clicked()
                 {
                     self.manage(ui, Some(tag));
@@ -204,6 +273,39 @@ impl Translation {
         }
         if !self.model_status.is_empty() {
             ui.label(&self.model_status);
+        }
+    }
+    fn source_panel(&mut self, ui: &mut egui::Ui) {
+        if ui.button("Select SRT…").clicked() {
+            if let Some(p) = rfd::FileDialog::new()
+                .add_filter("SubRip", &["srt"])
+                .pick_file()
+            {
+                self.set_source(Source::File(p), None);
+            }
+        }
+        match &self.source {
+            Some(Source::Editor { path, cues }) => {
+                ui.strong(format!("Editor copy · {} cues", cues.len()));
+                ui.label(path.display().to_string());
+                ui.weak("Includes your current edits. To include later changes, open Translate again from the editor.");
+                if let Some(first) = cues.first() {
+                    ui.collapsing("Check first cue", |ui| {
+                        ui.label(format!(
+                            "{} → {}",
+                            crate::subtitle_text::format_time(first.start_ms),
+                            crate::subtitle_text::format_time(first.end_ms)
+                        ));
+                        crate::subtitle_display::show(ui, &first.text, false);
+                    });
+                }
+            }
+            Some(Source::File(path)) => {
+                ui.label(path.display().to_string());
+            }
+            None => {
+                ui.label("No file selected");
+            }
         }
     }
     pub(crate) fn cancel(&self) {
@@ -266,7 +368,9 @@ impl Translation {
         ui.add_enabled_ui(!busy, |ui| {
             let mut changed = false;
             ui.horizontal_wrapped(|ui| {
-                changed |= ui.selectable_value(&mut self.worker, false, "Ollama").changed();
+                changed |= ui
+                    .selectable_value(&mut self.worker, false, "Ollama")
+                    .changed();
                 changed |= ui
                     .selectable_value(&mut self.worker, true, "Extension worker")
                     .changed();
@@ -275,26 +379,20 @@ impl Translation {
                 surface(ui, |ui| self.model_panel(ui));
             }
             surface(ui, |ui| {
-                if ui.button("Select SRT…").clicked() {
-                    if let Some(p) = rfd::FileDialog::new().add_filter("SubRip", &["srt"]).pick_file() {
-                        self.source = Some(p);
-                        changed = true;
-                    }
-                }
-                ui.label(
-                    self.source
-                        .as_ref()
-                        .map(|p| p.display().to_string())
-                        .unwrap_or("No file selected".into()),
-                );
+                self.source_panel(ui);
                 if !self.worker {
                     ui.horizontal_wrapped(|ui| {
-                        for (title, codes, index) in
-                            [("From", SOURCES, &mut self.from), ("To", TARGETS, &mut self.to)]
-                        {
+                        for (title, codes, index) in [
+                            ("From", SOURCES, &mut self.from),
+                            ("To", TARGETS, &mut self.to),
+                        ] {
                             ui.label(title);
                             egui::ComboBox::from_id_salt(title)
-                                .selected_text(crate::language::name(codes[*index]))
+                                .selected_text(
+                                    codes
+                                        .get(*index)
+                                        .map_or("Choose language", |s| crate::language::name(s)),
+                                )
                                 .show_ui(ui, |ui| {
                                     for (i, code) in codes.iter().enumerate() {
                                         changed |= ui
@@ -304,33 +402,48 @@ impl Translation {
                                 });
                         }
                     });
-                    if SOURCES[self.from] == TARGETS[self.to] {
+                    if SOURCES.get(self.from).is_none() {
+                        ui.weak("Choose the language of the original dialogue.");
+                    } else if SOURCES.get(self.from) == TARGETS.get(self.to) {
                         ui.weak("Choose two different languages.");
                     }
                 } else {
                     ui.horizontal_wrapped(|ui| {
-                        if crate::language_ui::route(ui, &["EN", "AR"], !self.german) {
-                            self.german = false;
+                        if crate::language_ui::route(
+                            ui,
+                            &["EN", "AR"],
+                            SOURCES.get(self.from) == Some(&"EN"),
+                        ) {
+                            self.from = 0;
                             changed = true;
                         }
-                        if crate::language_ui::route(ui, &["DE", "EN", "AR"], self.german) {
-                            self.german = true;
+                        if crate::language_ui::route(
+                            ui,
+                            &["DE", "EN", "AR"],
+                            SOURCES.get(self.from) == Some(&"DE"),
+                        ) {
+                            self.from = 1;
                             changed = true;
                         }
                     });
                 }
                 changed |= ui
-                    .checkbox(&mut self.bilingual, "Keep original dialogue (bilingual SRT)")
+                    .checkbox(
+                        &mut self.bilingual,
+                        "Keep original dialogue (bilingual SRT)",
+                    )
                     .changed();
-                egui::ComboBox::from_id_salt("translation_encoding")
-                    .selected_text(self.encoding.label())
-                    .show_ui(ui, |ui| {
-                        for mode in Encoding::ALL {
-                            changed |= ui
-                                .selectable_value(&mut self.encoding, mode, mode.label())
-                                .changed();
-                        }
-                    });
+                if matches!(self.source, Some(Source::File(_))) {
+                    egui::ComboBox::from_id_salt("translation_encoding")
+                        .selected_text(self.encoding.label())
+                        .show_ui(ui, |ui| {
+                            for mode in Encoding::ALL {
+                                changed |= ui
+                                    .selectable_value(&mut self.encoding, mode, mode.label())
+                                    .changed();
+                            }
+                        });
+                }
                 if self.worker {
                     if ui.button("Find installed workers").clicked() {
                         self.installed.clear();
@@ -363,24 +476,26 @@ impl Translation {
                     self.approved = false;
                     self.status.clear();
                 }
-                ui.checkbox(
-                    &mut self.approved,
-                    if self.worker {
-                        "Allow this worker to process the selected subtitle"
-                    } else {
-                        "Send the selected dialogue to local Ollama on this PC"
-                    },
+                let engine = self.engine();
+                let ready = !self.active() && self.source.is_some() && engine.is_some();
+                ui.add_enabled(
+                    ready,
+                    egui::Checkbox::new(
+                        &mut self.approved,
+                        match (self.worker, &self.source) {
+                            (true, Some(Source::Editor { .. })) => {
+                                "Allow this worker to process the editor copy"
+                            }
+                            (false, Some(Source::Editor { .. })) => {
+                                "Send the editor copy to local Ollama on this PC"
+                            }
+                            (true, _) => "Allow this worker to process the selected subtitle",
+                            (false, _) => "Send the selected dialogue to local Ollama on this PC",
+                        },
+                    ),
                 );
-                let ready = if self.worker {
-                    !self.id.trim().is_empty()
-                } else {
-                    SOURCES[self.from] != TARGETS[self.to]
-                };
                 if ui
-                    .add_enabled(
-                        !self.active() && self.approved && self.source.is_some() && ready,
-                        egui::Button::new("Translate"),
-                    )
+                    .add_enabled(self.approved && ready, egui::Button::new("Translate"))
                     .clicked()
                 {
                     self.approved = false;
@@ -390,19 +505,15 @@ impl Translation {
                     self.cancel = Some(cancel.clone());
                     let progress = self.progress.clone();
                     progress.store(0, Ordering::Release);
-                    let path = self.source.clone().unwrap();
-                    let engine = if self.worker {
-                        Engine::Worker(self.id.trim().to_owned(), self.german)
-                    } else {
-                        Engine::Local(SOURCES[self.from], TARGETS[self.to])
-                    };
+                    let source = self.source.clone().unwrap();
+                    let engine = engine.unwrap();
                     let bilingual = self.bilingual;
                     let encoding = self.encoding;
                     let (tx, rx) = mpsc::channel();
                     self.pending = Some(rx);
                     let ctx = ui.ctx().clone();
                     std::thread::spawn(move || {
-                        let _ = tx.send(run(path, engine, bilingual, encoding, cancel, progress));
+                        let _ = tx.send(run(source, engine, bilingual, encoding, cancel, progress));
                         ctx.request_repaint();
                     });
                 }
@@ -425,41 +536,27 @@ impl Translation {
             );
             if ui.button("Clear preview").clicked() {
                 self.output.clear();
+                self.approved = false;
                 self.status.clear();
                 return;
             }
-            if ui.button("Save translated SRT…").clicked() {
+            if ui.button("Save translated copy…").clicked() {
+                let stem = self
+                    .source
+                    .as_ref()
+                    .and_then(|src| src.as_path().file_stem())
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("subtitle");
+                let name = format!("{stem}.translated.srt");
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter("SubRip", &["srt"])
-                    .set_file_name("translated.srt")
+                    .set_file_name(name)
                     .save_file()
                 {
-                    let result = (|| -> Result<(), String> {
-                        if path
-                            .extension()
-                            .and_then(|e| e.to_str())
-                            .is_none_or(|e| !e.eq_ignore_ascii_case("srt"))
-                        {
-                            return Err("Choose an SRT filename".into());
-                        }
-                        let encoded = write_srt(&crate::rtl::protect(
-                            &self.output,
-                            self.rtl_marks.unwrap_or(true),
-                        )?);
-                        let mut file = std::fs::OpenOptions::new()
-                            .create_new(true)
-                            .write(true)
-                            .open(&path)
-                            .map_err(|e| e.to_string())?;
-                        let result = file.write_all(encoded.as_bytes()).and_then(|_| file.sync_all());
-                        drop(file);
-                        if let Err(e) = result {
-                            let _ = std::fs::remove_file(path);
-                            return Err(e.to_string());
-                        }
-                        Ok(())
-                    })();
-                    self.status = result.map(|_| "Saved new SRT".to_owned()).unwrap_or_else(|e| e);
+                    let result = save_copy(&path, &self.output, self.rtl_marks.unwrap_or(true));
+                    self.status = result
+                        .map(|_| "Saved new SRT".to_owned())
+                        .unwrap_or_else(|e| e);
                 }
             }
             ui.scope(|ui| {
@@ -479,6 +576,107 @@ impl Drop for Translation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn edited_cue() -> Cue {
+        Cue {
+            start_ms: 18_060,
+            end_ms: 20_062,
+            text: "<i>Guten Morgen!</i>".into(),
+        }
+    }
+
+    #[test]
+    fn editor_copy_preserves_edits_without_opening_source_or_authorizing_workers() {
+        let mut t = Translation::default();
+        t.approved = true;
+        t.encoding = Encoding::Windows1252;
+        assert!(t.load_editor("deu".into(), vec![edited_cue()], "missing/movie.srt".into()));
+        assert!(!t.approved);
+        assert_eq!(t.encoding, Encoding::Auto);
+        assert!(matches!(t.engine(), Some(Engine::Local("DE", "AR"))));
+        t.worker = true;
+        assert!(t.engine().is_none());
+        t.id = "local-worker".into();
+        assert!(matches!(t.engine(), Some(Engine::Worker(_, true))));
+        let cues = t.source.clone().unwrap().cues(Encoding::Utf16Le).unwrap();
+        assert_eq!(&*cues, &[edited_cue()]);
+        let out = assemble(&cues, vec!["صباح الخير!".into()], true).unwrap();
+        assert_eq!((out[0].start_ms, out[0].end_ms), (18_060, 20_062));
+        assert_eq!(out[0].text, "<i>Guten Morgen!</i>\nصباح الخير!");
+    }
+
+    #[test]
+    fn changing_source_replaces_snapshot_and_resets_approval() {
+        let mut t = Translation::default();
+        let load = |t: &mut Translation| {
+            t.load_editor("unknown".into(), vec![edited_cue()], "edited.srt".into())
+        };
+        let (_tx, rx) = mpsc::channel();
+        t.pending = Some(rx);
+        assert!(!load(&mut t));
+        t.pending = None;
+        t.output.push(edited_cue());
+        assert!(!load(&mut t));
+        t.output.clear();
+        assert!(load(&mut t));
+        assert!(t.engine().is_none());
+        t.approved = true;
+        assert!(t.load_download("new.srt".into(), "EN"));
+        assert!(!t.approved);
+        assert!(matches!(t.source.as_ref(), Some(Source::File(_))));
+        assert!(matches!(t.engine(), Some(Engine::Local("EN", "AR"))));
+    }
+
+    #[test]
+    fn editor_sources_have_the_same_translation_limits_as_files() {
+        for cues in [
+            vec![],
+            vec![Cue {
+                text: "x".repeat(4097),
+                ..edited_cue()
+            }],
+            vec![edited_cue(); 5001],
+        ] {
+            let source = Source::Editor {
+                path: "edited.srt".into(),
+                cues: cues.into(),
+            };
+            assert!(source.cues(Encoding::Auto).is_err());
+        }
+    }
+
+    #[test]
+    fn export_writes_only_a_new_srt_and_keeps_source_intact() {
+        let dir = std::env::temp_dir().join(format!(
+            "subloader-translation-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let original = dir.join("movie.srt");
+        let copy = dir.join("movie.translated.srt");
+        let cues = [edited_cue()];
+        let translated = assemble(&cues, vec!["صباح الخير!".into()], false).unwrap();
+        save_copy(&original, &cues, false).unwrap();
+        assert!(save_copy(&original, &translated, false).is_err());
+        assert!(save_copy(&copy.with_extension("txt"), &translated, false).is_err());
+        save_copy(&copy, &translated, false).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&original).unwrap(),
+            write_srt(&cues)
+        );
+        assert_eq!(
+            parse_srt(&std::fs::read_to_string(&copy).unwrap()).unwrap(),
+            translated
+        );
+        std::fs::remove_file(original).unwrap();
+        std::fs::remove_file(copy).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
     #[test]
     fn bilingual_preserves_times() {
         let c = Cue {

@@ -1,530 +1,671 @@
-use super::{reference_at, Action, Editor};
-use crate::{
-    icons::{self, Icon},
-    language, language_ui, subtitle_display,
-    subtitle_text::format_time,
-    theme,
+//! Fixed transport and independently clipped, resizable panes.
+use super::{
+    format_time, formatting,
+    session::Tray,
+    timeline::{Event, Tracks},
+    Action, Editor,
 };
-use eframe::egui::{self, vec2, Align, Align2, FontId, Layout, RichText, ScrollArea, Ui};
+use crate::{icons, language, subtitle_display, theme};
+use eframe::egui::{
+    self, pos2, vec2, Align, Color32, Layout, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
+};
+
+fn pane(ui: &mut Ui, name: &str, r: Rect, add: impl FnOnce(&mut Ui)) {
+    if r.width() < 1. || r.height() < 1. {
+        return;
+    }
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt(name)
+            .max_rect(r)
+            .layout(Layout::top_down(Align::Min)),
+    );
+    child.set_clip_rect(r.intersect(ui.clip_rect()));
+    child.spacing_mut().item_spacing = vec2(6., 4.);
+    child.spacing_mut().button_padding = vec2(8., 4.);
+    child.spacing_mut().interact_size.y = child.spacing().interact_size.y.clamp(30., 36.);
+    add(&mut child);
+}
+fn card(ui: &Ui, r: Rect) {
+    ui.painter().rect(
+        r,
+        6.,
+        ui.visuals().panel_fill,
+        ui.visuals().widgets.noninteractive.bg_stroke,
+        StrokeKind::Inside,
+    );
+}
+fn grip(ui: &Ui, r: Rect, horizontal: bool, value: &mut f32, total: f32) {
+    let response = ui
+        .interact(r, ui.id().with(("grip", horizontal)), Sense::drag())
+        .on_hover_cursor(if horizontal {
+            egui::CursorIcon::ResizeVertical
+        } else {
+            egui::CursorIcon::ResizeHorizontal
+        });
+    if response.dragged() {
+        let d = response.drag_delta();
+        *value = (*value + (if horizontal { d.y } else { d.x }) / total).clamp(0.1, 0.9);
+    }
+    let size = if horizontal {
+        vec2(36., 2.)
+    } else {
+        vec2(2., 36.)
+    };
+    ui.painter().rect_filled(
+        Rect::from_center_size(r.center(), size),
+        1.,
+        if response.hovered() {
+            theme::accent(ui.visuals().dark_mode)
+        } else {
+            ui.visuals().widgets.noninteractive.bg_stroke.color
+        },
+    );
+}
+fn stamp(ms: u64) -> String {
+    let t = format_time(ms).replace(',', ".");
+    if ms < 3_600_000 {
+        t[3..].to_string()
+    } else {
+        t
+    }
+}
+fn cell(ui: &mut Ui, r: Rect, text: &str, ink: Color32, bold: bool) {
+    let text = formatting::plain(text);
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(r)
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+    child.set_clip_rect(r.intersect(ui.clip_rect()));
+    child.visuals_mut().override_text_color = Some(ink);
+    if subtitle_display::needs_rtl(&text) {
+        subtitle_display::show(&mut child, &text, false);
+    } else {
+        let label = RichText::new(text.replace('\n', "  "))
+            .size(if r.width() > 205. { 15. } else { 14. })
+            .color(ink);
+        child.add(
+            egui::Label::new(if bold { label.strong() } else { label })
+                .truncate()
+                .selectable(false),
+        );
+    }
+}
+fn heading(ui: &mut Ui, r: Rect, code: &str, locked: bool) {
+    let dark = ui.visuals().dark_mode;
+    let col = if locked {
+        Color32::from_rgb(0, 123, 106)
+    } else {
+        Color32::from_rgb(12, 85, 200)
+    };
+    let badge = Rect::from_center_size(pos2(r.left() + 21., r.center().y), vec2(32., 21.));
+    let name = language::name(code);
+    let label = if locked { "Reference" } else { "Editable" };
+    let start = if code.is_empty() {
+        6.
+    } else {
+        ui.painter().rect_filled(badge, 4., col);
+        ui.painter().text(
+            badge.center(),
+            egui::Align2::CENTER_CENTER,
+            language::code(code).unwrap_or("CC"),
+            egui::FontId::proportional(12.),
+            Color32::WHITE,
+        );
+        44.
+    };
+    let mut rect = r;
+    rect.min.x += start;
+    let text: String = if locked {
+        if rect.width() > 218. {
+            format!("{name}  ·  Reference · read-only")
+        } else if rect.width() > 132. {
+            "Reference · read-only".into()
+        } else {
+            "Reference".into()
+        }
+    } else if code.is_empty() {
+        label.into()
+    } else if rect.width() > 143. {
+        format!("{name}  ·  {label}")
+    } else {
+        name.into()
+    };
+    cell(
+        ui,
+        rect,
+        &text,
+        if locked && !dark {
+            col
+        } else {
+            ui.visuals().strong_text_color()
+        },
+        true,
+    );
+}
 
 impl Editor {
-    pub(crate) fn show(&mut self, ui: &mut Ui, library: bool, status: &mut String) -> Action {
-        let compact = ui.available_width() < 720.;
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut Ui,
+        library: bool,
+        status: &mut String,
+        recent: &crate::recent_tracks::RecentTracks,
+    ) -> Action {
+        if !self.loaded() {
+            return Action::Stay;
+        }
+        self.poll(status);
+        let ctx = ui.ctx().clone();
+        let busy =
+            self.session.pending.is_some() || self.session.proposal.is_some() || self.confirm_leave;
+        if busy {
+            self.pause();
+        }
+        self.tick(&ctx);
+        if self.session.play.playing {
+            self.follow(&ctx);
+        }
         let mut action = Action::Stay;
-        let mut back = false;
-        let mut save = false;
-        let narrow = ui.available_width() < 640.;
-        let height = theme::height(ui).max(38.);
-        ui.horizontal(|ui| {
-            let destination = if library { "Library" } else { "Tools" };
-            back = icons::action(
-                ui,
-                Icon::ChevronLeft,
-                (!narrow).then_some(destination),
-                &format!("Return to {destination}"),
-                height,
-                true,
-            )
-            .clicked();
-            if !narrow {
-                ui.separator();
-            }
-            let space = if narrow {
-                0.
-            } else if ui.available_width() > 700. {
-                405.
-            } else {
-                348.
-            };
-            let size = vec2((ui.available_width() - space).max(52.), 0.);
-            ui.allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
-                ui.set_width(size.x);
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(&self.title)
-                            .size(if compact { 18. } else { 23. })
-                            .strong(),
-                    )
-                    .truncate(),
-                )
-                .on_hover_text(&self.title);
-                ui.horizontal(|ui| {
-                    if !self.language.is_empty() {
-                        language_ui::badge(ui, &self.language, 22.);
-                    }
-                    let mut parts = Vec::new();
-                    if !narrow && !self.language.is_empty() {
-                        parts.push(language::name(&self.language));
-                    }
-                    if !self.release.is_empty() {
-                        parts.push(&self.release);
-                    }
-                    parts.push("SRT");
-                    let text = parts.join("  ·  ");
-                    ui.add(egui::Label::new(RichText::new(&text).weak()).truncate())
-                        .on_hover_text(text);
-                });
-            });
-            if !narrow {
-                self.actions(ui, &mut save);
-            }
-        });
-        if narrow {
-            ui.horizontal_wrapped(|ui| self.actions(ui, &mut save));
-        }
-        if !self.confirm_leave {
-            save |= ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S));
-            if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
-                self.list_open = true;
-                ui.memory_mut(|m| m.request_focus(egui::Id::new("editor-find")));
-            }
-        }
-        if !status.is_empty() {
-            ui.horizontal(|ui| {
-                if icons::action(ui, Icon::Dismiss, None, "Dismiss message", height, true).clicked()
-                {
-                    status.clear();
-                }
-                ui.add(egui::Label::new(status.as_str()).truncate())
-                    .on_hover_text(status.as_str());
-            });
-        }
-        ui.separator();
-        if compact {
-            if self.list_open {
-                if icons::action(
-                    ui,
-                    Icon::ChevronLeft,
-                    Some("Current cue"),
-                    "Return to the current cue",
-                    height,
-                    true,
-                )
-                .clicked()
-                {
-                    self.list_open = false;
-                }
-                self.list(ui);
-            } else {
-                ScrollArea::vertical()
-                    .id_salt("cue-card")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        if self.selected > 0 && self.row(ui, self.selected - 1, height) {
-                            self.go_to(self.selected - 1);
-                        }
-                        self.details(ui, true);
-                        if self.selected + 1 < self.cues.len()
-                            && self.row(ui, self.selected + 1, height)
-                        {
-                            self.go_to(self.selected + 1);
-                        }
-                    });
-            }
+        let r = ui.available_rect_before_wrap();
+        let narrow = r.width() < 755.;
+        let full = self.session.fullscreen;
+        let t = self
+            .session
+            .timeline
+            .height(self.reference.is_some(), r.width());
+        let timeline =
+            Rect::from_min_max(pos2(r.left(), (r.bottom() - t).max(r.top() + 116.)), r.max);
+        let dock = Rect::from_min_max(
+            pos2(r.left(), timeline.top() - 48.),
+            pos2(r.right(), timeline.top() - 3.),
+        );
+        let mut body = r;
+        body.min.y += if full { 0. } else { 46. };
+        body.max.y = if full {
+            timeline.top() - 4.
         } else {
-            let area = ui.available_size();
-            let left = area.x * 0.53;
-            ui.horizontal_top(|ui| {
-                ui.allocate_ui_with_layout(
-                    vec2(left, area.y),
-                    Layout::top_down(Align::Min),
-                    |ui| {
-                        ui.set_width(left);
-                        self.list(ui);
-                    },
-                );
-                ui.separator();
-                ui.allocate_ui_with_layout(
-                    ui.available_size(),
-                    Layout::top_down(Align::Min),
-                    |ui| {
-                        ScrollArea::vertical()
-                            .id_salt("cue-detail")
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| self.details(ui, false));
-                    },
-                );
-            });
-        }
-        if back {
-            if self.has_edits() {
-                self.confirm_leave = true;
-            } else {
-                action = Action::Leave;
+            dock.top() - 6.
+        };
+        let short = body.height() - (if status.is_empty() { 0. } else { 29. }) < 295.;
+        let compact = narrow || short;
+        let list = self.list_open || self.session.list_only || (short && !self.session.detail);
+        if !busy && ctx.memory(|m| m.top_modal_layer().is_none()) {
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+                if full {
+                    self.session.fullscreen = false;
+                } else if self.session.tray != Tray::Closed {
+                    self.session.tray = Tray::Closed;
+                } else if self.session.find_open {
+                    self.toggle_find();
+                }
             }
-        } else if save {
-            action = Action::Save { leave: false };
+            if !ctx.egui_wants_keyboard_input()
+                && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space))
+            {
+                self.toggle_play();
+            }
         }
-        if self.confirm_leave {
-            let dialog = egui::Modal::new(egui::Id::new("editor-leave")).show(ui.ctx(), |ui| {
-                ui.set_max_width(320.);
-                ui.heading("Unsaved subtitle edits");
-                ui.label("Save a new copy before leaving?");
-                ui.horizontal_wrapped(|ui| {
-                    if icons::primary(ui, Icon::Save, "Save a copy", true, 0.).clicked() {
-                        action = Action::Save { leave: true };
-                        ui.close();
-                    }
-                    if ui.button("Keep editing").clicked() {
-                        ui.close();
-                    }
-                    if ui.button("Discard changes").clicked() {
-                        action = Action::Leave;
-                        ui.close();
-                    }
+        if !full {
+            let top = Rect::from_min_size(r.min, vec2(r.width(), 40.));
+            pane(ui, "title", top, |ui| {
+                self.header(
+                    ui,
+                    library,
+                    compact.then_some(list),
+                    status,
+                    &mut action,
+                    busy,
+                )
+            });
+            if !status.is_empty() {
+                let notice = Rect::from_min_size(body.min, vec2(body.width(), 28.));
+                pane(ui, "notice", notice, |ui| {
+                    ui.spacing_mut().interact_size.y = 25.;
+                    ui.horizontal(|ui| {
+                        if ui
+                            .small_button("×")
+                            .on_hover_text("Dismiss message")
+                            .clicked()
+                        {
+                            status.clear();
+                        }
+                        ui.add(egui::Label::new(status.as_str()).truncate())
+                            .on_hover_text(status.as_str());
+                    });
                 });
+                body.min.y += 29.;
+            }
+            if compact || self.session.list_only {
+                if list {
+                    pane(ui, "table", body, |ui| self.list(ui));
+                } else {
+                    self.right(ui, body);
+                }
+            } else {
+                let s = &mut self.session;
+                if s.left == 0. {
+                    s.left = 0.51;
+                }
+                let w = (body.width() * s.left).clamp(348., body.width() - 329.);
+                let mut left = body;
+                left.max.x = left.left() + w;
+                let mut right = body;
+                right.min.x = left.right() + 9.;
+                grip(
+                    ui,
+                    Rect::from_min_max(left.right_top(), right.left_bottom()),
+                    false,
+                    &mut s.left,
+                    body.width(),
+                );
+                pane(ui, "table", left, |ui| self.list(ui));
+                self.right(ui, right);
+            }
+            card(ui, dock);
+            pane(ui, "dock", dock.shrink2(vec2(5., 3.)), |ui| {
+                self.dock(ui, status, &mut action, recent)
             });
-            if dialog.should_close() {
-                self.confirm_leave = false;
+        } else {
+            pane(ui, "cinema", body, |ui| self.preview(ui));
+        }
+        let before = self.session.play.position;
+        let mut event = None;
+        card(ui, timeline);
+        pane(ui, "timeline", timeline, |ui| {
+            let (lang, other) = self
+                .reference
+                .as_ref()
+                .map_or(("", &[][..]), |(l, c)| (l.as_str(), c.as_slice()));
+            let s = &mut self.session;
+            event = s.timeline.show(
+                ui,
+                Tracks {
+                    cues: &self.cues,
+                    reference: other,
+                    selected: self.selected,
+                    language: &self.language,
+                    reference_language: lang,
+                    waveform: s.media.waveform(),
+                },
+                &mut s.play,
+            );
+        });
+        match event {
+            Some(Event::Select(i)) => {
+                self.go_to(i);
+                if self.dirty {
+                    self.pause();
+                    self.cue_seek();
+                }
+            }
+            Some(Event::Edit { index, start, end }) => {
+                self.pause();
+                if let Err(e) = self.move_cue(index, start, end) {
+                    *status = e;
+                } else {
+                    self.cue_seek();
+                }
+            }
+            None if before != self.session.play.position => self.follow(&ctx),
+            None => {}
+        }
+        if self.session.play.playing && self.dirty {
+            if let Err(e) = self.commit() {
+                self.pause();
+                *status = e;
             }
         }
+        let s = &mut self.session;
+        if s.media_path.is_some() {
+            s.media
+                .update(&ctx, s.play.position, s.play.playing, s.play.volume);
+        }
+        if before != s.play.position || s.play.playing {
+            ctx.request_repaint_after(std::time::Duration::from_millis(16));
+        }
+        ui.advance_cursor_after_rect(r);
+        self.dialogs(ui, status, &mut action);
         action
     }
 
-    fn actions(&mut self, ui: &mut Ui, save: &mut bool) {
-        let size = theme::height(ui).max(42.);
-        if self.has_edits() && ui.available_width() >= 390. {
-            ui.colored_label(ui.visuals().warn_fg_color, "Unsaved changes");
-        } else if self.has_edits() {
-            ui.colored_label(ui.visuals().warn_fg_color, "Unsaved");
-        }
-        if ui
-            .add_enabled(
-                self.dirty || !self.undo.is_empty(),
-                egui::Button::new("Undo").min_size(vec2(size, 0.)),
-            )
-            .clicked()
-        {
-            self.undo();
-        }
-        if ui
-            .add_enabled(
-                !self.dirty && !self.redo.is_empty(),
-                egui::Button::new("Redo").min_size(vec2(size, 0.)),
-            )
-            .clicked()
-        {
-            self.redo();
-        }
-        *save = icons::primary(ui, Icon::Save, "Save a copy", true, 0.).clicked();
-    }
-
     fn list(&mut self, ui: &mut Ui) {
-        ui.horizontal_wrapped(|ui| {
-            let find = ui.add(
-                egui::TextEdit::singleline(&mut self.filter)
-                    .id(egui::Id::new("editor-find"))
-                    .hint_text("Find in subtitles")
-                    .desired_width((ui.available_width() - 155.).max(95.)),
-            );
-            icons::named(ui, &find, "Find in subtitles");
-            let previous = self.edits_only;
-            egui::ComboBox::from_id_salt("cue-filter")
-                .selected_text(if self.edits_only {
-                    "Edited cues"
-                } else {
-                    "All cues"
-                })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.edits_only, false, "All cues");
-                    ui.selectable_value(&mut self.edits_only, true, "Edited cues");
-                })
-                .response
-                .on_hover_text("Filter cues");
-            if find.changed() || self.edits_only != previous {
-                self.refresh_matches();
-            }
-        });
+        let area = ui.available_rect_before_wrap();
+        card(ui, area);
+        if self.session.find_open {
+            ui.horizontal(|ui| {
+                let field = ui.add(
+                    egui::TextEdit::singleline(&mut self.filter)
+                        .hint_text("Find in cues")
+                        .desired_width((area.width() - 109.).max(60.)),
+                );
+                if self.session.focus_find {
+                    field.request_focus();
+                    self.session.focus_find = false;
+                }
+                if field.changed() | ui.checkbox(&mut self.edits_only, "Edited").changed() {
+                    self.refresh_matches();
+                }
+            });
+        }
+        let dual = self.reference.is_some();
+        let columns = |r: Rect| {
+            let time = if r.width() > 450. { 99. } else { 74. };
+            let w = (r.width() - time - 8.) / if dual { 2. } else { 1. };
+            let first = pos2(r.left() + time, r.top());
+            (
+                Rect::from_min_max(r.min, pos2(first.x, r.bottom())),
+                Rect::from_min_size(first, vec2(w, r.height())),
+                Rect::from_min_size(first + vec2(w, 0.), vec2(w, r.height())),
+            )
+        };
+        let (header, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.), Sense::hover());
+        let (time, a, b) = columns(header);
+        let ink = ui.visuals().text_color();
+        let dim = theme::secondary(ui.visuals().dark_mode);
+        let edge = ui.visuals().widgets.noninteractive.bg_stroke;
+        let blue = theme::accent(ui.visuals().dark_mode);
+        cell(ui, time.shrink(5.), "Time", ink, true);
+        heading(ui, a, &self.language, false);
+        if let Some((code, _)) = &self.reference {
+            heading(ui, b, code, true);
+        }
+        ui.painter().hline(area.x_range(), header.bottom(), edge);
         if self.matches.is_empty() {
-            ui.weak("No matching cues.");
-            if ui.button("Clear filters").clicked() {
-                self.filter.clear();
-                self.edits_only = false;
-                self.refresh_matches();
-            }
+            ui.weak("No matching cues");
             return;
         }
-        let h = theme::height(ui).max(42.);
-        let mut scroll = ScrollArea::vertical()
-            .id_salt("cue-list")
+        let row = if area.height() < 275. {
+            44.
+        } else if area.height() > 460. {
+            59.
+        } else {
+            53.
+        };
+        let mut scroll = egui::ScrollArea::vertical()
+            .id_salt("lines")
             .auto_shrink([false, false]);
-        if std::mem::take(&mut self.reveal) {
-            let index = self.matches.binary_search(&self.selected).unwrap_or(0);
-            let y = (h + ui.spacing().item_spacing.y) * (index as f32 + 0.5)
-                - ui.available_height() / 2.;
-            scroll = scroll.vertical_scroll_offset(y.max(0.));
-        }
-        let mut target = None;
-        scroll.show_rows(ui, h, self.matches.len(), |ui, range| {
-            for n in range {
-                let i = self.matches[n];
-                if self.row(ui, i, h) {
-                    target = Some(i);
-                }
+        ui.spacing_mut().item_spacing.y = 0.;
+        if self.reveal {
+            if let Ok(index) = self.matches.binary_search(&self.selected) {
+                let offset = (index as f32 * row - (ui.available_height() - row) * 0.45).max(0.);
+                scroll = scroll.vertical_scroll_offset(offset);
             }
-        });
-        if let Some(i) = target {
-            self.go_to(i);
             self.reveal = false;
         }
-    }
-
-    fn row(&self, ui: &mut Ui, i: usize, height: f32) -> bool {
-        let cue = &self.cues[i];
-        let selected = self.selected == i;
-        let raw = if selected {
-            &self.draft.text
-        } else {
-            &cue.text
-        };
-        let stamp = if selected {
-            self.draft.start.clone()
-        } else {
-            format_time(cue.start_ms)
-        };
-        let (rect, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::click());
-        let accent = theme::accent(ui.visuals().dark_mode);
-        let painter = ui.painter();
-        if selected {
-            painter.rect_filled(rect, 6, ui.visuals().selection.bg_fill);
-            painter.rect_filled(
-                egui::Rect::from_min_size(rect.min, vec2(4., height)),
-                3,
-                accent,
-            );
-        } else if response.hovered() {
-            painter.rect_filled(rect, 6, ui.visuals().widgets.hovered.weak_bg_fill);
-        } else {
-            painter.hline(
-                rect.x_range(),
-                rect.bottom(),
-                ui.visuals().widgets.noninteractive.bg_stroke,
-            );
-        }
-        let edited = cue != &self.baseline[i] || (selected && self.dirty);
-        let secondary = if edited {
-            accent
-        } else {
-            theme::secondary(ui.visuals().dark_mode)
-        };
-        let left = rect.left_center();
-        let number = if edited {
-            format!("{}*", i + 1)
-        } else {
-            (i + 1).to_string()
-        };
-        painter.text(
-            left + vec2(10., 0.),
-            Align2::LEFT_CENTER,
-            number,
-            FontId::proportional(13.),
-            secondary,
-        );
-        let mut offset = 60.;
-        if rect.width() > 325. {
-            painter
-                .with_clip_rect(
-                    rect.intersect(egui::Rect::from_min_size(rect.min, vec2(162., height))),
-                )
-                .text(
-                    left + vec2(offset, 0.),
-                    Align2::LEFT_CENTER,
-                    &stamp,
-                    FontId::monospace(13.),
-                    secondary,
-                );
-            offset = 170.;
-        }
-        let clip = egui::Rect::from_min_max(rect.min + vec2(offset, 0.), rect.max - vec2(8., 0.));
-        let text = raw
-            .chars()
-            .take(240)
-            .collect::<String>()
-            .replace(['\r', '\n'], " ");
-        if subtitle_display::needs_rtl(&text) {
-            let mut line =
-                ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(
-                    clip.left_center() - vec2(0., 12.),
-                    vec2(clip.width(), 24.),
-                )));
-            line.shrink_clip_rect(line.max_rect());
-            subtitle_display::show(&mut line, &text, false);
-        } else {
-            painter.with_clip_rect(clip).text(
-                clip.left_center(),
-                Align2::LEFT_CENTER,
-                &text,
-                FontId::proportional(15.),
-                ui.visuals().text_color(),
-            );
-        }
-        icons::focus(ui, &response);
-        let label = format!(
-            "Cue {} · {} to {} · {}",
-            i + 1,
-            stamp,
-            format_time(cue.end_ms),
-            raw
-        );
-        response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, &label)
-        });
-        response.clicked()
-    }
-
-    fn details(&mut self, ui: &mut Ui, compact: bool) {
-        let size = theme::height(ui).max(40.);
-        ui.horizontal_wrapped(|ui| {
-            ui.heading(format!("Cue {}", self.selected + 1));
-            ui.weak(format!("of {}", self.cues.len()));
-            if compact
-                && icons::action(ui, Icon::List, None, "Find in cue list", size, true).clicked()
-            {
-                self.list_open = true;
-                self.reveal = true;
-            }
-            if icons::action(
-                ui,
-                Icon::ChevronLeft,
-                None,
-                "Previous cue",
-                size,
-                self.selected > 0,
-            )
-            .clicked()
-            {
-                self.go_to(self.selected - 1);
-            }
-            if icons::action(
-                ui,
-                Icon::ChevronRight,
-                None,
-                "Next cue",
-                size,
-                self.selected + 1 < self.cues.len(),
-            )
-            .clicked()
-            {
-                self.go_to(self.selected + 1);
-            }
-        });
-        let mut edited = false;
-        // Bound egui's retained text state and prevent Ctrl+Z from inserting
-        // another cue's contents after a selection change or file handoff.
-        let field_id = |name| egui::Id::new(("editor-field", name));
-        if std::mem::take(&mut self.reset_fields) {
-            for name in ["Start", "End", "Text"] {
-                egui::TextEdit::store_state(ui.ctx(), field_id(name), Default::default());
-            }
-        }
-        ui.scope(|ui| {
-            ui.columns(2, |columns| {
-                for (col, (label, value)) in columns.iter_mut().zip([
-                    ("Start", &mut self.draft.start),
-                    ("End", &mut self.draft.end),
-                ]) {
-                    let name = col.label(label);
-                    edited |= col
-                        .add(
-                            egui::TextEdit::singleline(value)
-                                .id(field_id(label))
-                                .font(FontId::monospace(14.))
-                                .char_limit(30)
-                                .desired_width(f32::INFINITY),
-                        )
-                        .labelled_by(name.id)
-                        .changed();
+        let mut click = None;
+        scroll.show_rows(ui, row, self.matches.len(), |ui, range| {
+            for n in range {
+                let i = self.matches[n];
+                let cue = &self.cues[i];
+                let selected = self.selected == i;
+                let (r, response) = ui.allocate_exact_size(vec2(area.width(), row), Sense::click());
+                if selected || response.hovered() {
+                    ui.painter().rect_filled(
+                        r.shrink(1.),
+                        2.,
+                        if selected {
+                            ui.visuals().selection.bg_fill
+                        } else {
+                            ui.visuals().widgets.hovered.weak_bg_fill
+                        },
+                    );
                 }
-            });
-            if let (Ok(start), Ok(end)) = (
-                crate::subtitle_text::timestamp(self.draft.start.trim()),
-                crate::subtitle_text::timestamp(self.draft.end.trim()),
-            ) {
-                if end > start {
-                    ui.weak(format!("Duration {:.2} s", (end - start) as f64 / 1000.));
+                if selected {
+                    ui.painter()
+                        .rect_filled(Rect::from_min_size(r.min, vec2(4., row)), 2., blue);
                 }
-            }
-            ui.add_space(6.);
-            ui.horizontal(|ui| {
-                if self.language.is_empty() {
-                    ui.strong("Cue text");
+                ui.painter().hline(r.x_range(), r.bottom(), edge);
+                let (time, a, b) = columns(r);
+                for (start, t) in [(true, cue.start_ms), (false, cue.end_ms)] {
+                    ui.painter().text(
+                        pos2(
+                            time.left() + 9.,
+                            time.center().y + if start { -9. } else { 9. },
+                        ),
+                        egui::Align2::LEFT_CENTER,
+                        stamp(t),
+                        egui::FontId::proportional(if r.width() > 450. { 13. } else { 11. }),
+                        if start { ink } else { dim },
+                    );
+                }
+                let text = if selected {
+                    self.draft.text.as_str()
                 } else {
-                    language_ui::badge(ui, &self.language, 26.);
-                    ui.strong(language::name(&self.language));
+                    &cue.text
+                };
+                cell(
+                    ui,
+                    a.shrink(5.),
+                    text,
+                    if selected { blue } else { ink },
+                    selected,
+                );
+                if let Some((_, track)) = &self.reference {
+                    if let Some(other) = self.session.other.best(track, cue) {
+                        cell(ui, b.shrink(5.), &other.text, ink, selected);
+                    } else {
+                        cell(ui, b.shrink(5.), "–", dim, false);
+                    }
                 }
-            });
-            let rtl = subtitle_display::needs_rtl(&self.draft.text);
-            let edit = ui.add(
-                egui::TextEdit::multiline(&mut self.draft.text)
-                    .id(field_id("Text"))
-                    .char_limit(64 * 1024 + 1)
-                    .font(FontId::proportional(19.))
-                    .horizontal_align(if rtl { Align::Max } else { Align::Min })
-                    .desired_rows(if compact { 3 } else { 4 })
-                    .desired_width(f32::INFINITY)
-                    .margin(egui::Margin::same(9)),
-            );
-            icons::named(ui, &edit, "Cue text");
-            edited |= edit.changed();
-            if rtl {
-                ui.weak("Reading preview");
-                subtitle_display::show(ui, &self.draft.text, false);
-            }
-        });
-        if edited {
-            self.dirty = self.proposal().as_ref() != Ok(&self.cues[self.selected]);
-        }
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(self.dirty, egui::Button::new("Apply"))
-                .clicked()
-            {
-                let _ = self.commit();
-            }
-            if ui
-                .add_enabled(
-                    self.dirty || self.cues[self.selected] != self.baseline[self.selected],
-                    egui::Button::new("Revert cue"),
-                )
-                .clicked()
-            {
-                self.revert();
-            }
-        });
-        let cue = match self.proposal() {
-            Ok(c) => c,
-            Err(error) => {
-                ui.colored_label(ui.visuals().error_fg_color, error);
-                return;
-            }
-        };
-        let overlap = self.cues.iter().enumerate().find(|(i, c)| {
-            *i != self.selected && c.start_ms < cue.end_ms && cue.start_ms < c.end_ms
-        });
-        if let Some((i, _)) = overlap {
-            ui.colored_label(
-                ui.visuals().warn_fg_color,
-                format!("Overlaps cue {}", i + 1),
-            );
-        } else if !compact {
-            ui.weak("No overlap for this cue");
-        }
-        if let Some((lang, track)) = &self.reference {
-            ui.separator();
-            ui.horizontal_wrapped(|ui| {
-                if !lang.is_empty() {
-                    language_ui::badge(ui, lang, 26.);
-                    ui.strong(language::name(lang));
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::WidgetType::Button,
+                        true,
+                        selected,
+                        format!("Cue {} · {}", i + 1, text),
+                    )
+                });
+                if response.clicked() {
+                    click = Some(i);
                 }
-                ui.weak("Reference · read-only");
-            });
-            if let Some(text) = reference_at(track, &cue) {
-                subtitle_display::show(ui, text, false);
+                icons::focus(ui, &response);
+            }
+        });
+        for x in [a.left(), b.left()]
+            .into_iter()
+            .take(if dual { 2 } else { 1 })
+        {
+            ui.painter().vline(x, area.y_range(), edge);
+        }
+        if let Some(i) = click {
+            self.pause();
+            self.go_to(i);
+            self.cue_seek();
+            self.session.media.seek();
+            self.session.list_only = false;
+        }
+    }
+
+    fn right(&mut self, ui: &mut Ui, r: Rect) {
+        let s = &mut self.session;
+        if s.hide_preview || r.height() < 295. && !s.hide_text {
+            pane(ui, "draft", r, |ui| self.text(ui));
+            return;
+        }
+        if s.hide_text {
+            pane(ui, "preview", r, |ui| self.preview(ui));
+            return;
+        }
+        if s.upper == 0. {
+            s.upper = 0.61;
+        }
+        let h = (r.height() * s.upper).clamp(96., r.height() - 178.);
+        let mut upper = r;
+        upper.max.y = r.top() + h;
+        let mut lower = r;
+        lower.min.y = upper.bottom() + 9.;
+        grip(
+            ui,
+            Rect::from_min_max(upper.left_bottom(), lower.right_top()),
+            true,
+            &mut s.upper,
+            r.height(),
+        );
+        pane(ui, "preview", upper, |ui| self.preview(ui));
+        pane(ui, "draft", lower, |ui| self.text(ui));
+    }
+    fn preview(&mut self, ui: &mut Ui) {
+        let r = ui.available_rect_before_wrap();
+        let s = &self.session;
+        let p = ui.painter();
+        p.rect_filled(r, 6., Color32::BLACK);
+        if let Some(texture) = s.media.frame() {
+            let size = texture.size_vec2();
+            let scale = (r.width() / size.x).min(r.height() / size.y);
+            p.image(
+                texture.id(),
+                Rect::from_center_size(r.center(), size * scale),
+                Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
+                Color32::WHITE,
+            );
+        }
+        let t = s.play.position;
+        let mut lines = Vec::new();
+        let draft = self.dirty.then(|| self.proposal().ok()).flatten();
+        for i in s.main.active(&self.cues, t, t.saturating_add(1)).take(6) {
+            if i == self.selected {
+                if let Some(c) = &draft {
+                    if c.start_ms > t || c.end_ms <= t {
+                        continue;
+                    }
+                }
+                lines.push(self.draft.text.as_str());
             } else {
-                ui.weak("No matching line");
+                lines.push(&self.cues[i].text);
             }
         }
+        if draft
+            .as_ref()
+            .is_some_and(|c| c.start_ms <= t && t < c.end_ms)
+            && !(self.cues[self.selected].start_ms <= t && t < self.cues[self.selected].end_ms)
+        {
+            lines.push(&self.draft.text);
+        }
+        if let Some((_, track)) = &self.reference {
+            lines.extend(
+                s.other
+                    .active(track, t, t.saturating_add(1))
+                    .take(6)
+                    .map(|i| track[i].text.as_str()),
+            );
+        }
+        let msg = if s.media_path.is_none() {
+            "Subtitle preview"
+        } else {
+            s.media.status()
+        };
+        let bar = r.shrink(8.);
+        let status = Rect::from_min_size(bar.min, vec2(bar.width() - 44., 24.));
+        p.with_clip_rect(status).text(
+            status.left_center(),
+            egui::Align2::LEFT_CENTER,
+            msg,
+            egui::FontId::proportional(12.),
+            Color32::from_gray(202),
+        );
+        formatting::paint(ui, r.shrink(4.), &lines);
+        let btn = Rect::from_min_size(bar.right_top() - vec2(34., 0.), vec2(34., 32.));
+        let expand = ui.interact(btn, ui.id().with("expand"), Sense::click());
+        let label = if self.session.fullscreen {
+            "Restore editor (Esc)"
+        } else {
+            "Expand preview"
+        };
+        expand.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+        ui.painter()
+            .rect_filled(btn, 5., Color32::from_black_alpha(155));
+        for x in [-1., 1.] {
+            for y in [-1., 1.] {
+                let corner = btn.center() + vec2(x * 8., y * 7.);
+                let stroke = Stroke::new(1.7, Color32::WHITE);
+                ui.painter()
+                    .line_segment([corner, corner - vec2(x * 5., 0.)], stroke);
+                ui.painter()
+                    .line_segment([corner, corner - vec2(0., y * 5.)], stroke);
+            }
+        }
+        if expand.on_hover_text(label).clicked() {
+            self.session.fullscreen = !self.session.fullscreen;
+        }
+    }
+    fn text(&mut self, ui: &mut Ui) {
+        let rect = ui.available_rect_before_wrap();
+        card(ui, rect);
+        let id = self.text_id();
+        pane(ui, "inset", rect.shrink2(vec2(9., 6.)), |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("fields")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let mut changed = false;
+                    let width = ui.available_width();
+                    ui.horizontal(|ui| {
+                        if width >= 430. {
+                            let lang = language::name(&self.language);
+                            ui.strong(if lang.is_empty() {
+                                format!("Cue {}", self.selected + 1)
+                            } else {
+                                format!("Edit {lang}  ·  {}", self.selected + 1)
+                            });
+                        }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.allocate_ui_with_layout(
+                                vec2(272., 32.),
+                                Layout::top_down(Align::Min),
+                                |ui| {
+                                    changed |= formatting::toolbar(ui, &mut self.draft.text, id);
+                                },
+                            );
+                        });
+                    });
+                    let h = (rect.height() - 106.).clamp(46., 210.);
+                    let text = ui.add_sized(
+                        vec2(width, h),
+                        egui::TextEdit::multiline(&mut self.draft.text)
+                            .id(id)
+                            .font(egui::FontId::proportional(17.))
+                            .desired_rows(2)
+                            .desired_width(width),
+                    );
+                    icons::named(ui, &text, "Edit selected subtitle");
+                    if text.gained_focus() {
+                        self.pause();
+                    }
+                    changed |= text.changed();
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().interact_size.y = 30.;
+                        ui.spacing_mut().item_spacing.x = 5.;
+                        for (key, value) in [
+                            ("Start", &mut self.draft.start),
+                            ("End", &mut self.draft.end),
+                        ] {
+                            let label = ui.label(key);
+                            let field = ui
+                                .add(
+                                    egui::TextEdit::singleline(value)
+                                        .id(id.with(key))
+                                        .desired_width(101.),
+                                )
+                                .labelled_by(label.id);
+                            changed |= field.changed();
+                        }
+                        if let Ok(c) = self.proposal() {
+                            ui.weak(format!("{:.3} s", (c.end_ms - c.start_ms) as f64 / 1000.));
+                        }
+                    });
+                    if changed {
+                        self.pause();
+                        self.dirty = self.proposal().as_ref() != Ok(&self.cues[self.selected]);
+                    }
+                    if self.dirty {
+                        if let Err(e) = self.proposal() {
+                            ui.colored_label(ui.visuals().error_fg_color, e);
+                        }
+                    }
+                });
+        });
     }
 }
 
@@ -572,7 +713,7 @@ mod tests {
                     ..Default::default()
                 };
                 let output = ctx.run_ui(input, |ui| {
-                    editor.show(ui, true, &mut String::new());
+                    editor.show(ui, true, &mut String::new(), &Default::default());
                     assert!(
                         ui.min_rect().width() <= width + 1.,
                         "width {width}, list {list}: {:?}",
@@ -622,7 +763,7 @@ mod tests {
                 ..Default::default()
             };
             ctx.run_ui(input, |ui| {
-                editor.show(ui, true, &mut String::new());
+                editor.show(ui, true, &mut String::new(), &Default::default());
             })
         };
         for (text, expected) in [("", 0), ("New text", 1)] {

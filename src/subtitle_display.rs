@@ -29,11 +29,13 @@ struct Entry {
     scale: u32,
     color: egui::Color32,
     centered: bool,
+    single_line: bool,
     height: usize,
     texture: egui::TextureHandle,
     truncated: bool,
 }
 struct Renderer {
+    context: Option<egui::Context>,
     fonts: FontSystem,
     swash: SwashCache,
     textures: VecDeque<Entry>,
@@ -44,10 +46,16 @@ impl Renderer {
     fn new() -> Self {
         let mut fonts = FontSystem::new();
         fonts.db_mut().load_font_data(ARABIC_FONT.to_vec());
-        Self { fonts, swash: SwashCache::new(), textures: VecDeque::new(), pixels: 0 }
+        Self { context: None, fonts, swash: SwashCache::new(), textures: VecDeque::new(), pixels: 0 }
     }
 
-    fn show(&mut self, ui: &mut egui::Ui, text: &str, centered: bool) {
+    fn show(&mut self, ui: &mut egui::Ui, text: &str, centered: bool, single_line: bool) {
+        // Texture IDs are scoped to one context, even on the same thread.
+        if self.context.as_ref() != Some(ui.ctx()) {
+            self.textures.clear();
+            self.pixels = 0;
+            self.context = Some(ui.ctx().clone());
+        }
         let scale = ui.ctx().pixels_per_point().clamp(0.75, 3.0);
         let width = (ui.available_width().max(1.0) * scale).floor().clamp(1.0, 2048.0) as usize;
         let color = ui.visuals().text_color();
@@ -55,7 +63,7 @@ impl Renderer {
         // Keep pathological input bounded. Original text remains intact for export.
         let cutoff = text.char_indices().nth(4096).map(|(i, _)| i).unwrap_or(text.len());
         let shown = &text[..cutoff];
-        if let Some(i) = self.textures.iter().position(|e| e.text == shown && e.width == width && e.scale == scale_bits && e.color == color && e.centered == centered && (e.truncated || cutoff == text.len())) {
+        if let Some(i) = self.textures.iter().position(|e| e.text == shown && e.width == width && e.scale == scale_bits && e.color == color && e.centered == centered && e.single_line == single_line && (e.truncated || cutoff == text.len())) {
             let entry = self.textures.remove(i).unwrap();
             let (rect, response) = ui.allocate_exact_size(egui::vec2(width as f32 / scale, entry.height as f32 / scale), egui::Sense::hover());
             response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, response.enabled(), text));
@@ -69,6 +77,9 @@ impl Renderer {
 
         let line_height = 24.0 * scale;
         let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(16.0 * scale, line_height));
+        if single_line {
+            buffer.set_ellipsize(cosmic_text::Ellipsize::End(cosmic_text::EllipsizeHeightLimit::Lines(1)));
+        }
         buffer.set_size(Some(width as f32), Some(line_height * 21.0));
         buffer.set_text(shown, &Attrs::new().family(Family::Name("Noto Sans Arabic")), Shaping::Advanced, centered.then_some(Align::Center));
         buffer.shape_until_scroll(&mut self.fonts, false);
@@ -98,7 +109,7 @@ impl Renderer {
                 if let Some(old) = self.textures.pop_front() { self.pixels -= old.width * old.height; } else { break; }
             }
             self.pixels += area;
-            self.textures.push_back(Entry { text: shown.to_owned(), width, scale: scale_bits, color, centered, height, texture, truncated });
+            self.textures.push_back(Entry { text: shown.to_owned(), width, scale: scale_bits, color, centered, single_line, height, texture, truncated });
         }
         if truncated { ui.small("Preview shortened; export retains the full cue."); }
     }
@@ -121,7 +132,12 @@ pub(crate) fn show(ui: &mut egui::Ui, text: &str, centered: bool) {
         }
         return;
     }
-    RENDERER.with(|r| r.borrow_mut().get_or_insert_with(Renderer::new).show(ui, text, centered));
+    RENDERER.with(|r| r.borrow_mut().get_or_insert_with(Renderer::new).show(ui, text, centered, false));
+}
+
+/// Fit a shaped, centered timeline label on one line.
+pub(crate) fn show_fragment(ui: &mut egui::Ui, text: &str) {
+    RENDERER.with(|r| r.borrow_mut().get_or_insert_with(Renderer::new).show(ui, text, true, true));
 }
 
 #[cfg(test)]

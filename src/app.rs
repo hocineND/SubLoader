@@ -2,6 +2,19 @@ use crate::icons::Icon;
 use crate::{preferences, settings_ui, icons::navigation_button, model::Subtitle, workers::{PendingQuery,SearchResult,DownloadResult},feedback::Feedback, theme::apply_theme};
 use eframe::egui;
 use std::{sync::mpsc::{self,Receiver},time::{Duration,Instant}};
+// Shared by the sidebar and the focused workspace. Two existing deep links
+// remain available without repeating nested destinations in the sidebar.
+const NAVIGATION:[(usize,&str,Icon,egui::Key,u8);8]=[
+    (0,"Search",Icon::Search,egui::Key::Num1,1),
+    (1,"Library",Icon::Library,egui::Key::Num2,2),
+    (7,"Downloads",Icon::ArrowDownload,egui::Key::Num8,8),
+    (3,"Editor",Icon::Edit,egui::Key::Num3,3),
+    (4,"Translation",Icon::Translate,egui::Key::Num4,4),
+    (6,"Dual subtitles",Icon::Merge,egui::Key::Num7,7),
+    (5,"Extensions",Icon::PuzzlePiece,egui::Key::Num5,5),
+    (2,"Settings",Icon::Settings,egui::Key::Num6,6),
+];
+
 pub(crate) struct App {
     pub(crate) video:Option<crate::search_ui::video_input::Draft>,
     pub(crate) video_error:String,
@@ -9,6 +22,7 @@ pub(crate) struct App {
     pub(crate) posters:crate::posters::Picker,
     pub(crate) dual:crate::tools_ui::Tools,
     pub(crate) tools:crate::tools_ui::Tools,
+    batch:crate::tools_ui::Tools,
     extensions:crate::extensions_ui::Extensions,
     pub(crate) downloads:crate::downloads::Downloads,
     pub(crate) translation:crate::translation_ui::Translation,
@@ -31,7 +45,7 @@ impl Default for App {
         let prefs=preferences::load();
         let key=preferences::load_key("SubDL");
         let ss_key=preferences::load_key("SubSource");let os_key=preferences::load_key("OpenSubtitles");
-        Self {saved:Default::default(),video:None,video_error:String::new(),downloads:crate::downloads::Downloads::load(),recent:Default::default(),posters:Default::default(),dual:crate::tools_ui::Tools::dual(),tools:crate::tools_ui::Tools::default(),extensions:crate::extensions_ui::Extensions::default(),translation:crate::translation_ui::Translation::default(),library:crate::library_ui::Library::default(),close_confirm:false,mica_active:false,backdrop_state:None,media:Default::default(),result_media:Default::default(),search_generation:0,focus_search:true,search_running:false,search_provider:crate::search_ui::Provider::All,result_language:String::new(),settings:false,sidebar_collapsed:false,result_language_filter:String::new(),dark:prefs.theme!="Light",styled:false,searched:false,result_filter:String::new(),
+        Self {saved:Default::default(),video:None,video_error:String::new(),downloads:crate::downloads::Downloads::load(),recent:Default::default(),posters:Default::default(),dual:crate::tools_ui::Tools::dual(),tools:crate::tools_ui::Tools::studio(),batch:crate::tools_ui::Tools::default(),extensions:crate::extensions_ui::Extensions::default(),translation:crate::translation_ui::Translation::default(),library:crate::library_ui::Library::default(),close_confirm:false,mica_active:false,backdrop_state:None,media:Default::default(),result_media:Default::default(),search_generation:0,focus_search:true,search_running:false,search_provider:crate::search_ui::Provider::All,result_language:String::new(),settings:false,sidebar_collapsed:false,result_language_filter:String::new(),dark:prefs.theme!="Light",styled:false,searched:false,result_filter:String::new(),
             settings_page:0,page:0,saved_key:key.clone(),saved_os_key:os_key.clone(),saved_ss_key:ss_key.clone(),ss_key,
             index:prefs.index.clone(),blob:prefs.blob.clone(),lang:crate::search_ui::normalized_languages(&prefs.language),prefs:prefs.clone(),saved_prefs:prefs.clone(),prefs_observed:prefs,prefs_changed_at:Instant::now(),
             key,os_key,title:String::new(),season:String::new(),episode:String::new(),
@@ -40,6 +54,13 @@ impl Default for App {
     }
 }
 impl App {
+    fn navigate(&mut self, i:usize){
+        if self.settings && i!=2 {self.persist_keys();}
+        self.settings=i==2;
+        if i==1 && self.page==1 {self.saved.to_grid();}
+        if i!=2 {self.page=i;}
+        if i==0 && !self.searched {self.focus_search=true;}
+    }
     pub(crate) fn poll_search(&mut self, ctx: &egui::Context) {
         let Some(rx) = &self.search_pending else { return };
         let result = match rx.try_recv() {
@@ -72,7 +93,7 @@ impl App {
 
     fn update_blocked(&self) -> bool {
         !self.downloads.pending.is_empty() || self.download_pending.is_some() || self.search_pending.is_some()
-            || self.translation.active() || !self.tools.can_load_downloads() || !self.dual.can_load_downloads()
+            || self.translation.active() || !self.batch.can_load_downloads() || !self.tools.can_load_downloads() || !self.dual.can_load_downloads()
             || self.extensions.busy() || self.library.busy() || self.close_confirm
     }
 
@@ -187,7 +208,14 @@ impl eframe::App for App {
         let narrow=root.available_width()<640.0;
         let compact_sidebar=narrow || self.sidebar_collapsed;
         let sidebar_width=if compact_sidebar{68.0}else{184.0};
-        if self.settings || self.page!=3 || !self.tools.editor_active() {
+        let shortcut=if !self.close_confirm && ctx.memory(|m|m.top_modal_layer().is_none()){
+            NAVIGATION.iter().find(|(_,_,_,key,_)|ctx.input_mut(|input|
+                input.consume_key(egui::Modifiers::COMMAND,*key))).map(|entry|entry.0)
+        }else{None};
+        if let Some(page)=shortcut{self.navigate(page);}
+        if self.settings || self.page!=3 || self.close_confirm {self.tools.suspend_editor(&ctx);}
+        let studio=!self.settings && self.page==3 && self.tools.editor_active();
+        if !studio {
         egui::Panel::left("sidebar").resizable(false).default_size(sidebar_width).size_range(sidebar_width..=sidebar_width).frame(egui::Frame::default().fill(if self.mica_active{egui::Color32::TRANSPARENT}else{ctx.style_of(theme).visuals.panel_fill}).inner_margin(egui::Margin::same(10))).show(root,|ui|{
             egui::ScrollArea::vertical().id_salt("navigation").auto_shrink([false,false]).show(ui,|ui|{
                 if !narrow {
@@ -197,35 +225,20 @@ impl eframe::App for App {
                     }
                     ui.add_space(6.);
                 }
-                for (i,label,icon,key,number) in [
-                    (0,"Search",Icon::Search,egui::Key::Num1,1),
-                    (1,"Library",Icon::Library,egui::Key::Num2,2),
-                    (7,"Downloads",Icon::ArrowDownload,egui::Key::Num8,8),
-                    (6,"Dual subtitles",Icon::Merge,egui::Key::Num7,7),
-                    (3,"Tools",Icon::Toolbox,egui::Key::Num3,3),
-                    (4,"Translate",Icon::Translate,egui::Key::Num4,4),
-                    (5,"Extensions",Icon::PuzzlePiece,egui::Key::Num5,5),
-                    (2,"Settings",Icon::Settings,egui::Key::Num6,6),
-                ] {
+                for (i,label,icon,_,number) in NAVIGATION {
+                    if matches!(i,4|6){continue;}
                     if i==2 {ui.separator();}
-                    let selected=if self.settings {i==2}else{self.page==i};
+                    let selected=if self.settings {i==2}else{self.page==i || (i==3 && matches!(self.page,4|6|8))};
                     let text=if compact_sidebar{None}else{Some(label)};
                     let tip=format!("{label} (Ctrl+{number})");
                     let response=navigation_button(ui,icon,text,selected,ui.available_width(),&tip);
-                    let shortcut=!self.close_confirm && ui.input_mut(|input|input.consume_key(egui::Modifiers::COMMAND,key));
-                    if shortcut || response.clicked() {
-                        if self.settings && i!=2 {self.persist_keys();}
-                        self.settings=i==2;
-                        if i == 1 && self.page == 1 { self.saved.to_grid(); }
-                        if i!=2 {self.page=i;}
-                        if i==0 && !self.searched {self.focus_search=true;}
-                        if shortcut {response.request_focus();response.scroll_to_me(None);}
-                    }
+                    if response.clicked(){self.navigate(i);}
+                    if shortcut==Some(i){response.request_focus();response.scroll_to_me(None);}
                 }
             });
         });
         }
-        egui::CentralPanel::default().frame(egui::Frame::default().fill(if self.mica_active{egui::Color32::TRANSPARENT}else{ctx.style_of(theme).visuals.extreme_bg_color}).inner_margin(egui::Margin::same(if narrow{12}else{22}))).show(root, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::default().fill(if self.mica_active{egui::Color32::TRANSPARENT}else{ctx.style_of(theme).visuals.extreme_bg_color}).inner_margin(egui::Margin::same(if studio{8}else if narrow{12}else{22}))).show(root, |ui| {
             if !self.prefs.online { self.posters=Default::default(); }
             self.preference_feedback.show(ui);
             if !(self.settings && self.settings_page == settings_ui::ABOUT) && self.updater.show_notice(ui) {
@@ -248,6 +261,7 @@ impl eframe::App for App {
                 crate::saved_ui::show_tools(self, ui);
                 return;
             }
+            if self.page==8 {ui.push_id("file_utilities",|ui|self.batch.show(ui,&mut self.recent));return;}
             if self.page==4 {crate::theme::page_scroll(ui,"translate_page",|ui|self.translation.show(ui));return;}
             if self.page==5 {crate::theme::page_scroll(ui,"extensions_page",|ui|self.extensions.show(ui));return;}
             if self.page==1 {
@@ -258,10 +272,22 @@ impl eframe::App for App {
             crate::search_ui::show(self,ui);
         });
         // Recheck after handling input. A user may have started work this frame.
-        let hold = self.update_blocked() || self.tools.has_preview() || self.dual.has_preview()
+        let hold = self.update_blocked() || self.batch.has_preview() || self.tools.has_preview() || self.dual.has_preview()
             || self.translation.has_preview() || self.prefs != self.saved_prefs
             || self.key != self.saved_key || self.os_key != self.saved_os_key || self.ss_key != self.saved_ss_key;
         self.updater.prompt(ctx, hold);
     }
 }
 impl Drop for App {fn drop(&mut self){self.persist(true,None);self.persist_keys();}}
+
+#[test]
+fn destination_shortcuts_are_unique(){
+    for (i,(page,label,_,key,number)) in NAVIGATION.iter().enumerate(){
+        assert_eq!(format!("{key:?}"),format!("Num{number}"));
+        for other in &NAVIGATION[..i] {
+            assert_ne!(other.0,*page);
+            assert_ne!(other.1,*label);
+            assert_ne!(other.3,*key);
+        }
+    }
+}

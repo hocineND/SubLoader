@@ -63,6 +63,7 @@ impl Timing {
 }
 
 pub(crate) struct Review {
+    pub original_moving: Vec<Cue>,
     fixed: Vec<Cue>,
     pub timing: Timing,
     pub baseline: Variant,
@@ -237,6 +238,7 @@ impl Review {
             }
         }
         Ok(Self {
+            original_moving: moving,
             drift,
             timing_note,
             fixed,

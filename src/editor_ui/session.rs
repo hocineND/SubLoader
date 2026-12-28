@@ -1,0 +1,450 @@
+//! Only one clock and one working copy. A proposal is detached from the
+//! history until accepted. Async jobs never hold a reference to the document.
+use super::{
+    media::Media,
+    timeline::{Playback, Timeline},
+    Cue, Editor,
+};
+use crate::{subtitle_clean, subtitle_formats::Format, subtitle_text::write_srt};
+use eframe::egui;
+use std::{
+    path::PathBuf,
+    sync::mpsc::{self, Receiver},
+    time::{Duration, Instant},
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Destination {
+    Search,
+    Translate,
+    Files,
+    Review,
+    Open,
+    Reference,
+    RemoveReference,
+    Swap,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Tray {
+    #[default]
+    Closed,
+    Open,
+    Sync,
+    Clean,
+    More,
+    Export,
+    Manual,
+}
+
+#[derive(Default)]
+pub(super) struct Session {
+    pub play: Playback,
+    pub timeline: Timeline,
+    pub media: Media,
+    pub media_path: Option<PathBuf>,
+    pub tray: Tray,
+    pub pending: Option<Receiver<Result<Proposal, String>>>,
+    pub proposal: Option<Proposal>,
+    pub clean: subtitle_clean::Options,
+    pub strip: bool,
+    pub hearing: bool,
+    pub factor: String,
+    pub shift: i64,
+    pub pins: String,
+    pub ai: bool,
+    pub keep_ends: bool,
+    pub cuts: bool,
+    pub export_format: Format,
+    pub dual: bool,
+    pub left: f32,
+    pub upper: f32,
+    pub fullscreen: bool,
+    pub list_only: bool,
+    pub hide_preview: bool,
+    pub hide_text: bool,
+    pub generation: u64,
+    pub focus_find: bool,
+    pub find_open: bool,
+    pub detail: bool,
+    pub max_end: u64,
+    pub main: Index,
+    pub other: Index,
+    last: Option<Instant>,
+}
+
+pub(super) struct Proposal {
+    pub cues: Vec<Cue>,
+    pub summary: String,
+    pub changed: Vec<usize>,
+    pub removed: usize,
+}
+
+impl Proposal {
+    pub fn new(old: &[Cue], cues: Vec<Cue>, summary: String) -> Result<Self, String> {
+        if cues.is_empty() {
+            return Err("The operation would remove every line.".into());
+        }
+        let changed: Vec<_> = cues
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| (old.get(i) != Some(c)).then_some(i))
+            .collect();
+        let removed = old.len().saturating_sub(cues.len());
+        if changed.is_empty() && removed == 0 {
+            return Err(format!("No changes needed · {summary}"));
+        }
+        Ok(Self {
+            cues,
+            summary,
+            changed,
+            removed,
+        })
+    }
+}
+
+// Sorted indices and prefix maxima also support overlapping speakers and
+// out-of-order input without scanning an episode for each visible row.
+#[derive(Default)]
+pub(super) struct Index {
+    order: Vec<usize>,
+    ends: Vec<u64>,
+}
+impl Index {
+    pub fn new(cues: &[Cue]) -> Self {
+        let mut order: Vec<_> = (0..cues.len()).collect();
+        order.sort_by_key(|&i| cues[i].start_ms);
+        let mut end = 0;
+        let ends = order
+            .iter()
+            .map(|&i| {
+                end = end.max(cues[i].end_ms);
+                end
+            })
+            .collect();
+        Self { order, ends }
+    }
+    pub fn active<'a>(
+        &'a self,
+        cues: &'a [Cue],
+        l: u64,
+        r: u64,
+    ) -> impl Iterator<Item = usize> + 'a {
+        let first = self.ends.partition_point(|&e| e <= l);
+        self.order[first..]
+            .iter()
+            .copied()
+            .take_while(move |&i| cues[i].start_ms < r)
+            .filter(move |&i| cues[i].end_ms > l)
+    }
+    pub fn best<'a>(&self, cues: &'a [Cue], cue: &Cue) -> Option<&'a Cue> {
+        self.active(cues, cue.start_ms, cue.end_ms)
+            .max_by_key(|&i| cues[i].end_ms.min(cue.end_ms) - cues[i].start_ms.max(cue.start_ms))
+            .map(|i| &cues[i])
+    }
+}
+impl Session {
+    pub fn advance(&mut self, delta: u64, selected: &Cue) {
+        let pb = &mut self.play;
+        if !pb.playing {
+            return;
+        }
+        if pb.loop_cue && selected.end_ms > selected.start_ms && selected.start_ms < pb.duration {
+            let end = selected.end_ms.min(pb.duration);
+            let len = end - selected.start_ms;
+            pb.position = selected.start_ms
+                + (pb
+                    .position
+                    .saturating_sub(selected.start_ms)
+                    .saturating_add(delta))
+                    % len;
+        } else {
+            pb.position = pb.position.saturating_add(delta).min(pb.duration);
+            if pb.position >= pb.duration {
+                pb.playing = false;
+            }
+        }
+    }
+}
+
+impl Editor {
+    pub(super) fn reindex(&mut self) {
+        self.session.main = Index::new(&self.cues);
+        self.session.other =
+            Index::new(self.reference.as_ref().map_or(&[][..], |r| r.1.as_slice()));
+        self.session.max_end = self
+            .session
+            .main
+            .ends
+            .last()
+            .copied()
+            .unwrap_or(0)
+            .max(self.session.other.ends.last().copied().unwrap_or(0));
+        self.session.play.duration = self
+            .session
+            .media
+            .duration()
+            .unwrap_or(self.session.max_end);
+    }
+    pub(crate) fn set_reference(&mut self, reference: Option<(String, Vec<Cue>)>) {
+        self.reference = reference;
+        self.session.tray = Tray::Closed;
+        self.session.pins.clear();
+        self.session.ai = false;
+        self.session.pending = None;
+        self.session.proposal = None;
+        self.session.dual = false;
+        self.reindex();
+    }
+    pub(crate) fn snapshot(&mut self) -> Result<(String, Vec<Cue>), String> {
+        self.commit()?;
+        Ok((self.language.clone(), self.cues.clone()))
+    }
+    pub(crate) fn reference_snapshot(&self) -> Option<(String, Vec<Cue>)> {
+        self.reference.clone()
+    }
+    pub(crate) fn adopt_transport(&mut self, old: &mut Editor) {
+        let s = &mut self.session;
+        old.pause();
+        s.media_path = old.session.media_path.take();
+        s.media = std::mem::take(&mut old.session.media);
+        s.play = std::mem::take(&mut old.session.play);
+        s.media.seek();
+        self.reindex();
+    }
+    pub(crate) fn pause(&mut self) {
+        self.session.play.playing = false;
+        self.session.last = None;
+    }
+    pub(crate) fn suspend(&mut self, ctx: &egui::Context) {
+        self.pause();
+        if self.session.media_path.is_some() {
+            self.session.media.update(
+                ctx,
+                self.session.play.position,
+                false,
+                self.session.play.volume,
+            );
+        }
+    }
+    pub(super) fn cue_seek(&mut self) {
+        self.session.play.position = self.cues[self.selected].start_ms;
+        self.session.last = None;
+    }
+    pub(super) fn tick(&mut self, ctx: &egui::Context) {
+        let now = Instant::now();
+        let s = &mut self.session;
+        s.play.duration = s.media.duration().unwrap_or(s.max_end);
+        s.play.position = s.play.position.min(s.play.duration);
+        if s.play.playing {
+            let previous = s.last.unwrap_or(now);
+            let dt = now.saturating_duration_since(previous).as_millis() as u64;
+            s.last = Some(previous + Duration::from_millis(dt));
+            s.advance(dt, &self.cues[self.selected]);
+            ctx.request_repaint_after(Duration::from_millis(16));
+        } else {
+            s.last = None;
+        }
+    }
+    pub(super) fn follow(&mut self, ctx: &egui::Context) {
+        let time = self.session.play.position;
+        // Never steal the caret from a draft. The preview continues playing.
+        if !self.dirty && !ctx.egui_wants_keyboard_input() && !self.session.play.loop_cue {
+            let next = self
+                .session
+                .main
+                .active(&self.cues, time, time.saturating_add(1))
+                .next();
+            if let Some(i) = next {
+                if i != self.selected {
+                    self.select(i)
+                }
+            }
+        }
+    }
+    pub(super) fn toggle_play(&mut self) {
+        let p = &mut self.session.play;
+        if !p.playing && p.position >= p.duration {
+            p.position = 0;
+        }
+        p.playing = !p.playing;
+    }
+    pub(super) fn sync(&mut self, ctx: &egui::Context, manual: bool) -> Result<(), String> {
+        self.commit()?;
+        let source = self.cues.clone();
+        let reference = self.reference.as_ref().map(|r| r.1.clone());
+        if !manual && reference.is_none() {
+            return Err("Open a timing reference first.".into());
+        }
+        let s = &mut self.session;
+        let mode = if manual {
+            "combined"
+        } else if s.cuts {
+            "adaptive"
+        } else {
+            "auto"
+        };
+        let pins = if manual {
+            String::new()
+        } else {
+            s.pins.clone()
+        };
+        let factor = if s.factor.trim().is_empty() {
+            "1".to_string()
+        } else {
+            s.factor.clone()
+        };
+        let (offset, ai, ends) = (s.shift.to_string(), !manual && s.ai, !s.keep_ends);
+        let (tx, rx) = mpsc::channel();
+        s.pending = Some(rx);
+        let wake = ctx.clone();
+        std::thread::spawn(move || {
+            let result = (|| {
+                let target = reference.as_deref().unwrap_or(&source);
+                let result = crate::time_fit::cascade(
+                    target, &source, mode, &pins, &factor, &offset, ai, ends,
+                )?;
+                Proposal::new(&source, result.cues, result.note)
+            })();
+            let _ = tx.send(result);
+            wake.request_repaint();
+        });
+        Ok(())
+    }
+    pub(super) fn poll(&mut self, status: &mut String) {
+        if let Some(task) = self.session.pending.as_ref() {
+            let result = match task.try_recv() {
+                Ok(r) => r,
+                Err(mpsc::TryRecvError::Disconnected) => Err("Sync worker stopped.".into()),
+                Err(mpsc::TryRecvError::Empty) => return,
+            };
+            self.session.pending = None;
+            match result {
+                Ok(p) => self.session.proposal = Some(p),
+                Err(e) => *status = e,
+            }
+        }
+    }
+    pub(super) fn clean(&mut self) -> Result<(), String> {
+        self.commit()?;
+        let mut copy = self.cues.clone();
+        if self.session.hearing {
+            // A whole bracketed sound description is optional. Preserve
+            // speaker tags with speech and all ordinary text.
+            for c in &mut copy {
+                c.text = c
+                    .text
+                    .lines()
+                    .filter(|l| {
+                        let l = l.trim();
+                        !(l.starts_with('[')
+                            && l.ends_with(']')
+                            && !l[1..l.len() - 1].contains([']', '[']))
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+            }
+            copy.retain(|c| !c.text.trim().is_empty());
+        }
+        if self.session.strip {
+            for c in &mut copy {
+                c.text = super::formatting::plain(&c.text);
+            }
+        }
+        let (cleaned, stats) = subtitle_clean::clean(copy, self.session.clean);
+        let note = format!(
+            "{} trimmed · {} duplicates · {} lines remaining",
+            stats.trimmed,
+            stats.duplicates,
+            cleaned.len()
+        );
+        self.session.proposal = Some(Proposal::new(&self.cues, cleaned, note)?);
+        Ok(())
+    }
+    pub(super) fn apply_proposal(&mut self) -> Result<(), String> {
+        let proposal = self
+            .session
+            .proposal
+            .take()
+            .ok_or("Preview the change first.")?;
+        let n = self.cues.len();
+        self.replace_range(0, n, proposal.cues, self.selected)?;
+        self.cue_seek();
+        self.session.tray = Tray::Closed;
+        Ok(())
+    }
+    pub(super) fn export_other(&mut self) -> Result<Option<PathBuf>, String> {
+        self.commit()?;
+        let f = self.session.export_format;
+        let mut copy = self.cues.clone();
+        if self.session.dual {
+            let (_, other) = self.reference.as_ref().ok_or("Choose a reference first.")?;
+            copy = crate::subtitle_ops::merge_tracks(&copy, other)?.cues;
+        }
+        let output = if f == Format::Srt {
+            write_srt(&copy)
+        } else {
+            for cue in &mut copy {
+                cue.text = super::formatting::plain(&cue.text);
+            }
+            crate::subtitle_formats::write(&copy, f)?
+        };
+        let Some(p) = rfd::FileDialog::new()
+            .add_filter(f.label(), &[f.ext()])
+            .set_file_name(format!(
+                "{}.{}",
+                if self.session.dual {
+                    "bilingual"
+                } else {
+                    "edited"
+                },
+                f.ext()
+            ))
+            .save_file()
+        else {
+            return Ok(None);
+        };
+        if !p
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(f.ext()))
+        {
+            return Err(format!("Use a .{} filename.", f.ext()));
+        }
+        crate::tools_ui::save_new(&p, output.as_bytes())
+            .map_err(|e| format!("Choose a new file. {e}"))?;
+        Ok(Some(p))
+    }
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn no_media_clock_loops_and_stops() {
+        let mut e = super::super::tests_for_studio();
+        e.toggle_play();
+        e.session.advance(475, &e.cues[0]);
+        assert_eq!(e.session.play.position, 475);
+        e.session.play.loop_cue = true;
+        e.session.advance(750, &e.cues[0]);
+        assert_eq!(e.session.play.position, 225);
+        e.session.play.loop_cue = false;
+        e.session.advance(4000, &e.cues[0]);
+        assert_eq!(e.session.play.position, 3000);
+        assert!(!e.session.play.playing);
+    }
+    #[test]
+    fn stage_clean_and_undo_without_mutating_reference() {
+        let mut e = super::super::tests_for_studio();
+        let mut original = e.cues.clone();
+        e.set_reference(Some(("AR".into(), original.clone())));
+        original[0].text = "[Bell]\nAlpha".into();
+        e.splice(0, original.len(), original.clone(), 0);
+        e.session.hearing = true;
+        e.clean().unwrap();
+        assert_eq!(e.cues, original);
+        e.apply_proposal().unwrap();
+        assert_eq!(e.cues[0].text, "Alpha");
+        e.undo();
+        assert_eq!(e.cues, original);
+        assert_eq!(e.reference.as_ref().unwrap().1[0].text, "Alpha beta");
+    }
+}

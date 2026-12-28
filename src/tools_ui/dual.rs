@@ -308,6 +308,63 @@ impl Tools {
         }
     }
 
+    /// Return the editable file first, then its locked timing reference.
+    /// Use the displayed review's clock, independent of top/bottom placement.
+    pub(crate) fn pair_editor_paths(&self) -> Option<(&PathBuf, &PathBuf)> {
+        let review = self.review.as_ref()?;
+        let [fixed, moving] = review
+            .timing
+            .order(self.primary.as_ref()?, self.secondary.as_ref()?);
+        (moving != fixed).then_some((moving, fixed))
+    }
+
+    /// The editor is a separate workspace. Copy only the chosen variant and
+    /// leave the review intact, including its preview toggle and page.
+    pub(crate) fn open_pair_editor(
+        &mut self,
+        pair: &Self,
+        title: String,
+        [language, reference_language]: [String; 2],
+        release: String,
+        cue: usize,
+        library: bool,
+    ) -> Result<(), String> {
+        if !self.can_load_downloads() || !pair.can_load_downloads() {
+            return Err("Finish the current operation or save your open edits first.".into());
+        }
+        let (source, reference) = pair
+            .pair_editor_paths()
+            .ok_or("Preview two different files first.")?;
+        let review = pair.review.as_ref().ok_or("Generate a preview first.")?;
+        let [top, bottom] = review.tracks(pair.shifted);
+        let [fixed, moving] = review.timing.order(top, bottom);
+        let [fixed_encoding, moving_encoding] =
+            review.timing.order(pair.encoding, pair.secondary_encoding);
+        let mut editor = crate::editor_ui::Editor::new(
+            moving.to_vec(),
+            title,
+            language,
+            release,
+            Some((reference_language, fixed.to_vec())),
+            cue,
+        )?;
+        if moving != review.original_moving.as_slice() {
+            editor.set_original(review.original_moving.clone());
+        }
+
+        // Do not discard an existing editor until all validation succeeds.
+        self.clear_preview();
+        self.page = 3;
+        self.primary = Some(source.clone());
+        self.encoding = moving_encoding;
+        self.editor_reference = Some(reference.clone());
+        self.secondary_encoding = fixed_encoding;
+        self.library_edit = library;
+        self.editor_back = false;
+        self.editor = editor;
+        Ok(())
+    }
+
     fn set_clock(&mut self, bottom: bool) {
         self.clear_preview();
         self.transfer.bottom_timing = Some(bottom);
@@ -1234,6 +1291,80 @@ mod tests {
             assert_eq!(tools.secondary.as_ref(), Some(&bottom));
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn timeline_handoff_keeps_preview_clock_original_and_unsaved_work() {
+        let mut pair = Tools::dual();
+        let top = PathBuf::from("episode.de.srt");
+        let bottom = PathBuf::from("episode.ar.srt");
+        pair.primary = Some(top.clone());
+        pair.secondary = Some(bottom.clone());
+        for bottom_reference in [false, true] {
+            let make = |text: &str, tail: u64| {
+                [1000, 4000]
+                    .map(|start| Cue {
+                        start_ms: start,
+                        end_ms: start + 1500 + tail,
+                        text: text.into(),
+                    })
+                    .to_vec()
+            };
+            let fixed = make("Reference", 0);
+            let original = make("Editable", 334);
+            let timing = Timing {
+                bottom_reference,
+                tolerance: 200,
+                match_endings: true,
+            };
+            pair.review = Some(Box::new(
+                Review::evaluate(fixed.clone(), original.clone(), timing, None, None).unwrap(),
+            ));
+            let [reference, source] = timing.order(&top, &bottom);
+            let mut tools = Tools::default();
+            let open = |t: &mut Tools| {
+                t.open_pair_editor(
+                    &pair,
+                    "Episode".into(),
+                    ["DE".into(), "AR".into()],
+                    "Release".into(),
+                    1,
+                    true,
+                )
+            };
+            open(&mut tools).unwrap();
+            assert_eq!(tools.editor_location(), Some((source.as_path(), 1)));
+            assert_eq!(tools.editor_reference.as_ref(), Some(reference));
+            assert_eq!(
+                tools.editor.reference_snapshot(),
+                Some(("AR".into(), fixed))
+            );
+            assert_eq!(tools.editor.for_save().unwrap(), make("Editable", 0));
+            assert!(tools.has_unsaved_edits());
+            assert!(open(&mut tools).is_err());
+            assert_eq!(tools.primary.as_ref(), Some(source));
+            assert_eq!(pair.review.as_ref().unwrap().original_moving, original);
+        }
+        pair.review = Some(shifted_pair());
+        for shifted in [false, true] {
+            pair.shifted = shifted;
+            let mut tools = Tools::default();
+            tools
+                .open_pair_editor(
+                    &pair,
+                    "Episode".into(),
+                    ["AR".into(), "DE".into()],
+                    String::new(),
+                    0,
+                    false,
+                )
+                .unwrap();
+            assert_eq!(
+                tools.editor.for_save().unwrap(),
+                pair.review.as_ref().unwrap().tracks(shifted)[1]
+            );
+            assert_eq!(tools.has_unsaved_edits(), shifted);
+        }
     }
 
     #[test]

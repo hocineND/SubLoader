@@ -29,7 +29,8 @@ Record the executable commit, Windows version, display scaling and results. Do n
 - [ ] Download a small trusted compatible SQLite fixture using its verified SHA-256; check success, bad checksum, wrong schema, cancellation and existing destination protection.
 - [ ] Import a trusted protocol-v1 test worker ZIP locally and from HTTPS; test bad checksum, cancellation, handshake, removal.
 - [ ] Test translation protocol with a compatible trusted test worker if available. Test the Ollama route separately as described below.
-- [ ] Test subtitle tools, export and unsaved editor close confirmation.
+- [ ] Open the [editor](editor-buttons.md) with Ctrl+3. Edit a cue, check **Undo** and **Redo**, then press Ctrl+S and verify **Export → Save a copy…** preserves the original. Make another edit and check the unsaved changes prompt on close.
+- [ ] Edit the first cue. From **More**, open **File utilities** and **Dual subtitles** in turn. Verify that returning to the editor preserves the draft. Choose **More → Translate working copy**, then **Check first cue**. Confirm the edited dialogue appears before granting translation approval.
 - [ ] Check memory and responsiveness during network/file jobs.
 - [ ] Confirm all CI checks pass for exact release candidate commit.
 - [ ] Follow the [distribution checklist](update-distribution.md). Review the exact main CI files and record their source, run and manifest hash in a later clearance commit on main. Only after approval, tag the original reviewed source commit.

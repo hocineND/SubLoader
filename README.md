@@ -23,20 +23,18 @@ Windows x64 builds use a per-user Inno Setup installer. The installer provides S
 - Parallel provider searches, automatic subtitle extraction or archive preservation.
 - Organized download folders and duplicate-safe filenames.
 
-### Subtitle toolbox
+### Subtitle editor on dev
 
-| Tool | Purpose |
-| --- | --- |
-| Timing | Shift subtitle timestamps |
-| [Dual subtitles](docs/user-flows.md#combine-two-tracks) (sidebar) | Pair downloaded or local SRTs, preview timing and export SRT, WebVTT or ASS |
-| Encoding | Convert legacy encodings and UTF-16 to UTF-8 |
-| Editor | Edit individual cues and timestamps |
-| Format conversion | Convert SRT, WebVTT, ASS and SSA dialogue |
-| Cleaning | Trim trailing whitespace, remove exact duplicates, sort cues |
-| Validation | Detect structural errors, overlaps and readability warnings |
-| Synchronization | Estimate offset and linear drift from a same-language SRT reference |
+Press **Ctrl+3** to open the editor. Open the track you want to edit, then add a locked timing reference with **Open**. Click a line to seek, drag a block to retime it and use **Sync → Auto** to preview a correction. Choose **Export** to write a new file. [See the complete button map](docs/editor-buttons.md).
 
-Preview changes and export to a new file without overwriting existing files. Format conversion does not preserve styling, positioning or other advanced metadata. Synchronization does not analyze audio or video. Bulk cue editing is not included.
+![German and Arabic captions in the desktop editor](docs/images/editor.png)
+
+The playback clock also works without media. Video and waveform preview use optional local FFmpeg and ffprobe executables. Audio playback also needs ffplay. No media tools are installed by SubLoader.
+
+- Use **Clean** for trailing whitespace, duplicates, sorting and optional text cleanup.
+- Use **More → Translate working copy** to import edited text into the translation page for review.
+- Use **Editor → [Dual subtitles](docs/user-flows.md#combine-two-tracks)** for two-file comparison and **Edit in timeline** to continue with the displayed timing.
+- **File utilities** handles file encoding, format conversion, validation, timing shifts and advanced synchronization. Format conversion keeps dialogue and timing. It can discard style and placement metadata.
 
 ### Interface
 
@@ -69,7 +67,7 @@ Follow the [search and export diagrams](docs/user-flows.md) or [try two German a
 
 **Save 2 and review** appears when the filtered results contain a single matching pair for two languages and one movie or episode. The release names must agree on edition details including resolution, source and group. Both downloads use the same destination. A partial failure keeps the successful download and reports the failed language. Timing still needs a preview.
 
-1. Choose **Save 2 and review** or download each SRT separately. For ZIP downloads, enable extraction first. Choose **Open in Dual subtitles** when a pair is suggested. For manual pairing, use **Dual subtitles** in the sidebar.
+1. Choose **Save 2 and review** or download each SRT separately. For ZIP downloads, enable extraction first. Choose **Open in Dual subtitles** when a pair is suggested. For manual pairing, use **Editor → Dual subtitles**.
 2. Check both filenames. The picker remembers the last six downloads containing SRTs for this session. The latest single-file download can pair with a unique different-language SRT from the same search and folder. German goes above Arabic by default. For a season pack, select each episode explicitly. **Options → Clear recent list** forgets paths without deleting files.
 3. Select **Timing reference** on the track that fits the video. German can stay on top while Arabic supplies the timing. By default, the other track follows nearby boundaries within 200 ms. [Recurring end differences](docs/smart-sync.md#match-recurring-endings) up to 500 ms are also corrected for clear pairs. To keep original boundaries, set **Options → Timing tolerance (ms)** to zero, return to Compare and leave any suggested shift off.
 4. Review the full file in **Compare** or **Playback**. **One track only** finds intervals with just one language. If a consistent delay is detected, try **Preview shift** and compare the timing overlap. **Undo shift** restores the previous timing. These checks run locally and cannot verify the translation.
@@ -91,7 +89,7 @@ Databases are accessed read-only. Downloads are limited to 256 GiB. Database fil
 
 ## Smart Sync on dev
 
-Keep one subtitle track on time and adjust the other without rewriting its dialogue. Use **Tools → Sync → Sync two tracks** on desktop or **Sync before playback** in the extension. [Smart Sync](docs/smart-sync.md) checks timing, then a small Arabic, German and English dictionary. Local Qwen3 is optional and off by default.
+Keep one subtitle track on time and adjust the other without rewriting its dialogue. Use **Editor → File utilities → Sync → Sync two tracks** on desktop or **Sync before playback** in the extension. [Smart Sync](docs/smart-sync.md) checks timing, then a small Arabic, German and English dictionary. Local Qwen3 is optional and off by default.
 
 ## Browser subtitles on dev
 
@@ -101,14 +99,14 @@ Play a bilingual export or two local subtitle files in Edge or Chrome. Choose **
 
 Extensions can be discovered locally or installed from a ZIP file or HTTPS URL with an independently verified SHA-256 checksum. Packages are limited to 256 entries and 2 GiB compressed/expanded.
 
-**Translate → Ollama** offers direct local translation between English, German, Arabic, French, Spanish, Italian, Portuguese and Polish. Install [Ollama for Windows](https://ollama.com/download/windows) separately. Use **Check installed** or download the models you want. SubLoader does not bundle model weights.
+**Editor → Translation → Ollama** offers direct local translation between English, German, Arabic, French, Spanish, Italian, Portuguese and Polish. Install [Ollama for Windows](https://ollama.com/download/windows) separately. Use **Check installed** or download the models you want. SubLoader does not bundle model weights.
 
 - [TranslateGemma 4B](https://ollama.com/library/translategemma:4b) translates subtitles.
 - [Qwen3 Embedding 0.6B](https://ollama.com/library/qwen3-embedding:0.6b) compares dialogue across languages in **Dual subtitles**. No translated reference is required.
 
 See [local model setup and limits](docs/user-flows.md#local-models). These features are experimental pending real-model acceptance testing.
 
-**Translate → Extension worker** supports English → Arabic and German → English → Arabic through a compatible external protocol-v1 worker. One worker process is retained for each subtitle job. Translation is batched, supports cancellation, preserves timestamps and can export bilingual SRT files.
+**Editor → Translation → Extension worker** supports English → Arabic and German → English → Arabic through a compatible external protocol-v1 worker. One worker process is retained for each subtitle job. Translation is batched, supports cancellation, preserves timestamps and can export bilingual SRT files.
 
 Workers run with your user permissions. A separate process is not a security sandbox, and checksum verification alone does not authenticate a publisher. Only install and execute trusted packages. See [extension protocol source](src/extension_protocol.rs) for the interface.
 

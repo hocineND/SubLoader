@@ -547,6 +547,25 @@ pub(crate) fn show_tools(app: &mut App, ui: &mut egui::Ui) {
     remember_editor(app);
     app.tools.show(ui, &mut app.recent);
     remember_editor(app);
+    if !app.tools.library_edit() { app.saved.editing=None; }
+    if let Some(target)=app.tools.take_destination(){
+        use crate::editor_ui::Destination;
+        match target {
+            Destination::Search => {app.page=0;app.focus_search=true;}
+            Destination::Translate => {
+                if let Some((code,cues,path))=app.tools.translation_snapshot(){
+                    if !app.translation.load_editor(code,cues,path){
+                        app.download_feedback=crate::feedback::Feedback::Error("Finish the previous translation before importing another track.".into());
+                    }
+                }
+                app.page=4;
+            }
+            Destination::Review => app.page=6,
+            Destination::Files => app.page=8,
+            _ => {}
+        }
+        ui.ctx().request_repaint();
+    }
     if app.tools.take_editor_back() {
         app.saved.editing = None;
         app.page = 1;
@@ -586,53 +605,112 @@ pub(crate) fn search_back(app: &mut App, ui: &mut egui::Ui) -> bool {
 }
 
 pub(crate) fn review_header(app: &mut App, ui: &mut egui::Ui) -> bool {
-    let Some((top, bottom)) = &app.saved.review else {
-        return false;
-    };
-    if app.dual.dual_paths() != (Some(top), Some(bottom)) {
-        app.saved.review = None;
+    if let Some((a, b)) = &app.saved.review {
+        let paths = app.dual.dual_paths();
+        if paths != (Some(a), Some(b)) && paths != (Some(b), Some(a)) {
+            app.saved.review = None;
+        }
+    }
+    let pair = app.dual.pair_editor_paths();
+    if app.saved.review.is_none() && pair.is_none() {
         return false;
     }
     let mut go_back = false;
-    let mut edit = None;
+    let mut edit = false;
     ui.horizontal_wrapped(|ui| {
-        go_back = back(ui);
-        if let Some((t, f)) = locate(&app.saved.data, top) {
-            ui.strong(context(t, f));
-        }
-        for path in [top, bottom] {
-            if let Some((_, track)) = locate(&app.saved.data, path) {
-                let label = format!("Edit {}", crate::language::name(&track.language));
-                if ui
-                    .add_enabled(
-                        app.tools.can_load_downloads(),
-                        icons::button(ui, Icon::Edit, &label),
-                    )
-                    .clicked()
-                {
-                    edit = Some(path.clone());
-                }
+        if let Some((first, _)) = &app.saved.review {
+            go_back = back(ui);
+            if let Some((title, track)) = locate(&app.saved.data, first) {
+                ui.strong(context(title, track));
             }
+        }
+        if let Some((source, reference)) = pair {
+            let enabled = app.tools.can_load_downloads() && app.dual.can_load_downloads();
+            let button = ui.add_enabled(enabled, icons::button(ui, Icon::Edit, "Edit in timeline"));
+            let file = |p: &Path| {
+                p.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            edit = button
+                .on_hover_text(format!(
+                    "Edit {} with {} locked as the timing reference.",
+                    file(source),
+                    file(reference)
+                ))
+                .on_disabled_hover_text(
+                    "Save the current edit or finish the active operation first.",
+                )
+                .clicked();
         }
     });
     if go_back {
         app.page = 1;
         return true;
     }
-    if let Some(path) = edit {
-        let mut saved = std::mem::take(&mut app.saved);
-        let cue = app
-            .prefs
-            .library
-            .resume
-            .as_ref()
-            .filter(|(p, _)| p == &path)
-            .map_or(0, |(_, n)| *n);
-        if let Err(e) = saved.edit(app, path, cue) {
-            app.download_feedback = Feedback::Error(e);
-        }
-        app.saved = saved;
-        return true;
+    if !edit {
+        return false;
     }
-    false
+    remember_editor(app);
+    let Some((source, reference)) = app.dual.pair_editor_paths() else {
+        return false;
+    };
+    let saved = locate(&app.saved.data, source);
+    let clock = locate(&app.saved.data, reference).map(|(_, track)| track);
+    let name = saved
+        .map(|(title, track)| context(title, track))
+        .unwrap_or_else(|| {
+            source
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        });
+    let release = saved
+        .map(|(_, track)| {
+            [track.release.as_str(), track.details.as_str()]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ")
+        })
+        .unwrap_or_default();
+    let code = |track: Option<&Track>, path: &PathBuf| {
+        track
+            .map(|t| t.language.as_str())
+            .filter(|s| !s.is_empty())
+            .or_else(|| app.recent.language(path))
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let languages = [
+        code(saved.map(|(_, file)| file), source),
+        code(clock, reference),
+    ];
+    let cue = app
+        .prefs
+        .library
+        .resume
+        .as_ref()
+        .filter(|(p, _)| p == source)
+        .map_or(0, |(_, n)| *n);
+    match app
+        .tools
+        .open_pair_editor(&app.dual, name, languages, release, cue, saved.is_some())
+    {
+        Ok(()) => {
+            app.saved.editing = saved.map(|(title, track)| {
+                let companion = title.files.iter().find(|f| {
+                    f.path == *reference && f.episode == track.episode && f.season == track.season
+                });
+                app.saved.views.open(title, track);
+                origin(title, track, companion)
+            });
+            app.page = 3;
+        }
+        Err(e) => app.download_feedback = Feedback::Error(e),
+    }
+    ui.ctx().request_repaint();
+    true
 }

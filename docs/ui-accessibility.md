@@ -11,7 +11,7 @@ This draft uses the following ISO 9241 topics as design guidance. This is a revi
 
 ## Navigation
 
-Ctrl+1 through Ctrl+6 open Search, Library, Tools, Translate, Extensions and Settings in that order. Ctrl+F on Search focuses the title field. Use Enter to search with a valid title and source. Escape in the unsaved exit dialog returns to the editor.
+Ctrl+1 through Ctrl+6 open Search, Library, Tools, Translate, Extensions and Settings in that order. Ctrl+7 opens Dual subtitles. Ctrl+F on Search focuses the title field. Use Enter to search with a valid title and source. Escape in the unsaved exit dialog returns to the editor.
 
 Choose **Settings → Appearance → Control size**. Standard, Touch and Compact set the base interaction height to 36, 44 and 30 logical points respectively. These are app choices. Actual hit areas vary by control and require testing. An older Compact preference remains in effect until changed.
 
@@ -30,7 +30,7 @@ Record the build, Windows version, DPI, theme, input device, assistive technolog
 - [ ] Use Narrator to identify the current destination, online switch state, top and bottom file pickers, result download, group expanded state and editor timestamps. Check that API keys remain masked. Confirm the full logical Arabic cue is announced when its preview is drawn from a texture.
 - [ ] In Touch mode, tap adjacent actions on a small screen. Try scrolling a long list, clearing one track and changing the selected media type. Check for accidental activation and confirm size persists after restarting.
 - [ ] Try no provider, pending search, unavailable provider, zero matches and a successful result. Search the same title as Movies and TV series. Confirm only TV series offers season and episode fields. Check that an offline session still displays all icons.
-- [ ] Save German and Arabic tracks, choose **Merge downloads**, swap them and preview. Include punctuation, numbers and a multiline cue. Check the original text after export in a compatible player. The editable field still uses logical character order, with a separate shaped preview. Full bidirectional caret movement remains unverified.
+- [ ] Save German and Arabic tracks, choose **Open in Dual subtitles**, swap them and preview. Include punctuation, numbers and a multiline cue. Check the original text after export in a compatible player. The editable field still uses logical character order, with a separate shaped preview. Full bidirectional caret movement remains unverified.
 - [ ] In the editor, click the last cue on a page. Check that the editing controls come into view. Test invalid timestamps, Apply, Revert draft, Return to editor and saving to a new filename.
 
 See also the [Windows acceptance checklist](windows-acceptance.md).

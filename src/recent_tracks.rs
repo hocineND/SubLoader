@@ -24,6 +24,10 @@ impl RecentTracks {
         self.batches.iter().map(|b|b.files.len()).sum()
     }
 
+    pub fn has_pair(&self,generation:u64)->bool {
+        self.batches.first().is_some_and(|b|b.generation==generation) && self.suggestion().1.is_some()
+    }
+
     pub fn clear(&mut self) {
         self.batches.clear();
     }

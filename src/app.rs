@@ -5,6 +5,7 @@ use std::{sync::mpsc::{self,Receiver},time::{Duration,Instant}};
 pub(crate) struct App {
     pub(crate) recent:crate::recent_tracks::RecentTracks,
     pub(crate) posters:crate::posters::Picker,
+    pub(crate) dual:crate::tools_ui::Tools,
     pub(crate) tools:crate::tools_ui::Tools,
     extensions:crate::extensions_ui::Extensions,
     translation:crate::translation_ui::Translation,
@@ -26,7 +27,7 @@ impl Default for App {
         let prefs=preferences::load();
         let key=preferences::load_key("SubDL");
         let os_key=preferences::load_key("OpenSubtitles");
-        Self {recent:Default::default(),posters:Default::default(),tools:crate::tools_ui::Tools::default(),extensions:crate::extensions_ui::Extensions::default(),translation:crate::translation_ui::Translation::default(),library:crate::library_ui::Library::default(),close_confirm:false,mica_active:false,backdrop_state:None,media:Default::default(),result_media:Default::default(),search_generation:0,search_expanded:false,search_running:false,search_provider:crate::search_ui::Provider::All,result_language:String::new(),result_provider:crate::search_ui::Provider::All,settings:false,sidebar_collapsed:false,result_language_filter:String::new(),dark:prefs.theme!="Light",styled:false,searched:false,result_filter:String::new(),
+        Self {recent:Default::default(),posters:Default::default(),dual:crate::tools_ui::Tools::dual(),tools:crate::tools_ui::Tools::default(),extensions:crate::extensions_ui::Extensions::default(),translation:crate::translation_ui::Translation::default(),library:crate::library_ui::Library::default(),close_confirm:false,mica_active:false,backdrop_state:None,media:Default::default(),result_media:Default::default(),search_generation:0,search_expanded:false,search_running:false,search_provider:crate::search_ui::Provider::All,result_language:String::new(),result_provider:crate::search_ui::Provider::All,settings:false,sidebar_collapsed:false,result_language_filter:String::new(),dark:prefs.theme!="Light",styled:false,searched:false,result_filter:String::new(),
             settings_page:0,page:0,saved_key:key.clone(),saved_os_key:os_key.clone(),
             index:prefs.index.clone(),blob:prefs.blob.clone(),lang:crate::search_ui::normalized_languages(&prefs.language),prefs:prefs.clone(),saved_prefs:prefs.clone(),prefs_observed:prefs,prefs_changed_at:Instant::now(),
             key,os_key,title:String::new(),season:String::new(),episode:String::new(),
@@ -154,6 +155,7 @@ impl eframe::App for App {
                 }
                 for (i,label,icon,key,number) in [
                     (0,"Search",Icon::Search,egui::Key::Num1,1),
+                    (6,"Dual subtitles",Icon::Merge,egui::Key::Num7,7),
                     (1,"Library",Icon::Library,egui::Key::Num2,2),
                     (3,"Tools",Icon::Toolbox,egui::Key::Num3,3),
                     (4,"Translate",Icon::Translate,egui::Key::Num4,4),
@@ -184,6 +186,10 @@ impl eframe::App for App {
             self.preference_feedback.show(ui);
             if (self.page!=0||self.settings)&&!matches!(self.download_feedback,Feedback::Success(_)){self.download_feedback.show(ui);}
             if self.settings {settings_ui::show(self,ui,busy);return;}
+            if self.page==6 {
+                ui.push_id("dual_workspace",|ui|self.dual.show(ui,&mut self.recent));
+                return;
+            }
             if self.page==3 {
                 self.tools.show(ui,&mut self.recent);
                 return;

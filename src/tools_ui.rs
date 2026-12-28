@@ -5,6 +5,9 @@ use crate::{subtitle_text::{Cue,parse_srt,write_srt},subtitle_ops,subtitle_encod
 #[derive(Default)]
 pub(crate) struct Tools{
     preview_pair:bool,
+    comparison:Vec<(String,String)>,
+    stacked:bool,
+    gaps_only:bool,
     merge_tolerance:Option<u64>,
     merge_format:crate::subtitle_formats::Format,
     separate_positions:bool,
@@ -20,7 +23,7 @@ fn save_new(path:&std::path::Path,bytes:&[u8])->std::io::Result<()>{
     if result.is_err(){let _=std::fs::remove_file(path);}
     result
 }
-enum Preview{Merged{top:Vec<Cue>,bottom:Vec<Cue>,output:Vec<Cue>,adjusted:usize},Synced(Vec<Cue>,crate::subtitle_sync::Estimate),Validated(crate::subtitle_validate::Report),Cues(Vec<Cue>),Cleaned(Vec<Cue>,crate::subtitle_clean::Stats),Converted{original:String,encoding:Encoding,cues:Vec<Cue>}}
+enum Preview{Merged{top:Vec<Cue>,bottom:Vec<Cue>,output:Vec<Cue>,adjusted:usize,comparison:Vec<(String,String)>},Synced(Vec<Cue>,crate::subtitle_sync::Estimate),Validated(crate::subtitle_validate::Report),Cues(Vec<Cue>),Cleaned(Vec<Cue>,crate::subtitle_clean::Stats),Converted{original:String,encoding:Encoding,cues:Vec<Cue>}}
 fn read_text(path:&PathBuf,encoding:Encoding)->Result<(String,Encoding),String>{
     let mut bytes=Vec::new();
     std::fs::File::open(path).map_err(|e|e.to_string())?.take(4*1024*1024+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
@@ -59,7 +62,28 @@ fn picker(ui:&mut egui::Ui,label:&str,path:&mut Option<PathBuf>,all_formats:bool
     });
     changed
 }
+// Preserve the two sources separately, even for multiline dialogue.
+fn comparison_rows(top:&[Cue],bottom:&[Cue],output:&[Cue])->Vec<(String,String)> {
+    let count=output.len().min(200);
+    let mut rows=vec![(String::new(),String::new());count];
+    let intervals=&output[..count];
+    for (track,upper) in [(top,true),(bottom,false)] {
+        for cue in track {
+            let start=intervals.partition_point(|c|c.end_ms<=cue.start_ms);
+            for i in start..count {
+                if intervals[i].start_ms>=cue.end_ms {break;}
+                let cell=if upper {&mut rows[i].0}else{&mut rows[i].1};
+                if !cell.is_empty(){cell.push('\n');}
+                cell.push_str(&cue.text);
+            }
+        }
+    }
+    rows
+}
+
 impl Tools{
+    pub(crate) fn dual()->Self {Self{page:1,..Default::default()}}
+
     pub(crate) fn has_unsaved_edits(&self)->bool{self.editor.has_edits()}
     pub(crate) fn discard_edits(&mut self){self.editor.reset();self.output.clear();self.discard_confirm=false;self.status="Edits discarded. Reload the source file.".into();}
     pub(crate) fn can_load_downloads(&self) -> bool {
@@ -83,6 +107,8 @@ impl Tools{
     fn clear_preview(&mut self) {
         self.output.clear();
         self.tracks=None;
+        self.comparison.clear();
+        self.gaps_only=false;
         self.converted=None;
         self.validation=None;
         self.status.clear();
@@ -93,7 +119,8 @@ impl Tools{
         if let Some(rx)=&self.pending{
             match rx.try_recv(){
                 Ok(result)=>{self.pending=None;match result{Ok(Preview::Synced(cues,e))=>{self.status=format!("{} cues · offset {:+.0} ms · speed factor {:.5} · {}/{} consistent matches · median residual {:.0} ms",cues.len(),e.offset_ms,e.scale,e.anchors,e.matched,e.residual_ms);self.output=cues;}
-                    Ok(Preview::Merged{top,bottom,output,adjusted})=>{
+                    Ok(Preview::Merged{top,bottom,output,adjusted,comparison})=>{
+                        self.comparison=comparison;
                         self.status=format!("{} top · {} bottom · {} adjusted · {} preview intervals",
                             top.len(),bottom.len(),adjusted,output.len());
                         self.tracks=Some((top,bottom));
@@ -107,7 +134,7 @@ impl Tools{
                 Err(mpsc::TryRecvError::Empty)=>{ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));}
             }
         }
-        crate::theme::page_heading(ui,"Subtitle tools");
+        crate::theme::page_heading(ui,if self.page==1{"Dual subtitles"}else{"Subtitle tools"});
         let valid_srt=|p:&PathBuf|crate::subtitle_formats::Format::from_path(p)==Ok(crate::subtitle_formats::Format::Srt);
         let busy=self.pending.is_some();
         let mut changed=false;
@@ -117,9 +144,10 @@ impl Tools{
         egui::ScrollArea::vertical().id_salt("tool_options")
             .max_height(control_height).auto_shrink([false,true]).show(ui,|ui|{
         ui.add_enabled_ui(!busy&&!editing,|ui|{
+            if self.page!=1 {
             ui.horizontal_wrapped(|ui|{
                 for (i,label,icon) in [
-                    (0,"Timing",Icon::Clock),(1,"Bilingual merge",Icon::Merge),
+                    (0,"Timing",Icon::Clock),
                     (2,"Encoding",Icon::TextFont),(3,"Editor",Icon::Edit),
                     (4,"Format",Icon::DocumentText),(5,"Cleaning",Icon::Broom),
                     (6,"Validation",Icon::ShieldCheckmark),(7,"Sync",Icon::ArrowSync),
@@ -130,6 +158,7 @@ impl Tools{
                     }
                 }
             });
+            }
             surface(ui,|ui|{
                 if self.page==1 {
                     let mut track = |ui:&mut egui::Ui, top:bool| {
@@ -264,7 +293,8 @@ impl Tools{
                         let adjusted=bottom.iter().zip(original)
                             .filter(|(cue,t)| (cue.start_ms,cue.end_ms)!=*t).count();
                         let output=subtitle_ops::merge(&top,&bottom)?;
-                        Ok(Preview::Merged{top,bottom,output,adjusted})
+                        let comparison=comparison_rows(&top,&bottom,&output);
+                        Ok(Preview::Merged{top,bottom,output,adjusted,comparison})
                     })
                 };
                 let _=tx.send(result);ctx.request_repaint();
@@ -293,7 +323,12 @@ impl Tools{
             if positioned {
                 ui.weak("Preview shows reading order. ASS players place the two tracks at opposite edges.");
             }
-            if ui.add_enabled(!busy&&(self.page!=3||self.editor.can_export()),icons::button(ui,Icon::Save,if self.page==4||self.page==1{"Save subtitle…"}else{"Save as SRT…"})).clicked(){
+            let save=if self.page==1 {
+                icons::primary(ui,Icon::Save,&format!("Export {}…",self.merge_format.ext().to_uppercase()),!busy,0.).clicked()
+            } else {
+                ui.add_enabled(!busy&&(self.page!=3||self.editor.can_export()),icons::button(ui,Icon::Save,if self.page==4{"Save subtitle…"}else{"Save as SRT…"})).clicked()
+            };
+            if save {
                 let ext=if self.page==4{self.format.ext()}else if self.page==1{self.merge_format.ext()}else{"srt"};
                 let filename=if self.page==4{format!("converted.{ext}")}else if self.page==1{format!("bilingual.{ext}")}else{match self.page{0=>"shifted.srt",3=>"edited.srt",5=>"cleaned.srt",7=>"synchronized.srt",_=>"converted-utf8.srt"}.to_owned()};
                 if let Some(path)=rfd::FileDialog::new().add_filter("Subtitle",&[ext]).set_file_name(filename).save_file(){
@@ -310,11 +345,40 @@ impl Tools{
                 }
             }
             if self.page==3{self.editor.show(ui,&mut self.output);return;}
-            ui.heading("Preview");
+            if self.page==1 {
+                let gaps=self.comparison.iter().filter(|(a,b)|a.is_empty()||b.is_empty()).count();
+                ui.horizontal_wrapped(|ui|{
+                    ui.selectable_value(&mut self.stacked,false,"Compare");
+                    ui.selectable_value(&mut self.stacked,true,"Playback preview");
+                    if gaps>0 {ui.checkbox(&mut self.gaps_only,format!("One track only ({gaps})"));}
+                });
+                if !self.stacked && ui.available_width()>=480. {
+                    ui.columns(2,|cols|{
+                        for (i,path) in [&self.primary,&self.secondary].into_iter().enumerate(){
+                            let lang=path.as_ref().and_then(|p|recent.language(p)).map(crate::theme::language_name);
+                            cols[i].strong(lang.unwrap_or(if i==0{"Top track"}else{"Bottom track"}));
+                        }
+                    });
+                }
+            }else{ui.heading("Preview");}
             if self.output.len()>200{ui.label("Showing first 200 cues. Export includes all cues.");}
             ui.scope(|ui|{
-                for c in self.output.iter().take(200){ui.label(egui::RichText::new(format!("{:.3} – {:.3} s",c.start_ms as f64/1000.0,c.end_ms as f64/1000.0)).weak());
-                    crate::subtitle_display::show(ui,&c.text,self.page==1);ui.separator();
+                for (i,c) in self.output.iter().take(200).enumerate(){
+                    let pair=self.comparison.get(i);
+                    if self.gaps_only && pair.is_some_and(|(a,b)|!a.is_empty()&&!b.is_empty()){continue;}
+                    ui.label(egui::RichText::new(format!("{:.3} – {:.3} s",c.start_ms as f64/1000.0,c.end_ms as f64/1000.0)).weak());
+                    if let Some((a,b))=pair.filter(|_|!self.stacked){
+                        let line=|ui:&mut egui::Ui,text:&str|{
+                            if text.is_empty(){ui.colored_label(ui.visuals().warn_fg_color,"No dialogue");}
+                            else{crate::subtitle_display::show(ui,text,false);}
+                        };
+                        if ui.available_width()>=480. {
+                            ui.columns(2,|cols|{line(&mut cols[0],a);line(&mut cols[1],b);});
+                        }else{
+                            ui.weak("Top");line(ui,a);ui.weak("Bottom");line(ui,b);
+                        }
+                    }else{crate::subtitle_display::show(ui,&c.text,self.page==1);}
+                    ui.separator();
                 }
             });
         }
@@ -325,6 +389,17 @@ impl Tools{
 #[cfg(test)]
 mod handoff_tests {
     use super::*;
+    #[test]
+    fn compare_keeps_multiline_text_and_missing_track() {
+        let cue=|start_ms,end_ms,text:&str|Cue{start_ms,end_ms,text:text.to_owned()};
+        let top=[cue(0,2000,"Guten\nMorgen")];
+        let bottom=[cue(1000,2000,"صباح الخير")];
+        let output=subtitle_ops::merge(&top,&bottom).unwrap();
+        let rows=comparison_rows(&top,&bottom,&output);
+        assert_eq!(rows[0],("Guten\nMorgen".into(),String::new()));
+        assert_eq!(rows[1],("Guten\nMorgen".into(),"صباح الخير".into()));
+    }
+
     #[test]
     fn download_handoff_respects_in_flight_work_and_invalidates_old_output() {
         let mut recent=crate::recent_tracks::RecentTracks::default();

@@ -45,6 +45,7 @@ fn number_filter(ui:&mut egui::Ui,id:&str,label:&str,value:&mut String,max:u32,w
 fn start_search(app:&mut App,ui:&egui::Ui){
     if app.posters.browsing() {app.posters=Default::default();}
     let provider=app.search_provider;
+    if app.posters.chosen.is_some(){app.search_expanded=false;}
     app.result_media = app.media;
     if matches!(app.download_feedback, crate::feedback::Feedback::Success(_)) {
         app.download_feedback = crate::feedback::Feedback::Idle;
@@ -80,14 +81,17 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,providers:usize){
     } else {
         (available_height-125.0).max(130.0)
     };
-    egui::ScrollArea::vertical().id_salt("search_controls")
+    egui::ScrollArea::vertical().id_salt(("search_controls",app.posters.chosen.is_some()))
         .max_height(max_height).auto_shrink([false,true]).show(ui,|ui| {
-    crate::theme::page_heading(ui,"Search");
+    let detail=app.posters.chosen.is_some();
+    if !detail {crate::theme::page_heading(ui,"Search");}
     let focus_search=ui.input_mut(|i|i.consume_key(egui::Modifiers::COMMAND,egui::Key::F));
     let mut requested=false;
+    if focus_search && detail {app.search_expanded=true;}
     let available=app.search_provider.available(subdl,os,offline);
     let valid=valid_number(&app.season,100)&&valid_number(&app.episode,1000);
     surface(ui,|ui|{
+        if !detail || app.search_expanded {
         ui.add_enabled_ui(!busy,|ui|{
             ui.horizontal_wrapped(|ui| {
                 for (kind,icon) in [(Media::All,Icon::Grid),(Media::Movie,Icon::MoviesAndTv),(Media::Series,Icon::Tv)] {
@@ -161,6 +165,23 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,providers:usize){
                 if app.search_provider!=Provider::All&&ui.button(format!("{} ×",app.search_provider.label())).clicked(){app.search_provider=Provider::All;}
             }); }
         });
+        } else {
+            ui.add_enabled_ui(!busy,|ui|{
+                ui.horizontal_wrapped(|ui|{
+                    if app.results.is_empty(){
+                        ui.label(language_summary(&app.result_language));
+                    }else{
+                        for code in language_codes(&app.result_language){
+                            let count=app.results.iter().filter(|s|s.language==code).count();
+                            ui.weak(format!("{} · {count}",language_name(code)));
+                        }
+                    }
+                    if ui.add(icons::button(ui,Icon::Filter,"Edit search")).clicked(){
+                        app.search_expanded=true;
+                    }
+                });
+            });
+        }
         if !valid&&!app.search_expanded{ui.colored_label(ui.visuals().error_fg_color,"Check the season or episode in Search options.");}
         if providers==0||!available{
             ui.horizontal_wrapped(|ui|{
@@ -244,14 +265,14 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,providers:usize){
             }
         });
     }
-    if app.recent.count()>=2 && app.searched {
+    if app.recent.has_pair(app.search_generation) && app.searched {
         ui.horizontal_wrapped(|ui|{
-            let label="Merge downloads";
-            let ready=!downloading && app.tools.can_load_downloads();
+            let label="Open in Dual subtitles";
+            let ready=!downloading && app.dual.can_load_downloads();
             if ui.add_enabled(ready,icons::button(ui,Icon::Merge,label))
                 .on_disabled_hover_text("Finish the current operation or save your edits first.")
-                .clicked() && app.tools.load_downloads(&app.recent) {
-                app.page=3;
+                .clicked() && app.dual.load_downloads(&app.recent) {
+                app.page=6;
             }
         });
     }
@@ -269,7 +290,7 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,providers:usize){
         app.download_feedback.show(ui);
     }
     if !app.searched && app.posters.chosen.is_some() && available {
-        ui.weak("Choose your languages, then press Search to find subtitles for this title.");
+        ui.weak("Edit search to check the selected filters.");
         return;
     }
     if app.results.is_empty(){

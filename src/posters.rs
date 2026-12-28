@@ -190,11 +190,14 @@ impl Picker {
             ui.horizontal_wrapped(|ui|{
                 if let Some((_,Some(texture)))=self.cards.iter().find(|(t,_)|t.imdb==chosen.imdb && t.media==chosen.media) {
                     let size=texture.size_vec2();
-                    ui.image((texture.id(),size*(58.0/size.y).min(48.0/size.x)));
+                    ui.image((texture.id(),size*(116.0/size.y).min(84.0/size.x)));
                 }
-                ui.strong(&chosen.name);
-                ui.weak(format!("{} {}",chosen.media.label(),chosen.year));
-                if !self.cards.is_empty() && ui.button("Back to titles").clicked() {
+                ui.vertical(|ui|{
+                    ui.set_max_width(ui.available_width().min(440.));
+                    ui.heading(&chosen.name);
+                    ui.weak(format!("{}  {}",chosen.media.label(),chosen.year));
+                });
+                if !self.cards.is_empty() && ui.add(icons::button(ui,Icon::ChevronLeft,"Titles")).clicked() {
                     self.back=true;
                 }
             });
@@ -245,15 +248,19 @@ impl Picker {
         }
         let image=&mut self.image;
         let cards=&mut self.cards;
-        egui::ScrollArea::horizontal().id_salt(("posters",&self.query,self.kind.label(),year))
-            .max_height(202.0).show(ui,|ui|{
-            ui.horizontal_top(|ui|{
+        let gap=ui.spacing().item_spacing.x;
+        let width=ui.available_width();
+        let columns=(((width+gap)/(136.+gap)).floor() as usize).max(1);
+        let card=((width+gap)/columns as f32-gap).clamp(96.,164.);
+        let mut shown=0;
+        egui::Grid::new(("posters",&self.query,self.kind.label(),year,columns))
+            .spacing(egui::vec2(gap,16.)).show(ui,|ui|{
                 for (i,(title,texture)) in cards.iter_mut().enumerate() {
                     if !year.is_empty() && &title.year!=year {continue;}
                     ui.vertical(|ui|{
-                        ui.set_width(112.0);
-                        let (rect,response)=ui.allocate_exact_size(egui::vec2(112.0,144.0),egui::Sense::click());
-                        let label=format!("{} {}",title.name,title.year);
+                        ui.set_width(card);
+                        let (rect,response)=ui.allocate_exact_size(egui::vec2(card,card*1.5),egui::Sense::click());
+                        let label=format!("{} · {} {}",title.name,title.media.label(),title.year);
                         response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,ui.is_enabled(),label.as_str()));
                         let fill=ui.visuals().widgets.inactive.bg_fill;
                         ui.painter().rect_filled(rect,6,fill);
@@ -277,9 +284,10 @@ impl Picker {
                         ui.add(egui::Label::new(egui::RichText::new(&title.name).strong()).truncate()).on_hover_text(&title.name);
                         ui.weak(format!("{}  {}",if title.media==Media::Movie {"Movie"}else{"TV"},title.year));
                     });
+                    shown+=1;
+                    if shown%columns==0 {ui.end_row();}
                 }
             });
-        });
         picked
     }
 }

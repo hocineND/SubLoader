@@ -185,7 +185,7 @@ impl eframe::App for App {
             if (self.page!=0||self.settings)&&!matches!(self.download_feedback,Feedback::Success(_)){self.download_feedback.show(ui);}
             if self.settings {settings_ui::show(self,ui,busy);return;}
             if self.page==3 {
-                self.tools.show(ui,&self.recent);
+                self.tools.show(ui,&mut self.recent);
                 return;
             }
             if self.page==4 {crate::theme::page_scroll(ui,"translate_page",|ui|self.translation.show(ui));return;}

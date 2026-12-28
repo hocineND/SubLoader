@@ -95,7 +95,7 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,providers:usize){
                         app.media=kind;
                         app.season.clear();
                         app.episode.clear();
-                        app.search_expanded = kind == Media::Series;
+                        app.search_expanded = false;
                     }
                 }
             });
@@ -128,11 +128,12 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,providers:usize){
                     if app.search_expanded{"Hide options"}else{"Search options"}));
                 ui.ctx().accesskit_node_builder(options.id,|node|node.set_expanded(app.search_expanded));
                 if options.clicked(){app.search_expanded=!app.search_expanded;}
-                if app.prefs.online && app.search_provider!=Provider::Offline {
-                    app.posters.button(ui,&app.title,app.media);
-                }
+
             });
             if app.search_expanded{
+                if app.prefs.online && app.search_provider!=Provider::Offline {
+                    ui.checkbox(&mut app.prefs.poster_search,"Show Cinemeta posters before subtitles");
+                }
                 let width=ui.available_width();
                 let count=if app.media==Media::Series && width>=500.0{3}else{1};
                 let first=if app.media==Media::Series {0} else {2};
@@ -170,9 +171,23 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,providers:usize){
          } else if offline && app.media == Media::Movie {
             ui.weak("Offline movies are inferred from the absence of episode information.");
         }
-        let catalog_enabled = app.prefs.online && app.search_provider!=Provider::Offline;
+        let catalog_enabled = app.prefs.poster_search && app.prefs.online
+            && app.search_provider.available(subdl,os,false);
         app.posters.reset_if_changed(&app.title,app.media,catalog_enabled);
         if catalog_enabled {
+            if app.posters.chosen.is_none() {
+                ui.weak("Search sends the title to Cinemeta. Change this in Search options.");
+            }
+            if requested && !busy && valid && app.posters.chosen.is_none()
+                && (2..=160).contains(&app.title.trim().chars().count()) {
+                app.results.clear();
+                app.results_view.reset(&[]);
+                app.searched=false;
+                app.search_feedback=crate::feedback::Feedback::Idle;
+                app.posters.lookup(ui,&app.title,app.media);
+                requested=false;
+            }
+            let browsing=app.posters.browsing();
             ui.add_enabled_ui(!busy,|ui|{
                 if let Some(title)=app.posters.show(ui) {
                     if title.media!=app.media {
@@ -181,15 +196,19 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,providers:usize){
                     }
                     app.title=title.name.clone();
                     app.media=title.media;
-                    app.search_expanded=title.media==Media::Series;
+                    app.search_expanded=false;
                     app.posters.select(title);
                     app.results.clear();
                     app.results_view.reset(&[]);
                     app.search_feedback=crate::feedback::Feedback::Idle;
                     app.searched=false;
-                    requested=false;
+                    requested=true;
                 }
             });
+            // A missing catalog match or an explicit text search falls through once.
+            if browsing && !app.posters.browsing() && app.posters.chosen.is_none() {
+                requested=true;
+            }
             if let Some((query,kind))=app.posters.take_back() {
                 app.title=query;
                 app.media=kind;
@@ -208,12 +227,7 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,providers:usize){
     if app.posters.browsing() {return;}
     if app.searched{
         ui.horizontal_wrapped(|ui|{
-            ui.strong(&app.result_title);
-            let mut summary=format!("{} · {}",language_summary(&app.result_language),app.result_provider.label());
-            if !app.result_season.is_empty(){summary.push_str(&format!(" · S{}",app.result_season));}
-            if !app.result_episode.is_empty(){summary.push_str(&format!(" · E{}",app.result_episode));}
-            summary.push_str(&format!(" · {}",app.result_media.label()));
-            ui.label(egui::RichText::new(summary).weak().size(12.0));
+            if app.posters.chosen.is_none(){ui.strong(&app.result_title);}
             if !app.results.is_empty() && app.result_media!=Media::Movie {
                 ui.checkbox(&mut app.prefs.group_results,"Group results");
             }
@@ -230,17 +244,14 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,providers:usize){
             }
         });
     }
-    if app.recent.count()>0 {
+    if app.recent.count()>=2 && app.searched {
         ui.horizontal_wrapped(|ui|{
-            let label=format!("Merge downloads ({})",app.recent.count());
+            let label="Merge downloads";
             let ready=!downloading && app.tools.can_load_downloads();
-            if ui.add_enabled(ready,icons::button(ui,Icon::Merge,&label))
+            if ui.add_enabled(ready,icons::button(ui,Icon::Merge,label))
                 .on_disabled_hover_text("Finish the current operation or save your edits first.")
                 .clicked() && app.tools.load_downloads(&app.recent) {
                 app.page=3;
-            }
-            if ui.button("Clear list").on_hover_text("Forget recent paths. Files stay on disk.").clicked() {
-                app.recent.clear();
             }
         });
     }

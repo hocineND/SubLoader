@@ -49,7 +49,7 @@ Choose **Settings → Appearance → Control size** for Standard, Touch or Compa
 1. Open Settings → Providers.
 2. Enable online search and enter your personal API key from [SubDL](https://subdl.com/panel/api) or [OpenSubtitles](https://www.opensubtitles.com/). Alternatively, configure a local library.
 3. Save credentials and choose download preferences.
-4. Choose All, Movies or TV series. Enter a title and select languages. For TV series, you can narrow by season and episode. [Find posters](POSTERS.md) optionally sends your title to Cinemeta and lets you pick an exact online match.
+4. Choose All, Movies or TV series. Enter a title and select languages. For TV series, you can narrow by season and episode. Online Search shows [Cinemeta posters](POSTERS.md) first. Select a title to load subtitles immediately. Turn off posters in Search options for direct searches.
 5. Download the desired release.
 
 For each language and online media type, SubDL requests up to 30 results and OpenSubtitles requests up to five pages. All queries both types. The offline limit is 2,000 results per language. Groups reflect available matches.
@@ -57,9 +57,9 @@ For each language and online media type, SubDL requests up to 30 results and Ope
 ### From Search to bilingual subtitles
 
 1. Download your first and second SRT. For ZIP downloads, enable extraction first. Choose **Merge downloads** or open **Tools → Bilingual merge**.
-2. Check both filenames. The picker remembers the last six downloads containing SRTs for this session. Two consecutive single-file downloads in different languages from the same search and folder can be suggested together. For a season pack, select each episode explicitly. **Clear list** forgets recent paths without deleting any files.
-3. Put your timing reference on top. At 150 ms, eligible bottom cue edges snap to nearby overlapping top cue edges. Set the tolerance to zero to keep exact times.
-4. Choose **Generate preview** and check the dialogue. **SRT** and **WebVTT** stack lines. **ASS → Separate top and bottom positions** writes independent events for each language. The preview shows reading order. Playback placement depends on player support.
+2. Check both filenames. The picker remembers the last six downloads containing SRTs for this session. The latest single-file download can pair with a unique different-language SRT from the same search and folder. German goes above Arabic by default. For a season pack, select each episode explicitly. **Timing, encoding and downloads → Clear recent list** forgets recent paths without deleting any files.
+3. Put your timing reference on top. At 200 ms, eligible bottom cue edges snap to nearby overlapping top cue edges. Set the tolerance to zero to keep exact times.
+4. Check the automatic preview. After manual timing or encoding changes choose **Generate preview**. **SRT** and **WebVTT** stack lines. **ASS → Separate top and bottom positions** writes independent events for each language. The preview shows reading order. Playback placement depends on player support.
 5. Save to a new filename. Unmatched text remains available. Arabic previews use a shaping renderer. Editing cursor behavior for mixed-direction text still needs Windows testing.
 
 ## Offline library

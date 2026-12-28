@@ -134,12 +134,9 @@ impl Picker {
         }
     }
 
-    pub fn button(&mut self, ui:&mut egui::Ui, text:&str, media:Media) {
+    pub fn lookup(&mut self, ui:&egui::Ui, text:&str, media:Media) {
         let query=text.trim();
-        let ready=(2..=160).contains(&query.chars().count()) && self.lookup.is_none();
-        if ui.add_enabled(ready,icons::button(ui,Icon::Image,if self.browsing() {"Refresh titles"} else {"Find posters"}))
-            .on_hover_text("Send this title to Cinemeta. Poster hosts receive image requests.")
-            .clicked() {
+        if self.lookup.is_none() {
             *self=Self { query:query.into(), kind:media, ..Default::default() };
             let query=query.to_owned();
             self.lookup=Some(worker(ui.ctx(),move || {
@@ -172,10 +169,10 @@ impl Picker {
             self.lookup=None;
             self.cards=rows.into_iter().map(|t|(t,None)).collect();
             self.message=match (self.cards.is_empty(),limited) {
-                (true,true)=>"Catalog unavailable. Search by title instead.",
-                (true,false)=>"No catalog matches. Try searching by title.",
+                (true,true)=>"Catalog unavailable. Searching by text…",
+                (true,false)=>"No catalog matches. Searching by text…",
                 (false,true)=>"Some catalog results are unavailable.",
-                _=>"Choose a title to narrow your subtitle search.",
+                _=>"Select a title to see subtitles.",
             }.into();
         }
         if let Some((i,rx))=&self.image {
@@ -189,20 +186,19 @@ impl Picker {
             }
         }
         if let Some(chosen)=&self.chosen {
-            let mut clear=false;
+
             ui.horizontal_wrapped(|ui|{
                 if let Some((_,Some(texture)))=self.cards.iter().find(|(t,_)|t.imdb==chosen.imdb && t.media==chosen.media) {
                     let size=texture.size_vec2();
                     ui.image((texture.id(),size*(58.0/size.y).min(48.0/size.x)));
                 }
                 ui.strong(&chosen.name);
-                ui.weak(format!("{} {} · {}",chosen.media.label(),chosen.year,chosen.imdb));
+                ui.weak(format!("{} {}",chosen.media.label(),chosen.year));
                 if !self.cards.is_empty() && ui.button("Back to titles").clicked() {
                     self.back=true;
                 }
-                clear=ui.button("Clear selection").clicked();
             });
-            if clear {*self=Self::default();}
+
             return None;
         }
         if self.message.is_empty() {return None;}
@@ -210,10 +206,9 @@ impl Picker {
         ui.horizontal_wrapped(|ui|{
             ui.hyperlink_to("Cinemeta","https://www.stremio.com/");
             ui.label(&self.message);
-            close=ui.button("Close").clicked();
+            close=ui.link("Search subtitles by text").clicked();
         });
-        if close {*self=Self::default();return None;}
-        if self.cards.is_empty(){return None;}
+        if close || self.cards.is_empty() {*self=Self::default();return None;}
         let mut picked=None;
         let mut years:Vec<_>=self.cards.iter().map(|(t,_)|t.year.as_str())
             .filter(|s|!s.is_empty()).collect();

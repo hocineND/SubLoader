@@ -4,6 +4,7 @@ use std::{path::PathBuf,io::{Read,Write},sync::mpsc::{self,Receiver}};
 use crate::{subtitle_text::{Cue,parse_srt,write_srt},subtitle_ops,subtitle_encoding::{self,Encoding},theme::surface};
 #[derive(Default)]
 pub(crate) struct Tools{
+    preview_pair:bool,
     merge_tolerance:Option<u64>,
     merge_format:crate::subtitle_formats::Format,
     separate_positions:bool,
@@ -70,6 +71,7 @@ impl Tools{
         let (top,bottom)=recent.suggestion();
         self.page=1;
         self.primary=top;
+        self.preview_pair=bottom.is_some();
         self.secondary=bottom;
         self.encoding=Encoding::Auto;
         self.secondary_encoding=Encoding::Auto;
@@ -87,7 +89,7 @@ impl Tools{
         self.editor.reset();
     }
 
-    pub(crate) fn show(&mut self,ui:&mut egui::Ui,recent:&crate::recent_tracks::RecentTracks){
+    pub(crate) fn show(&mut self,ui:&mut egui::Ui,recent:&mut crate::recent_tracks::RecentTracks){
         if let Some(rx)=&self.pending{
             match rx.try_recv(){
                 Ok(result)=>{self.pending=None;match result{Ok(Preview::Synced(cues,e))=>{self.status=format!("{} cues · offset {:+.0} ms · speed factor {:.5} · {}/{} consistent matches · median residual {:.0} ms",cues.len(),e.offset_ms,e.scale,e.anchors,e.matched,e.residual_ms);self.output=cues;}
@@ -131,22 +133,20 @@ impl Tools{
             surface(ui,|ui|{
                 if self.page==1 {
                     let mut track = |ui:&mut egui::Ui, top:bool| {
-                        if top {
-                            let browsed=picker(ui,"Top track",&mut self.primary,false);
-                            let selected=recent.picker(ui,true,&mut self.primary);
-                            if browsed || selected {
-                                self.encoding=Encoding::Auto;
-                                changed=true;
-                            }
-                            changed |= encoding_picker(ui,"primary_encoding",&mut self.encoding);
-                        } else {
-                            let browsed=picker(ui,"Bottom track",&mut self.secondary,false);
-                            let selected=recent.picker(ui,false,&mut self.secondary);
-                            if browsed || selected {
-                                self.secondary_encoding=Encoding::Auto;
-                                changed=true;
-                            }
-                            changed |= encoding_picker(ui,"secondary_encoding",&mut self.secondary_encoding);
+                        let (name,path,encoding)=if top {
+                            ("Top track",&mut self.primary,&mut self.encoding)
+                        }else{
+                            ("Bottom track",&mut self.secondary,&mut self.secondary_encoding)
+                        };
+                        let language=path.as_ref().and_then(|p|recent.language(p));
+                        let label=language.map(|s|format!("{name} · {}",crate::theme::language_name(s)))
+                            .unwrap_or_else(||name.to_owned());
+                        let browsed=picker(ui,&label,path,false);
+                        let selected=path.is_none() && recent.picker(ui,top,path);
+                        if browsed || selected {
+                            *encoding=Encoding::Auto;
+                            changed=true;
+                            self.preview_pair=true;
                         }
                     };
                     if ui.available_width()>=700.0 {
@@ -163,11 +163,21 @@ impl Tools{
                         if ui.add_enabled(self.primary.is_some()||self.secondary.is_some(),icons::button(ui,Icon::ArrowSwap,"Swap tracks")).clicked() {
                             std::mem::swap(&mut self.primary,&mut self.secondary);
                             std::mem::swap(&mut self.encoding,&mut self.secondary_encoding);
+                            self.preview_pair=true;
                             changed=true;
                         }
+                    });
+                    ui.collapsing("Timing, encoding and downloads",|ui|{
+                        ui.horizontal_wrapped(|ui|{
                         let tolerance_label=ui.label("Timing tolerance (ms)");
-                        changed |= ui.add(egui::DragValue::new(self.merge_tolerance.get_or_insert(150)).range(0..=1000)).labelled_by(tolerance_label.id).changed();
+                        changed |= ui.add(egui::DragValue::new(self.merge_tolerance.get_or_insert(200)).range(0..=1000)).labelled_by(tolerance_label.id).changed();
                         ui.weak("Top track sets timing. Use 0 for exact timing.");
+                        });
+                        ui.label("Top track");
+                        changed |= encoding_picker(ui,"primary_encoding",&mut self.encoding);
+                        ui.label("Bottom track");
+                        changed |= encoding_picker(ui,"secondary_encoding",&mut self.secondary_encoding);
+                        if recent.count()>0 && ui.button("Clear recent list").clicked(){recent.clear();}
                     });
                     if self.primary.is_none() || self.secondary.is_none() {
                         ui.weak("Choose a top and a bottom SRT file to preview the merge.");
@@ -235,10 +245,12 @@ impl Tools{
             6=>(Icon::ShieldCheckmark,"Validate subtitle"),
             _=>(Icon::DocumentSearch,"Generate preview"),
         };
-        if icons::primary(ui,icon,action,ready&&!busy&&!editing,0.).clicked(){
+        let automatic=std::mem::take(&mut self.preview_pair) && self.page==1 && ready && !busy;
+        let manual=self.page!=1 || (!busy && self.output.is_empty() && !automatic);
+        if automatic || (manual && icons::primary(ui,icon,action,ready&&!busy&&!editing,0.).clicked()){
             self.clear_preview();
             self.status="Processing…".into();
-            let tolerance=self.merge_tolerance.unwrap_or(150);
+            let tolerance=self.merge_tolerance.unwrap_or(200);
             let a=self.primary.clone().unwrap();let b=self.secondary.clone();let page=self.page;let offset=self.offset;let encoding=self.encoding;let secondary_encoding=self.secondary_encoding;let clean_options=self.clean_options;let sync_drift=self.sync_drift;
             let (tx,rx)=mpsc::channel();self.pending=Some(rx);let ctx=ui.ctx().clone();
             std::thread::spawn(move||{

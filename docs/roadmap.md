@@ -2,6 +2,16 @@
 
 Version numbers below are planning targets. See [published releases](https://github.com/hocineND/SubLoader/releases) for available downloads.
 
+## Next three batches after 1.3
+
+These batches group the remaining work by user task. Assign release numbers when the features are ready. The Windows and security checks below still apply.
+
+| Batch | Scope | Acceptance check |
+| --- | --- | --- |
+| 1 · Match a video | Drop in a movie or episode, identify the release, select a compatible German–Arabic pair and synchronize it. | Try two different cuts of the same film. Recommend the matching pair and ask for review when timing evidence is weak. |
+| 2 · Automate a library | Download whole seasons and watch selected folders for new videos. Reuse the matching rules from batch 1. | Process a season twice, then add an episode. Download only missing subtitles, preserve existing files and flag uncertain matches. |
+| 3 · Review and polish | Preview video with both tracks, edit timing on a visual timeline and refine layout, accessibility and performance. | Use the keyboard to correct a timing issue, preview Arabic and German together and export a new file without changing the originals. |
+
 ## 1.0.0 — Windows release candidate
 
 **Feature freeze for the release candidate.** Development of later 1.0.x features continues on `dev`. Limit this milestone to fixes, testing and release review. Keep the current feature set and runtime dependencies stable. The draft includes movie and TV search, optional poster lookup, the offline library, subtitle tools, the external translation worker interface, Windows setup and manual update downloads.

@@ -32,11 +32,16 @@ fn encoding_picker(ui:&mut egui::Ui,id:&str,value:&mut Encoding)->bool{
 }
 fn picker(ui:&mut egui::Ui,label:&str,path:&mut Option<PathBuf>,all_formats:bool)->bool{
     let mut changed=false;
-    ui.label(label);
+    ui.strong(label);
     ui.horizontal_wrapped(|ui|{
         if ui.button("Browse…").clicked(){if let Some(p)=rfd::FileDialog::new().add_filter("Subtitles",if all_formats{&["srt","vtt","ass","ssa"][..]}else{&["srt"][..]}).pick_file(){*path=Some(p);changed=true;}}
         if path.is_some()&&ui.button("Clear").clicked(){*path=None;changed=true;}
-        ui.label(path.as_ref().map(|p|p.display().to_string()).unwrap_or("No subtitle selected".into()));
+        if let Some(file)=path.as_ref() {
+            let name=file.file_name().unwrap_or_default().to_string_lossy();
+            ui.add(egui::Label::new(name.as_ref()).truncate()).on_hover_text(file.display().to_string());
+        } else {
+            ui.weak("Choose a subtitle file");
+        }
     });
     changed
 }
@@ -71,10 +76,39 @@ impl Tools{
                 changed|=ui.selectable_value(&mut self.page,7,"Sync").changed();
             });
             surface(ui,|ui|{
-                changed|=picker(ui,if self.page==1{"Top subtitle track"}else if self.page==7{"Subtitle to synchronize"}else{"Subtitle file"},&mut self.primary,self.page==4);
-                changed|=encoding_picker(ui,"primary_encoding",&mut self.encoding);
-                if self.page==1{changed|=picker(ui,"Bottom subtitle track",&mut self.secondary,false);changed|=encoding_picker(ui,"secondary_encoding",&mut self.secondary_encoding);ui.label("Merge by timestamp overlap. Both tracks are retained, including unmatched cues.");}
-                else if self.page==7{
+                if self.page==1 {
+                    let mut track = |ui:&mut egui::Ui, top:bool| {
+                        if top {
+                            changed |= picker(ui,"Top track",&mut self.primary,false);
+                            changed |= encoding_picker(ui,"primary_encoding",&mut self.encoding);
+                        } else {
+                            changed |= picker(ui,"Bottom track",&mut self.secondary,false);
+                            changed |= encoding_picker(ui,"secondary_encoding",&mut self.secondary_encoding);
+                        }
+                    };
+                    if ui.available_width()>=700.0 {
+                        ui.columns(2,|cols| {
+                            track(&mut cols[0],true);
+                            track(&mut cols[1],false);
+                        });
+                    } else {
+                        track(ui,true);
+                        ui.separator();
+                        track(ui,false);
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("Swap tracks").clicked() {
+                            std::mem::swap(&mut self.primary,&mut self.secondary);
+                            std::mem::swap(&mut self.encoding,&mut self.secondary_encoding);
+                            changed=true;
+                        }
+                        ui.weak("Both tracks keep unmatched dialogue.");
+                    });
+                } else {
+                    changed|=picker(ui,if self.page==7{"Subtitle to synchronize"}else{"Subtitle file"},&mut self.primary,self.page==4);
+                    changed|=encoding_picker(ui,"primary_encoding",&mut self.encoding);
+                }
+                if self.page==7{
                     changed|=picker(ui,"Correctly timed reference (same language)",&mut self.secondary,false);
                     changed|=encoding_picker(ui,"reference_encoding",&mut self.secondary_encoding);
                     changed|=crate::theme::toggle(ui,&mut self.sync_drift).changed();
@@ -95,7 +129,7 @@ impl Tools{
                     ui.horizontal(|ui|{changed|=crate::theme::toggle(ui,&mut self.clean_options.duplicates).changed();ui.label("Remove exact duplicate cues");});
                     ui.horizontal(|ui|{changed|=crate::theme::toggle(ui,&mut self.clean_options.sort).changed();ui.label("Sort by start time (optional)");});
                     ui.label("Repeated dialogue with different timing is retained. Accessibility captions and formatting are preserved.");
-                }else if self.page==6{ui.label("Read-only SRT checks. Errors indicate malformed blocks; warnings are advisory. Readability thresholds: 0.5–7 seconds and 20 characters/second (approximate, including markup).");}else{ui.label("Load an SRT and select a cue to edit its text and timestamps.");}
+                }else if self.page==6{ui.weak("Check timing, formatting and readability without changing the file."); ui.collapsing("Readability limits",|ui|{ui.label("Warnings flag cues outside 0.5–7 seconds or above 20 characters per second, including markup.");});}else if self.page==3{ui.label("Load an SRT and select a cue to edit its text and timestamps.");}
             });
         });
         if changed{self.validation=None;self.editor.reset();self.output.clear();self.converted=None;self.status.clear();}
@@ -107,7 +141,7 @@ impl Tools{
             if ui.button("Keep editing").clicked(){self.discard_confirm=false;}
             if ui.button("Discard changes").clicked(){self.discard_edits();}
         });});}
-        if ui.add_enabled(ready&&!busy&&!editing,egui::Button::new(if self.page==3{"Load subtitle"}else if self.page==6{"Validate subtitle"}else{"Generate preview"})).clicked(){
+        if ui.add_enabled(ready&&!busy&&!editing,crate::icons::primary(ui,if self.page==3{"Load subtitle"}else if self.page==6{"Validate subtitle"}else{"Generate preview"})).clicked(){
             self.validation=None;self.editor.reset();
             self.output.clear();self.converted=None;self.status="Processing…".into();
             let a=self.primary.clone().unwrap();let b=self.secondary.clone();let page=self.page;let offset=self.offset;let encoding=self.encoding;let secondary_encoding=self.secondary_encoding;let clean_options=self.clean_options;let sync_drift=self.sync_drift;
@@ -118,7 +152,7 @@ impl Tools{
             });
         }
         if busy{ui.spinner();}
-        ui.label(&self.status);
+        if !self.status.is_empty(){ui.label(&self.status);}
         if self.page==6{
             if let Some(report)=&self.validation{
                 if report.errors==0&&report.warnings==0{ui.label("No issues detected by the implemented checks.");}

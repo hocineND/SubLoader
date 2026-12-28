@@ -3,7 +3,7 @@ use crate::{model::Subtitle,result_tree::{self,Group},theme::language_name};
 use eframe::egui;
 use std::collections::{BTreeMap,HashMap};
 #[derive(Clone,Debug,PartialEq,Eq,Hash)]
-enum Node{Season(u32),Episode(u32,Group),Unknown}
+enum Node{Movies,Season(u32),Episode(u32,Group),Unknown}
 #[derive(Clone)]
 enum Row{Header(Node,String,usize),Subtitle(usize,usize)}
 struct Entry{key:String,classification:Option<(u32,Group)>}
@@ -26,18 +26,25 @@ impl ResultsView{
         self.visible=matching.len();
         self.rows.clear();
         let mut seasons:BTreeMap<u32,BTreeMap<Group,Vec<usize>>>=BTreeMap::new();
+        let mut movies=Vec::new();
         let mut unknown=Vec::new();
         if grouped{
-            for &i in &matching{if let Some((s,g))=&self.entries[i].classification{seasons.entry(*s).or_default().entry(g.clone()).or_default().push(i);}else{unknown.push(i);}}
+            for &i in &matching{if let Some((s,g))=&self.entries[i].classification{seasons.entry(*s).or_default().entry(g.clone()).or_default().push(i);}else if subs[i].media==crate::model::Media::Movie {movies.push(i);}else{unknown.push(i);}}
         }
-        if seasons.is_empty(){self.rows.extend(matching.into_iter().map(|i|Row::Subtitle(i,0)));return;}
+        if seasons.is_empty() && (movies.is_empty() || unknown.is_empty()){self.rows.extend(matching.into_iter().map(|i|Row::Subtitle(i,0)));return;}
+        if !movies.is_empty() {
+            self.rows.push(Row::Header(Node::Movies,format!("Movies · {}",movies.len()),0));
+            if self.open(&Node::Movies,true) {
+                self.rows.extend(movies.into_iter().map(|i|Row::Subtitle(i,1)));
+            }
+        }
         let one=seasons.len()==1;
         let filtering=!filter.is_empty()||!language.is_empty();
         for (s,groups) in seasons{
             let node=Node::Season(s);
             let count:usize=groups.values().map(Vec::len).sum();
             let open=self.open(&node,one||season.parse::<u32>().ok()==Some(s)||filtering);
-            self.rows.push(Row::Header(node,format!("Season {s:02} · {count} subtitles"),0));
+            self.rows.push(Row::Header(node,if s==0 {format!("Specials · {count} subtitles")} else {format!("Season {s:02} · {count} subtitles")},0));
             if !open{continue;}
             let single=groups.len()==1;
             for (g,indices) in groups{
@@ -74,7 +81,7 @@ impl ResultsView{
                             Row::Header(node,label,depth)=>{
                                 ui.add_space(*depth as f32*12.0);
                                 let open=self.rows.get(row_index+1).is_some_and(|r|match r{Row::Header(_,_,d)|Row::Subtitle(_,d)=>d>depth});
-                                let response=ui.add(egui::Button::new(format!("{} {label}",if open{"▾"}else{"▸"})).frame(false));
+                                let response=crate::icons::disclosure(ui,open,label);
                                 if response.clicked(){toggle=Some((node.clone(),!open));}
                             }
                             Row::Subtitle(i,depth)=>{
@@ -83,7 +90,11 @@ impl ResultsView{
                                 let wide=ui.available_width()>=520.0;
                                 let action_width=if wide{92.0}else{34.0};
                                 let text_width=(ui.available_width()-action_width-ui.spacing().item_spacing.x).max(24.0);
-                                let meta=format!("{} · {}",if sub.language.is_empty(){"Unknown language"}else{language_name(&sub.language)},provider(sub));
+                                let media = match sub.media { crate::model::Media::Movie=>"Movie",crate::model::Media::Series=>"TV",_=>"Local" };
+                                let mut meta=format!("{media} · {} · {}",if sub.language.is_empty(){"Unknown language"}else{language_name(&sub.language)},provider(sub));
+                                if let Some((s,e))=result_tree::conflict(sub) {
+                                    meta.push_str(&format!(" · Check episode: filename says S{s:02}E{e:02}"));
+                                }
                                 let hint=format!("{}\n{}\n{}",name(sub),meta,sub.name);
                                 ui.allocate_ui_with_layout(egui::vec2(text_width,row_height),egui::Layout::top_down(egui::Align::Min),|ui|{
                                     ui.set_width(text_width);
@@ -92,7 +103,7 @@ impl ResultsView{
                                     ui.add(egui::Label::new(egui::RichText::new(meta).size(12.0).weak()).truncate()).on_hover_text(&hint);
                                 });
                                 let ready=download_ready(sub);
-                                let response=if wide{ui.add_enabled(ready,egui::Button::new("Download").min_size(egui::vec2(action_width,32.0)))}else{ui.add_enabled_ui(ready,|ui|crate::icons::icon_button(ui,"download",None,false,34.0,"Download subtitle")).inner};
+                                let response=if wide{ui.add_enabled_ui(ready,|ui|crate::icons::icon_button(ui,"download",Some("Save"),false,action_width,"Download subtitle")).inner}else{ui.add_enabled_ui(ready,|ui|crate::icons::icon_button(ui,"download",None,false,34.0,"Download subtitle")).inner};
                                 if response.clicked(){selected=Some(*i);}
                             }
                         }
@@ -108,6 +119,19 @@ impl ResultsView{
 mod tests{
     use super::*;
     fn sub(name:&str,language:&str)->Subtitle{serde_json::from_value(serde_json::json!({"release_name":name,"language":language})).unwrap()}
+    #[test]
+    fn mixed_results_keep_movies_above_seasons() {
+        let mut movie=sub("Film","DE");
+        movie.media=crate::model::Media::Movie;
+        let subs=vec![sub("Show.S01E02","DE"),movie];
+        let mut view=ResultsView::default();
+        view.reset(&subs);
+        view.rebuild(&subs,"","",true,"","");
+        assert!(matches!(view.rows.first(),Some(Row::Header(Node::Movies,_,0))));
+        assert!(matches!(view.rows.get(1),Some(Row::Subtitle(1,1))));
+        assert!(matches!(view.rows.get(2),Some(Row::Header(Node::Season(1),_,0))));
+    }
+
     #[test]fn groups_and_filters_keep_unknown(){
         let subs=vec![sub("Show.S01E02","DE"),sub("Show.S01E03","EN"),sub("Other","DE")];
         let mut v=ResultsView::default();v.reset(&subs);v.rebuild(&subs,"","DE",true,"1","2");

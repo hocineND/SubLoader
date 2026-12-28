@@ -42,3 +42,26 @@ fn button_impl(ui:&mut egui::Ui,icon:&str,label:Option<&str>,selected:bool,width
     response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,ui.is_enabled(),tooltip));
     response.on_hover_text(tooltip)
 }
+
+pub(crate) fn primary<'a>(ui:&egui::Ui, label:&'a str) -> egui::Button<'a> {
+    let dark = ui.visuals().dark_mode;
+    let ink = if dark { egui::Color32::BLACK } else { egui::Color32::WHITE };
+    egui::Button::new(egui::RichText::new(label).color(ink))
+        .fill(crate::theme::accent(dark))
+}
+
+// Draw the disclosure marker independently of installed font coverage.
+pub(crate) fn disclosure(ui:&mut egui::Ui, open:bool, label:&str) -> egui::Response {
+    let response = ui.add(egui::Button::new(egui::RichText::new(format!("      {label}")).strong()).frame(false));
+    let p = response.rect.left_center() + egui::vec2(10.0,0.0);
+    let point = |x,y| p + egui::vec2(x,y);
+    let points = if open {
+        [point(-4.0,-2.0),point(0.0,2.0),point(4.0,-2.0)]
+    } else {
+        [point(-2.0,-4.0),point(2.0,0.0),point(-2.0,4.0)]
+    };
+    let stroke = egui::Stroke::new(1.7, ui.visuals().text_color());
+    ui.painter().line_segment([points[0],points[1]],stroke);
+    ui.painter().line_segment([points[1],points[2]],stroke);
+    response.on_hover_text(if open {"Collapse group"} else {"Expand group"})
+}

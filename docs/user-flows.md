@@ -4,6 +4,8 @@
 
 ## Find a movie or an episode
 
+In **Settings → Providers**, optionally choose a folder containing files like `Sky.S02E03.ar.srt`. Local files can be previewed and paired without copying. For SubSource enter your own key. Results show the ranking evidence, including year, episode and shared release names. An IMDb lookup describes the query and does not guarantee that the release is correct.
+
 Type a title and press **Enter**. Leave **All** selected to see both movies and TV series. With several sources configured, **All sources** includes each available one. A single configured source needs no menu.
 
 ```mermaid
@@ -23,7 +25,7 @@ flowchart TD
     TV -->|Missing episode| More["Find another episode"]
     More --> Results
     Results -->|One release| Save["Save"]
-    Results -->|Unique matching pair| Both["Save both"]
+    Results -->|Unique matching pair| Both["Save 2 and review"]
 ```
 
 - **Subtitle languages** — open the square badges to choose languages by name. The badges use two-letter ISO 639-1 codes such as **DE** for German and **AR** for Arabic. A **+2** means two more languages are selected. Keep at least one selected and choose **Done**.
@@ -40,6 +42,8 @@ Use the square language badge beside **Save** to check the language. A successfu
 
 Check rows to reveal actions at the bottom of the results. Choose **All** beside the language badges to remove the language filter. Selection survives filtering within one search. **Save** skips existing downloads and saves the rest in sequence. **Clear** deselects rows. Select one saved German or English SRT to send it to **Translate**. Translation still requires explicit approval.
 
+Open **Downloads** with **Ctrl+8**. Pause after the current item, resume, cancel the current download or cancel the queue. Cancellation is checked between network reads and before archive processing. A blocked request may take time to stop. Once extraction begins it finishes. **Retry** starts a fresh transfer during the same session. **Search again** restores the title and language for a new search. Credentials and retry links stay out of history.
+
 SubLoader remembers up to 500 downloads locally in `downloads.json` beside settings. **Settings → Downloads → Clear history** forgets paths without deleting files. Older downloads made before tracking was added are not indexed.
 
 ## Combine two tracks
@@ -48,7 +52,7 @@ Check two different languages for one movie or episode and choose **Dual subtitl
 
 Track badges follow the files when you swap them. For local files, a suffix such as `Film.de.srt` or `Film.[ara].srt` can supply a display label. Files without a recognized language keep their **Top** or **Bottom** label. Check the dialogue in the preview.
 
-**Save both** looks for a single unambiguous release match in the filtered results. It checks filename details such as resolution, source and group. It cannot verify the translation or timing. If there are multiple possible pairs, choose the releases yourself.
+**Save 2 and review** looks for a single unambiguous release match in the filtered results. It checks filename details such as resolution, source and group. It cannot verify the translation or timing. If there are multiple possible pairs, choose the releases yourself.
 
 ```mermaid
 flowchart TD
@@ -85,3 +89,11 @@ flowchart TD
 - **Swap tracks** changes the timing reference and reading order. **SRT**, **WebVTT** and **ASS · stacked** put the top text first. In compatible players, **ASS · separate** places the tracks on opposite screen edges. **ASS · reversed** places the bottom track above the top track while keeping the timing reference fixed.
 
 For a concrete example of short flashes and missing dialogue, [try the two sample tracks](acceptance-tests.md).
+
+
+## Compare bilingual candidates
+
+- **Downloads → Episode pairs** groups extracted SRT files by saved title, year when known, season and episode. When several versions exist, choose both files. **Review pair** opens the preview. Leave incomplete episodes alone.
+- **Dual subtitles → Dialogue matching and translation** accepts an SRT translation of the top track in the lower language with identical timestamps. Compare the current pair or rank up to eight local bottom files. Only the files you select are read. Unique normalized passages of one or two consecutive cues provide timing anchors. Paraphrases can go unmatched. The translation never replaces the original wording.
+- Check the overlap, missing passages and drift. Preview a proposed correction before exporting. A sharp timing change can indicate an inserted scene. Keep the original timestamps if the comparison is uncertain.
+- For recognized German or English over Arabic, **Translate gaps** saves a new SRT containing only top cues with no time overlap. Check the timeline first. The Translate screen requires explicit approval before starting a worker. The result remains a separate file.

@@ -20,10 +20,13 @@ pub(crate) struct DownloadResult {
     pub feedback: crate::feedback::Feedback,
 }
 pub(crate) struct SearchJob {
+    pub local: Option<PathBuf>,
+    pub year: String,
     pub imdb: Option<String>,
     pub media: crate::model::Media,
     pub subdl: String,
     pub os: String,
+    pub ss: String,
     pub index: Option<PathBuf>,
     pub title: String,
     pub language: String,
@@ -32,11 +35,13 @@ pub(crate) struct SearchJob {
 }
 #[derive(Clone)]
 pub(crate) struct DownloadJob {
+    pub title: String,
+    pub cancel: Arc<AtomicBool>,
     pub generation: u64,
     pub subtitle: Subtitle,
     pub second: Option<Subtitle>,
     pub folder: PathBuf,
-    pub os_key: String,
+    pub provider_key: String,
     pub blob: Option<PathBuf>,
     pub extract_archives: bool,
 }
@@ -84,6 +89,9 @@ pub(crate) fn search(job: SearchJob, wake: impl FnOnce() + Send + 'static) -> Pe
     PendingQuery::start(
         move |cancel| {
             search_all(
+                job.ss.trim(),
+                job.local,
+                &job.year,
                 job.media,
                 job.imdb.as_deref(),
                 job.subdl.trim(),
@@ -149,18 +157,27 @@ pub(crate) fn save(job: DownloadJob, wake: impl FnOnce() + Send + 'static) -> Re
     spawn(
         move || {
             let DownloadJob {
+                title: _,
+                cancel,
                 generation,
                 subtitle,
                 second,
                 folder,
-                os_key,
+                provider_key,
                 blob,
                 extract_archives,
             } = job;
             collect_downloads(generation, subtitle, second, |sub| {
                 std::fs::create_dir_all(&folder)
                     .map_err(|e| format!("Cannot create subtitle folder: {e}"))?;
-                download(sub, folder.clone(), os_key.trim(), blob.clone(), extract_archives)
+                download(
+                    sub,
+                    folder.clone(),
+                    provider_key.trim(),
+                    blob.clone(),
+                    extract_archives,
+                    &cancel,
+                )
             })
         },
         wake,

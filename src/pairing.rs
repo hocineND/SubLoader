@@ -18,7 +18,7 @@ fn stem(name: &str) -> &str {
     .trim_end_matches(separator)
 }
 
-fn signature(name: &str, lang: &str) -> Option<String> {
+pub(crate) fn signature(name: &str, lang: &str) -> Option<String> {
     let name = name.trim().to_lowercase();
     let mut stem = stem(&name);
 
@@ -69,6 +69,8 @@ fn signature(name: &str, lang: &str) -> Option<String> {
 }
 
 pub(crate) fn download_id(sub: &Subtitle) -> Option<String> {
+    if let Some(p)=&sub.local{return Some(format!("local:{p:?}"));}
+    if let Some(id)=sub.ss_id{return Some(format!("ss:{id}"));}
     match (sub.offline_id, sub.os_id) {
         (Some(id), None) => Some(format!("offline:{id}")),
         (None, Some(id)) => Some(format!("os:{id}")),

@@ -18,7 +18,7 @@ pub(crate) struct App {
     pub(crate) settings: bool, pub(crate) sidebar_collapsed: bool, pub(crate) result_language_filter:String, pub(crate) dark: bool, pub(crate) styled: bool, pub(crate) searched: bool, pub(crate) result_filter: String,
     pub(crate) prefs: preferences::Preferences, pub(crate) saved_prefs: preferences::Preferences, pub(crate) settings_page: usize, pub(crate) page: usize, pub(crate) saved_key: String, pub(crate) saved_os_key: String,
     pub(crate) index: Option<std::path::PathBuf>, pub(crate) blob: Option<std::path::PathBuf>,
-    pub(crate) key: String, pub(crate) os_key: String, pub(crate) title: String, pub(crate) lang: String, pub(crate) season: String, pub(crate) episode: String,
+    pub(crate) key: String, pub(crate) os_key: String, pub(crate) ss_key:String,saved_ss_key:String, pub(crate) title: String, pub(crate) lang: String, pub(crate) season: String, pub(crate) episode: String,
     pub(crate) result_title: String, pub(crate) result_season: String, pub(crate) result_episode: String,
     pub(crate) updater:crate::updates::Updater,
     pub(crate) results: Vec<Subtitle>,pub(crate) results_view:crate::results_ui::ResultsView, pub(crate) search_pending: Option<PendingQuery<SearchResult>>,pub(crate) download_pending:Option<Receiver<DownloadResult>>,pub(crate) search_feedback:Feedback,pub(crate) download_feedback:Feedback,pub(crate) credential_feedback:Feedback,preference_feedback:Feedback,prefs_observed:preferences::Preferences,prefs_changed_at:Instant,
@@ -27,9 +27,9 @@ impl Default for App {
     fn default() -> Self {
         let prefs=preferences::load();
         let key=preferences::load_key("SubDL");
-        let os_key=preferences::load_key("OpenSubtitles");
+        let ss_key=preferences::load_key("SubSource");let os_key=preferences::load_key("OpenSubtitles");
         Self {downloads:crate::downloads::Downloads::load(),recent:Default::default(),posters:Default::default(),dual:crate::tools_ui::Tools::dual(),tools:crate::tools_ui::Tools::default(),extensions:crate::extensions_ui::Extensions::default(),translation:crate::translation_ui::Translation::default(),library:crate::library_ui::Library::default(),close_confirm:false,mica_active:false,backdrop_state:None,media:Default::default(),result_media:Default::default(),search_generation:0,focus_search:true,search_running:false,search_provider:crate::search_ui::Provider::All,result_language:String::new(),settings:false,sidebar_collapsed:false,result_language_filter:String::new(),dark:prefs.theme!="Light",styled:false,searched:false,result_filter:String::new(),
-            settings_page:0,page:0,saved_key:key.clone(),saved_os_key:os_key.clone(),
+            settings_page:0,page:0,saved_key:key.clone(),saved_os_key:os_key.clone(),saved_ss_key:ss_key.clone(),ss_key,
             index:prefs.index.clone(),blob:prefs.blob.clone(),lang:crate::search_ui::normalized_languages(&prefs.language),prefs:prefs.clone(),saved_prefs:prefs.clone(),prefs_observed:prefs,prefs_changed_at:Instant::now(),
             key,os_key,title:String::new(),season:String::new(),episode:String::new(),
             updater:Default::default(),
@@ -56,6 +56,7 @@ impl App {
     pub(crate) fn persist_keys(&mut self){
         let mut errors=Vec::new();
         if self.key!=self.saved_key {match preferences::save_key("SubDL",self.key.trim()){Ok(())=>self.saved_key=self.key.clone(),Err(e)=>errors.push(e)}}
+        if self.ss_key!=self.saved_ss_key {match preferences::save_key("SubSource",self.ss_key.trim()){Ok(())=>self.saved_ss_key=self.ss_key.clone(),Err(e)=>errors.push(e)}}
         if self.os_key!=self.saved_os_key {match preferences::save_key("OpenSubtitles",self.os_key.trim()){Ok(())=>self.saved_os_key=self.os_key.clone(),Err(e)=>errors.push(e)}}
         self.credential_feedback=if errors.is_empty(){Feedback::Success("Credentials saved locally.".into())}else{Feedback::Error(format!("Credential save failed: {}",errors.join("; ")))};
     }
@@ -64,9 +65,10 @@ impl eframe::App for App {
     fn clear_color(&self,_:&egui::Visuals)->[f32;4]{if self.mica_active{[0.0,0.0,0.0,0.0]}else if self.dark{[0.10,0.10,0.10,1.0]}else{[0.98,0.98,0.98,1.0]}}
     fn ui(&mut self, root: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx=&root.ctx().clone();
+        if ctx.input(|i|i.viewport().close_requested()) && !self.downloads.pending.is_empty(){ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);self.settings=false;self.page=7;}
         self.updater.on_launch(ctx, self.prefs.check_updates_on_startup, self.prefs.update_channel);
         self.updater.poll(ctx);
-        self.updater.install_blocked=self.download_pending.is_some() || self.search_pending.is_some()
+        self.updater.install_blocked=!self.downloads.pending.is_empty() || self.search_pending.is_some()
             || self.translation.active() || !self.tools.can_load_downloads() || !self.dual.can_load_downloads();
         if ctx.input(|i|i.viewport().close_requested()) && !self.tools.has_unsaved_edits()
             && !self.translation.active() && self.updater.defer_exit()
@@ -142,7 +144,7 @@ impl eframe::App for App {
         }
         let theme=if self.dark {egui::Theme::Dark} else {egui::Theme::Light};
         root.set_style(ctx.style_of(theme));
-        let busy=self.search_pending.is_some()||self.download_pending.is_some();
+        let busy=self.search_pending.is_some()||!self.downloads.pending.is_empty();
         let narrow=root.available_width()<640.0;
         let compact_sidebar=narrow || self.sidebar_collapsed;
         let sidebar_width=if compact_sidebar{68.0}else{184.0};
@@ -158,6 +160,7 @@ impl eframe::App for App {
                 for (i,label,icon,key,number) in [
                     (0,"Search",Icon::Search,egui::Key::Num1,1),
                     (6,"Dual subtitles",Icon::Merge,egui::Key::Num7,7),
+                    (7,"Downloads",Icon::ArrowDownload,egui::Key::Num8,8),
                     (1,"Library",Icon::Library,egui::Key::Num2,2),
                     (3,"Tools",Icon::Toolbox,egui::Key::Num3,3),
                     (4,"Translate",Icon::Translate,egui::Key::Num4,4),
@@ -189,8 +192,13 @@ impl eframe::App for App {
             }
             if (self.page!=0||self.settings)&&!matches!(self.download_feedback,Feedback::Success(_)){self.download_feedback.show(ui);}
             if self.settings {settings_ui::show(self,ui,busy);return;}
+            if self.page==7 {crate::downloads::page(self,ui);return;}
             if self.page==6 {
                 ui.push_id("dual_workspace",|ui|self.dual.show(ui,&mut self.recent));
+                if let Some((path,german))=self.dual.gap_translation.take(){
+                    if self.translation.load_download(path,german){self.page=4;}
+                    else{self.download_feedback=Feedback::Error("Gap file saved. Finish your current translation before opening it.".into());}
+                }
                 return;
             }
             if self.page==3 {

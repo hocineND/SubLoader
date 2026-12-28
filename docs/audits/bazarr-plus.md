@@ -6,7 +6,7 @@ This [historical review](https://github.com/hocineND/SubLoader/blob/6e02959c6145
 
 On `dev`, [Dual subtitles](../user-flows.md#combine-two-tracks) compares both timelines across the full file, flags intervals with just one track and offers a reversible shift when the same delay is supported throughout. The default boundary tolerance is 200 ms. **Swap tracks** changes the timing reference. **ASS · reversed** changes placement alone.
 
-**Save both** uses release metadata. Dialogue comparison and drift estimation for bilingual pairs remain on the [roadmap](../roadmap.md). Use the [German and Arabic example](../acceptance-tests.md) to check that a timing correction keeps unmatched text.
+**Save 2 and review** uses release metadata. Dual subtitles now offers optional drift preview and comparison against a translated SRT. See the [roadmap](../roadmap.md) for remaining semantic matching work. Use the [German and Arabic example](../acceptance-tests.md) to check that a timing correction keeps unmatched text.
 
 ## Scope and evidence
 

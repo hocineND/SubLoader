@@ -301,7 +301,54 @@ impl Tools {
         }
     }
 
-    fn start_pair(&mut self, ui: &egui::Ui, top: PathBuf, bottom: PathBuf) {
+    fn compare_files(&mut self, ui: &egui::Ui, top: PathBuf, reference: PathBuf, paths: Vec<PathBuf>) {
+        if paths.len() > 8 {
+            self.status = "Choose up to eight candidates.".into();
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.pending = Some(rx);
+        self.status.clear();
+        self.comparisons.clear();
+        let wake = ui.ctx().clone();
+        let encoding = self.encoding;
+        std::thread::spawn(move || {
+            let result = (|| -> Result<Preview, String> {
+                let upper = read(&top, encoding)?;
+                let translated = read(&reference, Encoding::Auto)?;
+                let mut results = vec![];
+                for path in paths {
+                    let fit = if path == top || path == reference || episode_warning(&top, &path).is_some()
+                    {
+                        Err("Duplicate file or different episode".to_owned())
+                    } else {
+                        read(&path, Encoding::Auto)
+                            .and_then(|b| crate::matching::estimate(&upper, &b, Some(&translated)))
+                    };
+                    let (score, note) = match fit {
+                        Ok(f) => {
+                            let n = f.estimate.anchors;
+                            (
+                                n,
+                                format!(
+                                    "{n} anchors · {:.0} ms residual · {:+.0} ms offset",
+                                    f.estimate.residual_ms, f.estimate.offset_ms
+                                ),
+                            )
+                        }
+                        Err(e) => (0, e),
+                    };
+                    results.push((path, score, note));
+                }
+                results.sort_by_key(|r| std::cmp::Reverse(r.1));
+                Ok(Preview::Compared(reference, results))
+            })();
+            let _ = tx.send(result);
+            wake.request_repaint();
+        });
+    }
+
+    fn start_pair(&mut self, ui: &egui::Ui, top: PathBuf, bottom: PathBuf, reference: Option<PathBuf>) {
         let tolerance = self.merge_tolerance.unwrap_or(200);
         let (a, b) = (self.encoding, self.secondary_encoding);
         self.clear_preview();
@@ -312,7 +359,12 @@ impl Tools {
             let result = (|| {
                 let upper = read(&top, a).map_err(|e| format!("Top track · {e}"))?;
                 let lower = read(&bottom, b).map_err(|e| format!("Bottom track · {e}"))?;
-                Review::build(upper, lower, tolerance).map(|p| Preview::Merged(Box::new(p)))
+                let comparison = reference.map(|p| read(&p, Encoding::Auto)).transpose()?;
+                match comparison {
+                    Some(c) => Review::compare(upper, lower, tolerance, Some(&c)),
+                    None => Review::build(upper, lower, tolerance),
+                }
+                .map(|p| Preview::Merged(Box::new(p)))
             })();
             let _ = tx.send(result);
             wake.request_repaint();
@@ -373,6 +425,9 @@ impl Tools {
         let Some(review) = self.review.as_ref() else {
             return;
         };
+        if !conflicting_episodes && !review.timing_note.is_empty() {
+            ui.label(&review.timing_note);
+        }
         let current = review.current(self.shifted);
         let label = format!("{} timing overlap", overlap_label(current));
         let detail = format!(
@@ -393,7 +448,16 @@ impl Tools {
             if let Some((hint, alternative)) = &review.alternative {
                 let direction = if hint.shift_ms < 0 { "earlier" } else { "later" };
                 let seconds = hint.shift_ms.abs() as f64 / 1000.;
-                let (change, action) = if self.shifted {
+                let (change, action) = if review.drift {
+                    if self.shifted {
+                        ("Corrected timeline".into(), "Undo correction")
+                    } else {
+                        (
+                            format!("Corrected overlap {}", overlap_label(alternative)),
+                            "Preview correction",
+                        )
+                    }
+                } else if self.shifted {
                     (
                         format!("Bottom track moved {seconds} s {direction}"),
                         "Undo shift",
@@ -575,13 +639,55 @@ impl Tools {
                 if automatic
                     || icons::primary(ui, Icon::DocumentSearch, "Generate preview", true, 0.).clicked()
                 {
-                    self.start_pair(ui, top.clone(), bottom.clone());
+                    self.start_pair(ui, top.clone(), bottom.clone(),None);
                     ui.ctx().request_repaint();
                 }
                 if !self.status.is_empty() {
                     ui.colored_label(ui.visuals().error_fg_color, &self.status);
                 }
                 return;
+            }
+            if warning.is_none(){
+            let (top,bottom)=(top.clone(),bottom.clone());
+            ui.collapsing("Dialogue matching and translation",|ui|{
+            if ui.button("Compare translated dialogue…").on_hover_text("Choose an SRT translation of the top track in the bottom language. Keep timestamps unchanged. Comparison stays on this device.").clicked(){
+                if let Some(path)=rfd::FileDialog::new().add_filter("Translated SRT",&["srt"]).pick_file(){
+                    self.start_pair(ui,top.clone(),bottom.clone(),Some(path));return;
+                }
+            }
+            if ui.link("Rank other SRTs by translated dialogue…").on_hover_text("First choose the translated top SRT. Then choose up to eight candidate bottom files. All comparisons are local.").clicked(){
+                if let Some(reference)=rfd::FileDialog::new().set_title("Choose translation of top track").add_filter("Translated SRT",&["srt"]).pick_file(){
+                    if let Some(files)=rfd::FileDialog::new().set_title("Choose up to eight bottom tracks").add_filter("Candidates",&["srt"]).pick_files(){
+                        self.compare_files(ui,top.clone(),reference,files);return;
+                    }
+                }
+            }
+            let mut selected=None;
+            for (file,score,note) in &self.comparisons{
+                ui.horizontal_wrapped(|ui|{
+                    ui.label(file.file_name().unwrap_or_default().to_string_lossy()).on_hover_text(file.display().to_string());
+                    ui.weak(note);
+                    if *score>0&&ui.button("Review").clicked(){selected=Some(file.clone());}
+                });
+            }
+            if let Some(path)=selected{
+                self.secondary=Some(path.clone());self.secondary_encoding=Encoding::Auto;
+                self.start_pair(ui,top.clone(),path,self.reference.clone());return;
+            }
+            let lang=recent.language(&top);
+            if matches!(lang,Some("DE"|"EN")) && recent.language(&bottom)==Some("AR")
+              && ui.button("Translate gaps…").on_hover_text("Save top cues without any overlapping Arabic line. Review in Translate before running an extension.").clicked(){
+                let cues=self.review.as_ref().unwrap().untranslated(self.shifted);
+                if cues.is_empty(){self.status="No completely unmatched top lines.".into();}
+                else if let Some(p)=rfd::FileDialog::new().set_file_name("unmatched.srt").add_filter("SRT",&["srt"]).save_file(){
+                    match save_new(&p,crate::subtitle_text::write_srt(&cues).as_bytes()){
+                       Ok(())=>self.gap_translation=Some((p,lang==Some("DE"))),
+                       Err(e)=>self.status=format!("Cannot save unmatched lines. {e}")
+                    }
+                }
+            }
+            });
+            if self.pending.is_some(){return;}
             }
             if !wide {
                 ui.horizontal_wrapped(|ui| self.export_controls(ui));

@@ -24,12 +24,17 @@ fn search(media:Media, imdb:Option<&str>, key: &str, title: &str, lang: &str, se
         .error_for_status().map_err(|e| format!("Search HTTP error: {:?}", e.status()))?
         .json::<SearchResponse>().map_err(|_| "Invalid provider response".to_owned())?;
     if !response.status { return Err("Provider rejected search; check API key and query".into()); }
-    Ok(response.subtitles.into_iter().map(|mut sub|{sub.media=media;sub.language=lang.to_ascii_uppercase();sub}).collect())
+    Ok(response.subtitles.into_iter().map(|mut sub|{sub.os_id=None;sub.offline_id=None;sub.media=media;sub.language=lang.to_ascii_uppercase();sub}).collect())
 }
-pub(crate) fn download(sub: Subtitle, path: std::path::PathBuf, os_key: &str, blob: Option<std::path::PathBuf>, extract_archives: bool) -> Result<crate::storage::Saved, String> {
-    use std::io::Read;
-    if let Some(id) = sub.offline_id { return offline::extract(&blob.ok_or("Select the archive database first")?, id, &path, extract_archives); }
-    if let Some(id) = sub.os_id { return download_os(os_key, id, &path, extract_archives); }
+pub(crate) fn download(sub: Subtitle, path: std::path::PathBuf, provider_key: &str, blob: Option<std::path::PathBuf>, extract_archives: bool,cancel:&AtomicBool) -> Result<crate::storage::Saved, String> {
+    checkpoint(cancel)?;
+    if let Some(file)=sub.local {
+        crate::extension_registry::ordinary(&file,false)?;
+        return Ok(crate::storage::Saved{message:"Using existing local subtitle".into(),files:vec![file.clone()],tracks:vec![file]});
+    }
+    if let Some(id) = sub.offline_id { return offline::extract(&blob.ok_or("Select the archive database first")?, id, &path, extract_archives,cancel); }
+    if let Some(id)=sub.ss_id{return crate::subsource::download(id,provider_key,&path,extract_archives,cancel);}
+    if let Some(id) = sub.os_id { return download_os(provider_key, id, &path, extract_archives,cancel); }
     let url = reqwest::Url::parse("https://dl.subdl.com").map_err(|e| e.to_string())?
         .join(&sub.url).map_err(|e| e.to_string())?;
     if url.scheme() != "https" || url.host_str() != Some("dl.subdl.com") {
@@ -37,8 +42,7 @@ pub(crate) fn download(sub: Subtitle, path: std::path::PathBuf, os_key: &str, bl
     }
     let response = client()?.get(url).send().map_err(|e| e.to_string())?
         .error_for_status().map_err(|e| e.to_string())?;
-    let mut bytes = Vec::new();
-    response.take(25 * 1024 * 1024 + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    let bytes=receive(response,25*1024*1024,cancel)?;
     if bytes.len() > 25 * 1024 * 1024 { return Err("Download exceeds 25 MiB".into()); }
     if !bytes.starts_with(b"PK") { return Err("Provider did not return a ZIP archive".into()); }
     handle_archive(&bytes, &path, &sub.name, extract_archives)
@@ -110,7 +114,7 @@ fn search_os(media:Media, imdb:Option<&str>, key: &str, title: &str, lang: &str,
             let episode=item.attributes.feature_details.as_ref().and_then(|f|f.episode_number);
             for file in item.attributes.files{
                 if seen.insert(file.file_id){
-                    rows.push(Subtitle{media,release_name:release.clone(),season,episode,language:lang.to_ascii_uppercase(),name:file.file_name,url:String::new(),os_id:Some(file.file_id),offline_id:None});
+                    rows.push(Subtitle{media,release_name:release.clone(),season,episode,language:lang.to_ascii_uppercase(),name:file.file_name,url:String::new(),os_id:Some(file.file_id),offline_id:None,..Default::default()});
                 }
             }
         }
@@ -120,7 +124,7 @@ fn search_os(media:Media, imdb:Option<&str>, key: &str, title: &str, lang: &str,
     Ok((rows,"OpenSubtitles search capped at 5 pages per language; try a more specific title".into()))
 }
 
-pub(crate) fn search_all(media:Media, imdb:Option<&str>, subdl: &str, os: &str, index: Option<std::path::PathBuf>, title: &str, lang: &str, season: &str, episode: &str, cancel: &AtomicBool) -> Result<(Vec<Subtitle>, String), String> {
+pub(crate) fn search_all(ss:&str,local:Option<std::path::PathBuf>,year:&str,media:Media, imdb:Option<&str>, subdl: &str, os: &str, index: Option<std::path::PathBuf>, title: &str, lang: &str, season: &str, episode: &str, cancel: &AtomicBool) -> Result<(Vec<Subtitle>, String), String> {
     let languages=crate::search_ui::language_codes(lang);
     if languages.is_empty(){return Err("Select at least one language".into());}
     let mut results = Vec::new();
@@ -166,12 +170,25 @@ pub(crate) fn search_all(media:Media, imdb:Option<&str>, subdl: &str, os: &str, 
         };
         seen.insert((row.language.clone(),id))
     });
+    if !ss.is_empty(){
+        match crate::subsource::search(ss,media,imdb,title,&languages,season,episode,cancel){
+            Ok((rows,warning))=>{results.extend(rows);successes+=1;if !warning.is_empty(){errors.push(warning);}},
+            Err(e)=>errors.push(format!("SubSource: {e}")),
+        }
+    }
+    if let Some(root)=local{
+        match crate::catalog::folder(&root,title,&languages,media,season,episode,cancel){
+            Ok((rows,partial))=>{results.extend(rows);successes+=1;if partial{errors.push("Local folder search incomplete".into());}},
+            Err(e)=>errors.push(format!("Local folder: {e}")),
+        }
+    }
+    crate::catalog::rank(&mut results,&format!("{title} {year}"),imdb,season,episode);
     let warning = errors.join("; ");
     if successes == 0 { Err(if warning.is_empty() { "No provider configured".into() } else { warning }) }
     else { Ok((results,warning)) }
 }
-fn download_os(key: &str, id: u64, folder: &std::path::Path, extract_archives: bool) -> Result<crate::storage::Saved, String> {
-    use std::io::{Read, Write};
+fn download_os(key: &str, id: u64, folder: &std::path::Path, extract_archives: bool,cancel:&AtomicBool) -> Result<crate::storage::Saved, String> {
+    use std::io::Write;
     if key.trim().is_empty() { return Err("OpenSubtitles API key required".into()); }
     let c = os_client()?;
     let response = c.post("https://api.opensubtitles.com/api/v1/download")
@@ -183,13 +200,13 @@ fn download_os(key: &str, id: u64, folder: &std::path::Path, extract_archives: b
     let allowed = |u: &reqwest::Url| u.scheme() == "https" && u.host_str().is_some_and(|h| h == "opensubtitles.com" || h.ends_with(".opensubtitles.com") || h == "opensubtitles.org" || h.ends_with(".opensubtitles.org"));
     if !allowed(&url) { return Err("Unexpected OpenSubtitles download host".into()); }
     // Never forward API credentials to the file host.
+    checkpoint(cancel)?;
     let file_client = Client::builder().timeout(Duration::from_secs(30)).redirect(reqwest::redirect::Policy::custom(move |attempt| {
         if attempt.previous().len() >= 5 || !allowed(attempt.url()) { attempt.error("Unexpected redirect") } else { attempt.follow() }
     })).build().map_err(|_| "Download client failed".to_owned())?;
     let response = file_client.get(url).send().map_err(|_| "Subtitle file request failed".to_owned())?
         .error_for_status().map_err(|_| "Subtitle file HTTP error".to_owned())?;
-    let mut data = Vec::new();
-    response.take(4*1024*1024+1).read_to_end(&mut data).map_err(|_| "File read failed".to_owned())?;
+    let data=receive(response,4*1024*1024,cancel)?;
     if data.len()>4*1024*1024 || data.is_empty() { return Err("Invalid subtitle file size".into()); }
     if data.starts_with(b"PK") { return handle_archive(&data,folder,&format!("opensubtitles-{id}"),extract_archives); }
     if !data.windows(3).any(|w| w == b"-->") { return Err("Response does not look like SRT".into()); }
@@ -212,3 +229,62 @@ fn download_os(key: &str, id: u64, folder: &std::path::Path, extract_archives: b
     Err("Could not allocate filename".into())
 }
 
+
+pub(crate) fn checkpoint(cancel:&AtomicBool)->Result<(),String>{
+ if cancel.load(Ordering::Acquire){Err("Cancelled".into())}else{Ok(())}
+}
+pub(crate) fn receive(mut reader:impl std::io::Read,limit:usize,cancel:&AtomicBool)->Result<Vec<u8>,String>{
+ let mut data=Vec::new();let mut buf=[0;32768];
+ loop{
+ checkpoint(cancel)?;
+ let n=reader.read(&mut buf).map_err(|_|"Download interrupted")?;
+ checkpoint(cancel)?;
+ if n==0{return Ok(data)}
+ if data.len()+n>limit{return Err("Subtitle download too large".into())}
+ data.extend_from_slice(&buf[..n]);
+ }
+}
+#[test]
+fn cancel_during_read_discards_partial_data(){
+ let flag=AtomicBool::new(false);
+ struct Stop<'a>(&'a AtomicBool);
+ impl std::io::Read for Stop<'_>{fn read(&mut self,buf:&mut[u8])->std::io::Result<usize>{buf[0]=1;self.0.store(true,Ordering::Release);Ok(1)}}
+ assert_eq!(receive(Stop(&flag),8,&flag).unwrap_err(),"Cancelled");
+}
+
+#[test]
+fn local_search_survives_an_unavailable_database(){
+ let folder=std::env::temp_dir().join(format!("subloader-source-test-{}",std::process::id()));
+ std::fs::create_dir(&folder).unwrap();
+ let file=folder.join("Sky.2025.de.srt");
+ std::fs::write(&file,"test").unwrap();
+ let (rows,notice)=search_all("",Some(folder.clone()),"2025",Media::Movie,None,"","",Some(folder.join("missing.db")),"Sky","DE","","",&AtomicBool::new(false)).unwrap();
+ assert!(notice.contains("Offline"));assert_eq!(rows.len(),1);assert_eq!(rows[0].local.as_ref(),Some(&file));
+ std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn cancel_then_retry_preserves_other_language(){
+ use std::io::{Cursor,Write};
+ let root=std::env::temp_dir().join(format!("subloader-retry-{}",std::process::id()));
+ std::fs::create_dir(&root).unwrap();
+ let de=root.join("Sky.de.srt");
+ std::fs::write(&de,"Hallo").unwrap();
+ let db=root.join("pack.sqlite");
+ let mut zip=zip::ZipWriter::new(Cursor::new(Vec::new()));
+ zip.start_file("Sky.ar.srt",zip::write::SimpleFileOptions::default()).unwrap();
+ let text="1\n00:00:00,000 --> 00:00:01,000\nمرحبا\n";
+ zip.write_all(text.as_bytes()).unwrap();
+ let bytes=zip.finish().unwrap().into_inner();
+ let c=rusqlite::Connection::open(&db).unwrap();
+ c.execute_batch("CREATE TABLE subz (num INTEGER PRIMARY KEY,file BLOB)").unwrap();
+ c.execute("INSERT INTO subz VALUES(17,?1)",[bytes]).unwrap();drop(c);
+ let ar=Subtitle{offline_id:Some(17),language:"AR".into(),..Default::default()};
+ let attempt=|cancel|download(ar.clone(),root.clone(),"",Some(db.clone()),true,&AtomicBool::new(cancel));
+ assert!(attempt(true).is_err());assert!(!root.join("sub-Sky.ar.srt").exists());
+ let result=attempt(false).unwrap();
+ assert_eq!(result.files.len(),1);assert_eq!(std::fs::read_to_string(&result.files[0]).unwrap(),text);
+ assert_eq!(std::fs::read_to_string(de).unwrap(),"Hallo");
+ assert_eq!(std::fs::read_dir(&root).unwrap().count(),3);
+ std::fs::remove_dir_all(root).unwrap();
+}

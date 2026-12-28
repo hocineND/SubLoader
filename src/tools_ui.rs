@@ -5,6 +5,9 @@ use crate::{subtitle_text::{Cue,parse_srt,write_srt},subtitle_ops,subtitle_encod
 mod dual;
 #[derive(Default)]
 pub(crate) struct Tools{
+    pub(crate) gap_translation:Option<(PathBuf,bool)>,
+    comparisons:Vec<(PathBuf,usize,String)>,
+    reference:Option<PathBuf>,
     preview_pair:bool,
     review:Option<Box<crate::dual_subtitles::Review>>,
     shifted:bool,
@@ -25,7 +28,7 @@ fn save_new(path:&std::path::Path,bytes:&[u8])->std::io::Result<()>{
     if result.is_err(){let _=std::fs::remove_file(path);}
     result
 }
-enum Preview{Merged(Box<crate::dual_subtitles::Review>),Synced(Vec<Cue>,crate::subtitle_sync::Estimate),Validated(crate::subtitle_validate::Report),Cues(Vec<Cue>),Cleaned(Vec<Cue>,crate::subtitle_clean::Stats),Converted{original:String,encoding:Encoding,cues:Vec<Cue>}}
+enum Preview{Compared(PathBuf,Vec<(PathBuf,usize,String)>),Merged(Box<crate::dual_subtitles::Review>),Synced(Vec<Cue>,crate::subtitle_sync::Estimate),Validated(crate::subtitle_validate::Report),Cues(Vec<Cue>),Cleaned(Vec<Cue>,crate::subtitle_clean::Stats),Converted{original:String,encoding:Encoding,cues:Vec<Cue>}}
 pub(crate) fn read_text(path:&PathBuf,encoding:Encoding)->Result<(String,Encoding),String>{
     let mut bytes=Vec::new();
     std::fs::File::open(path).map_err(|e|e.to_string())?.take(4*1024*1024+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
@@ -89,7 +92,7 @@ impl Tools{
 
     fn clear_preview(&mut self) {
         self.output.clear();
-        self.review=None;
+        self.comparisons.clear();self.reference=None;self.review=None;
         self.shifted=false;
         self.preview_page=0;
         self.reset_scroll=true;
@@ -104,6 +107,7 @@ impl Tools{
         if let Some(rx)=&self.pending{
             match rx.try_recv(){
                 Ok(result)=>{self.pending=None;match result{Ok(Preview::Synced(cues,e))=>{self.status=format!("{} cues · offset {:+.0} ms · speed factor {:.5} · {}/{} consistent matches · median residual {:.0} ms",cues.len(),e.offset_ms,e.scale,e.anchors,e.matched,e.residual_ms);self.output=cues;}
+                    Ok(Preview::Compared(reference,results))=>{self.reference=Some(reference);self.comparisons=results;self.status.clear();}
                     Ok(Preview::Merged(review))=>{
                         self.review=Some(review);
                         self.status.clear();

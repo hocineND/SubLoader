@@ -239,7 +239,8 @@ impl ResultsView {
             })
             .map(|(i, _)| i)
             .collect();
-        self.suggested = crate::pairing::suggested(subs, &matching);
+        self.suggested = crate::pairing::suggested(subs, &matching)
+            .filter(|pair| pair.iter().all(|&i| !subs[i].rank_conflict));
         self.visible = matching.len();
         self.rows.clear();
         let mut seasons: BTreeMap<u32, BTreeMap<Group, Vec<usize>>> = BTreeMap::new();
@@ -364,12 +365,18 @@ impl ResultsView {
             ))
             .corner_radius(10)
             .inner_margin(8);
-        let saved = |i: usize| downloads.files(&self.entries[i].id);
+        let saved = |i: usize| {
+            subs[i]
+                .local
+                .as_ref()
+                .map(std::slice::from_ref)
+                .or_else(|| downloads.files(&self.entries[i].id))
+        };
         let busy = !downloads.pending.is_empty();
         let selection = !self.checked.is_empty();
         let offer = self
             .suggested
-            .filter(|[a, b]| saved(*a).is_none() && saved(*b).is_none());
+            .filter(|[a, b]| crate::downloads::compatible(&subs[*a], &subs[*b]));
         let mut reserve = 0.;
         if selection || offer.is_some() {
             let response = bar.show(&mut footer, |ui| {
@@ -387,7 +394,7 @@ impl ResultsView {
                         let missing:Vec<_> = self.checked.iter().copied().filter(|&i|saved(i).is_none()).collect();
                         let ready = !busy && missing.iter().all(|&i|download_ready(&subs[i]));
                         if !missing.is_empty() && ui.add_enabled(ready,egui::Button::new(format!("Save ({})",missing.len()))).clicked(){
-                            selected=Some(Selection::Save(missing));
+                            selected=Some(Selection::Save(missing.clone()));
                         }
                         match self.checked.as_slice(){
                             &[i] if saved(i).is_some()=>{
@@ -399,7 +406,7 @@ impl ResultsView {
                             }
                             &[a,b]=>{
                                 let valid=crate::downloads::compatible(&subs[a],&subs[b]);
-                                if crate::icons::primary(ui,crate::icons::Icon::Merge,"Dual subtitles",valid&&ready,0.).on_disabled_hover_text("Choose two languages for the same movie or episode.").clicked(){selected=Some(Selection::Dual([a,b]));}
+                                if crate::icons::primary(ui,crate::icons::Icon::Merge,"Dual subtitles",valid&&ready,0.).on_hover_text(format!("{} downloads needed for review",missing.len())).on_disabled_hover_text("Choose two languages for the same movie or episode.").clicked(){selected=Some(Selection::Dual([a,b]));}
                             }
                             _=>{}
                         }
@@ -410,18 +417,12 @@ impl ResultsView {
                         ui.horizontal_wrapped(|ui| {
                             language_ui::badge(ui, &subs[a].language, 28.);
                             language_ui::badge(ui, &subs[b].language, 28.);
-                            if crate::icons::primary(
-                                ui,
-                                crate::icons::Icon::ArrowDownload,
-                                "Save both",
-                                download_ready(&subs[a]) && download_ready(&subs[b]),
-                                0.,
-                            )
-                            .on_hover_text(format!("{}\n{}", name(&subs[a]), name(&subs[b])))
-                            .clicked()
-                            {
-                                selected = Some(Selection::Save(vec![a, b]));
-                            }
+                            let missing=[a,b].into_iter().filter(|&i|saved(i).is_none()).collect::<Vec<_>>();
+                            let label=match missing.len(){0=>"Review pair",1=>"Save 1 and review",_=>"Save 2 and review"};
+                            let ready=!busy&&missing.iter().all(|&i|download_ready(&subs[i]));
+                            if crate::icons::primary(ui,crate::icons::Icon::Merge,label,ready,0.)
+                            .on_hover_text(format!("{} downloads\n{}\n{}",missing.len(),name(&subs[a]),name(&subs[b])))
+                            .clicked(){selected=Some(Selection::Dual([a,b]));}
                             ui.add(
                                 egui::Label::new(egui::RichText::new("Release match · Timing unchecked").weak())
                                     .extend(),
@@ -538,6 +539,9 @@ impl ResultsView {
                                     meta.push_str(&format!(
                                         " · Check episode: filename says S{s:02}E{e:02}"
                                     ));
+                                }
+                                if !sub.evidence.is_empty() {
+                                    meta.push_str(&format!(" · {}", sub.evidence));
                                 }
                                 let hint = format!("{}\n{language} · {meta}\n{}", name(sub), sub.name);
                                 ui.allocate_ui_with_layout(

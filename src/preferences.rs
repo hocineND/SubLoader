@@ -3,6 +3,7 @@ use std::path::PathBuf;
 #[derive(Clone,Debug,PartialEq,Serialize,Deserialize)]
 #[serde(default)]
 pub struct Preferences {
+    pub local_folder:Option<PathBuf>,
     pub theme:String, pub mica_alt:bool, pub compact:bool, pub touch:bool, pub language:String, pub group_results:bool,
     pub index:Option<PathBuf>, pub blob:Option<PathBuf>, pub destination:Option<PathBuf>,
     pub extract_archives:bool, pub update_channel:crate::updates::Channel,
@@ -10,7 +11,7 @@ pub struct Preferences {
     pub poster_search:bool, pub online:bool, pub window_size:[f32;2],
 }
 impl Default for Preferences {
-    fn default()->Self {Self{theme:"System".into(),mica_alt:false,compact:false,touch:false,language:"DE".into(),group_results:true,index:None,blob:None,destination:None,extract_archives:true,update_channel:crate::updates::Channel::Stable,check_updates_on_startup:false,poster_search:true,online:false,window_size:[900.0,690.0]}}
+    fn default()->Self {Self{local_folder:None,theme:"System".into(),mica_alt:false,compact:false,touch:false,language:"DE".into(),group_results:true,index:None,blob:None,destination:None,extract_archives:true,update_channel:crate::updates::Channel::Stable,check_updates_on_startup:false,poster_search:true,online:false,window_size:[900.0,690.0]}}
 }
 fn config_path(name:&str)->Result<PathBuf,String>{
     let base=std::env::var_os("APPDATA").or_else(||std::env::var_os("XDG_CONFIG_HOME")).map(PathBuf::from).or_else(||std::env::var_os("HOME").map(|p|PathBuf::from(p).join(".config"))).ok_or("No local configuration directory")?;

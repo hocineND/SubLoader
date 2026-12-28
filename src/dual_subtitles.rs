@@ -41,6 +41,8 @@ impl Export {
 pub(crate) struct Review {
     pub top: Vec<Cue>,
     pub baseline: Variant,
+    pub timing_note: String,
+    pub drift: bool,
     pub alternative: Option<(Suggestion, Variant)>,
 }
 
@@ -124,12 +126,20 @@ impl Variant {
 
 impl Review {
     pub fn build(top: Vec<Cue>, bottom: Vec<Cue>, tolerance: u64) -> Result<Self, String> {
+        Self::compare(top, bottom, tolerance, None)
+    }
+    pub fn compare(
+        top: Vec<Cue>,
+        bottom: Vec<Cue>,
+        tolerance: u64,
+        reference: Option<&[Cue]>,
+    ) -> Result<Self, String> {
         if top.is_empty() || bottom.is_empty() {
             return Err("Both SRT files must contain dialogue.".into());
         }
         let baseline = Variant::build(&top, &bottom, tolerance, 0)?;
         // A weak or unexportable alternative must never invalidate the working baseline.
-        let alternative = if baseline.overlap() <= 90. {
+        let mut alternative = if reference.is_none() && baseline.overlap() <= 90. {
             offset_hint::suggest(&top, &bottom).and_then(|hint| {
                 let shifted = Variant::build(&top, &bottom, tolerance, hint.shift_ms).ok()?;
                 (shifted.overlap() >= 60. && shifted.overlap() >= baseline.overlap() + 10.)
@@ -138,7 +148,42 @@ impl Review {
         } else {
             None
         };
+        let mut timing_note = String::new();
+        let mut drift = false;
+        if reference.is_some() || baseline.overlap() < 90. {
+            match crate::matching::estimate(&top, &bottom, reference) {
+                Ok(fit) => {
+                    let e = fit.estimate;
+                    let adjusted = Variant::build(&top, &fit.corrected, tolerance, 0)?;
+                    let kind = if reference.is_some() {
+                        "Translated dialogue"
+                    } else {
+                        "Timing"
+                    };
+                    timing_note=format!("{kind} · {} anchors across {} top cues · {:.1} ms residual · {:+.2}% drift · {:+.0} ms offset",e.anchors,top.len(),e.residual_ms,(e.scale-1.)*100.,e.offset_ms);
+                    if adjusted.overlap() >= 60. && adjusted.overlap() >= baseline.overlap() + 5. {
+                        drift = true;
+                        alternative = Some((
+                            Suggestion {
+                                shift_ms: e.offset_ms.round() as i64,
+                                anchors: e.anchors,
+                            },
+                            adjusted,
+                        ));
+                    } else {
+                        timing_note.push_str(" · No substantial improvement");
+                    }
+                }
+                Err(e) if reference.is_some() || e.starts_with("Abrupt") => {
+                    timing_note = e;
+                    alternative = None;
+                }
+                Err(_) => {}
+            }
+        }
         Ok(Self {
+            drift,
+            timing_note,
             top,
             baseline,
             alternative,
@@ -152,6 +197,28 @@ impl Review {
         }
     }
 
+    pub fn untranslated(&self, shifted: bool) -> Vec<Cue> {
+        let mut spans: Vec<_> = self
+            .current(shifted)
+            .bottom
+            .iter()
+            .map(|c| (c.start_ms, c.end_ms))
+            .collect();
+        spans.sort_unstable();
+        let mut end = 0;
+        for span in &mut spans {
+            end = end.max(span.1);
+            span.1 = end;
+        }
+        self.top
+            .iter()
+            .filter(|c| {
+                let i = spans.partition_point(|s| s.0 < c.end_ms);
+                i == 0 || spans[i - 1].1 <= c.start_ms
+            })
+            .cloned()
+            .collect()
+    }
     pub fn export(&self, kind: Export, shifted: bool) -> Result<String, String> {
         let view = self.current(shifted);
         match kind {
@@ -176,6 +243,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn gaps_exclude_partially_covered_dialogue() {
+        let r = Review::build(
+            vec![cue(0, 1000, "a"), cue(1000, 2000, "b"), cue(2000, 3000, "c")],
+            vec![cue(500, 1200, "ab")],
+            0,
+        )
+        .unwrap();
+        assert_eq!(r.untranslated(false), vec![cue(2000, 3000, "c")]);
+    }
     #[test]
     fn coverage_excludes_silence_and_overlapping_speakers_count_once() {
         let top = vec![cue(100, 300, "Eins\nZwei"), cue(150, 200, "Drei")];

@@ -12,7 +12,11 @@
 | Source selector | Before search it chooses sources to query. In results it filters sources that returned matches. | Select **All sources** where offered. Go back to query an additional source. |
 | Season and episode | Narrows the returned TV matches. Changing season clears the episode choice. | Use **Find another episode** for a separate lookup. |
 | Filter releases | Narrows the current list locally. | Clear the field. Check the source, language and episode filters too. |
-| Save or Save both | Uses the default destination or prompts for a folder. A pair shares one destination. | Check the status for the failed language before retrying. Completed files stay on disk. |
+| Save or Save 2 and review | Uses the default destination or prompts for a folder. A pair shares one destination. | Check the status for the failed language before retrying. Completed files stay on disk. |
+
+## Downloads
+
+Open Downloads with Ctrl+8. Pause stops the queue after the current item. Cancel queue moves unfinished jobs to the retry list for this session. Clear history keeps saved files. Use Episode pairs to review matching SRTs across season packs.
 
 ## Dual subtitles
 

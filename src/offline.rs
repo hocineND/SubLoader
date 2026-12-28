@@ -33,13 +33,14 @@ pub fn search(index: &Path, title: &str, lang: &str, season: &str, episode: &str
         let s:i64=r.get(3)?;
         let e:i64=r.get(4)?;
         let label=if s>0{format!("{name} S{s:02}E{e:02} {release}")}else{format!("{name} {release}")};
-        Ok(Subtitle{media:Default::default(),release_name:label,season:if s>0||e>0{u32::try_from(s).ok()}else{None},episode:if e>0{u32::try_from(e).ok()}else{None},language:lang.to_ascii_uppercase(),name,url:String::new(),os_id:None,offline_id:Some(id)})
+        Ok(Subtitle{media:Default::default(),release_name:label,season:if s>0||e>0{u32::try_from(s).ok()}else{None},episode:if e>0{u32::try_from(e).ok()}else{None},language:lang.to_ascii_uppercase(),name,url:String::new(),os_id:None,offline_id:Some(id),..Default::default()})
     }).map_err(|e|e.to_string())?;
     rows.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())
 }
-pub fn extract(blob: &Path,id:i64,folder:&Path,extract_archives:bool)->Result<crate::storage::Saved,String>{
+pub fn extract(blob: &Path,id:i64,folder:&Path,extract_archives:bool,cancel:&std::sync::atomic::AtomicBool)->Result<crate::storage::Saved,String>{
     let c=open(blob)?;
     let data:Vec<u8>=c.query_row("SELECT file FROM subz WHERE num=?1 AND length(file)<=26214400",params![id],|r|r.get(0)).map_err(|e|format!("Subtitle archive unavailable: {e}"))?;
+    crate::providers::checkpoint(cancel)?;
     crate::storage::handle_archive(&data,folder,&format!("offline-{id}"),extract_archives)
 }
 #[cfg(test)]

@@ -73,11 +73,21 @@ pub(super) fn show(app:&mut App,ui:&mut egui::Ui,busy:bool){
                         });
                     }
                     2=>{
+                        surface(ui,|ui|{
+                            ui.strong("Local subtitle folder");
+                            ui.weak("Find SRTs with language suffixes such as Film.de.srt or Show.S01E02.ar.srt.");
+                            if let Some(p)=&app.prefs.local_folder{ui.label(p.display().to_string());}
+                            ui.horizontal_wrapped(|ui|{
+                                if ui.button("Choose folder").clicked(){if let Some(p)=rfd::FileDialog::new().pick_folder(){app.prefs.local_folder=Some(p);}}
+                                if app.prefs.local_folder.is_some() && ui.button("Remove folder").clicked(){app.prefs.local_folder=None;}
+                            });
+                        });
                         setting_row(ui,"Online search","Allow requests to configured providers.",|ui|{toggle(ui,&mut app.prefs.online,"Online search");});
                         setting_row(ui, "Show posters", "Send submitted titles to Cinemeta to choose a movie or series. Turn off for direct subtitle searches.", |ui| {
                             toggle(ui, &mut app.prefs.poster_search, "Show posters");
                         });
                         surface(ui,|ui|{let key_label=ui.strong("SubDL API key");ui.add(egui::TextEdit::singleline(&mut app.key).password(true).hint_text("API key").desired_width(f32::INFINITY)).labelled_by(key_label.id);ui.hyperlink_to("Get a SubDL key","https://subdl.com/panel/api");});
+                        surface(ui,|ui|{let key_label=ui.strong("SubSource API key · Experimental");ui.add(egui::TextEdit::singleline(&mut app.ss_key).password(true).hint_text("API key").desired_width(f32::INFINITY)).labelled_by(key_label.id);ui.hyperlink_to("SubSource API access","https://subsource.net/api-docs");});
                         surface(ui,|ui|{let key_label=ui.strong("OpenSubtitles API key");ui.add(egui::TextEdit::singleline(&mut app.os_key).password(true).hint_text("API key").desired_width(f32::INFINITY)).labelled_by(key_label.id);ui.hyperlink_to("Get an OpenSubtitles key","https://www.opensubtitles.com/");});
                         surface(ui,|ui|{if icons::primary(ui,Icon::Save,"Save credentials",true,0.).clicked(){app.persist_keys();}ui.label("Stored in Windows Credential Manager.");app.credential_feedback.show(ui);});
                     }

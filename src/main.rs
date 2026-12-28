@@ -1,5 +1,8 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod offline;
+mod catalog;
+mod subsource;
+mod matching;
 mod library_ui;
 mod database_download;
 mod preferences;

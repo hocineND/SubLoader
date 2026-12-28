@@ -17,8 +17,10 @@ pub(crate) enum Provider {
     #[default]
     All,
     SubDL,
+    SubSource,
     OpenSubtitles,
     Offline,
+    Folder,
 }
 
 impl Provider {
@@ -26,13 +28,19 @@ impl Provider {
         match self {
             Self::All => "All sources",
             Self::SubDL => "SubDL",
+            Self::SubSource => "SubSource",
             Self::OpenSubtitles => "OpenSubtitles",
+            Self::Folder => "Local folder",
             Self::Offline => "Offline",
         }
     }
 
     pub(crate) fn for_subtitle(sub: &Subtitle) -> Self {
-        if sub.offline_id.is_some() {
+        if sub.ss_id.is_some() {
+            Self::SubSource
+        } else if sub.local.is_some() {
+            Self::Folder
+        } else if sub.offline_id.is_some() {
             Self::Offline
         } else if sub.os_id.is_some() {
             Self::OpenSubtitles
@@ -61,7 +69,7 @@ fn catalog_allowed(posters: bool, selected: Provider, configured: &[Provider]) -
     posters
         && configured
             .iter()
-            .any(|&p| p != Provider::Offline && selected.includes(p))
+            .any(|&p| !matches!(p, Provider::Offline | Provider::Folder) && selected.includes(p))
 }
 
 pub(crate) fn source_picker(ui: &mut egui::Ui, selected: &mut Provider, choices: &[Provider]) {
@@ -248,10 +256,26 @@ fn clear_results(app: &mut App) {
 fn start_search(app: &mut App, ui: &egui::Ui, season: String, episode: String) {
     let provider = app.search_provider;
     let job = SearchJob {
+        local: if provider.includes(Provider::Folder) {
+            app.prefs.local_folder.clone()
+        } else {
+            None
+        },
+        year: app
+            .posters
+            .chosen
+            .as_ref()
+            .map(|t| t.year.clone())
+            .unwrap_or_default(),
         imdb: app.posters.chosen.as_ref().map(|t| t.imdb.clone()),
         media: app.media,
         subdl: if app.prefs.online && provider.includes(Provider::SubDL) {
             app.key.clone()
+        } else {
+            String::new()
+        },
+        ss: if app.prefs.online && provider.includes(Provider::SubSource) {
+            app.ss_key.clone()
         } else {
             String::new()
         },
@@ -470,7 +494,7 @@ fn subtitle_detail(app: &mut App, ui: &mut egui::Ui, available: bool) {
         if let Some(folder) = folder.filter(|_| app.result_media != Media::Movie) {
             label.push_str(&format!(" · {folder}"));
         }
-        let ready = app.download_pending.is_none() && app.dual.can_load_downloads();
+        let ready = app.downloads.pending.is_empty() && app.dual.can_load_downloads();
         if ui
             .add_enabled(ready, icons::button(ui, Icon::Merge, &label).truncate())
             .on_disabled_hover_text("Finish the current operation or save your edits first.")
@@ -531,7 +555,14 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     let subdl = app.prefs.online && !app.key.trim().is_empty();
     let os = app.prefs.online && !app.os_key.trim().is_empty();
-    let choices = sources(subdl, os, app.index.is_some());
+    let ss = app.prefs.online && !app.ss_key.trim().is_empty();
+    let mut choices = sources(subdl, os, app.index.is_some());
+    if ss {
+        choices.push(Provider::SubSource);
+    }
+    if app.prefs.local_folder.is_some() {
+        choices.push(Provider::Folder);
+    }
     // A selected local-only source remains pinned even while it is the only one.
     // If removed, require a new explicit submission before widening the search.
     if app.search_provider != Provider::All && !choices.contains(&app.search_provider) {
@@ -567,7 +598,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
             if choices.is_empty() {
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Connect a subtitle source to search.");
-                    if ui.link("Set up online search").clicked() {
+                    if ui.link("Set up sources").clicked() {
                         app.settings_page = 2;
                         app.settings = true;
                     }
@@ -593,7 +624,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
     if app.results.is_empty() || app.page != 0 || app.settings {
         return;
     }
-    let downloading = app.download_pending.is_some();
+    let downloading = !app.downloads.pending.is_empty();
     let archive = app.blob.is_some();
     let selected = app.results_view.show(
         ui,
@@ -607,8 +638,12 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
         &app.downloads,
         |sub| {
             !downloading
-                && if sub.offline_id.is_some() {
+                && if sub.local.is_some() {
+                    true
+                } else if sub.offline_id.is_some() {
                     archive
+                } else if sub.ss_id.is_some() {
+                    ss
                 } else if sub.os_id.is_some() {
                     os
                 } else {
@@ -629,12 +664,22 @@ fn download_selection(app: &mut App, ui: &egui::Ui, selection: Selection) {
         Selection::Save(ids) => (ids, false),
         Selection::Dual(ids) => (ids.to_vec(), true),
         Selection::Preview(i) => {
-            app.downloads.preview(&key(&app.results[i]));
+            let s = &app.results[i];
+            if let Some(file) = &s.local {
+                app.downloads
+                    .register_local(key(s), s, &app.result_title, file.clone());
+            }
+            app.downloads.preview(&key(s));
             return;
         }
         Selection::Translate(i) => {
             let s = &app.results[i];
-            if let Some([path]) = app.downloads.files(&key(s)) {
+            if let Some([path]) = s
+                .local
+                .as_ref()
+                .map(std::slice::from_ref)
+                .or_else(|| app.downloads.files(&key(s)))
+            {
                 if app.translation.load_download(path.clone(), s.language == "DE") {
                     app.page = 4;
                 } else {
@@ -645,7 +690,7 @@ fn download_selection(app: &mut App, ui: &egui::Ui, selection: Selection) {
             return;
         }
     };
-    if app.download_pending.is_some() {
+    if !app.downloads.pending.is_empty() {
         return;
     }
     let mut pair = None;
@@ -670,6 +715,13 @@ fn download_selection(app: &mut App, ui: &egui::Ui, selection: Selection) {
         if app.downloads.files(&id).is_some() || jobs.iter().any(|(k, _)| k == &id) {
             continue;
         }
+        if let Some(file) = &app.results[index].local {
+            if file.is_file() {
+                app.downloads
+                    .register_local(id, &app.results[index], &app.result_title, file.clone());
+            }
+            continue;
+        }
         if root.is_none() {
             root = rfd::FileDialog::new().pick_folder();
         }
@@ -692,7 +744,13 @@ fn download_selection(app: &mut App, ui: &egui::Ui, selection: Selection) {
                 _ => return,
             }
         }
-        let key = app.os_key.clone();
+        let key = if sub.ss_id.is_some() {
+            app.ss_key.clone()
+        } else if sub.os_id.is_some() {
+            app.os_key.clone()
+        } else {
+            String::new()
+        };
         let blob = app.blob.clone();
         let extract_archives = app.prefs.extract_archives;
         let season = classified
@@ -712,16 +770,19 @@ fn download_selection(app: &mut App, ui: &egui::Ui, selection: Selection) {
         jobs.push_back((
             id,
             DownloadJob {
+                title: app.result_title.clone(),
+                cancel: Default::default(),
                 generation: app.search_generation,
                 subtitle: sub,
                 second: None,
                 folder,
-                os_key: key,
+                provider_key: key,
                 blob,
                 extract_archives,
             },
         ));
     }
+    app.downloads.paused = false;
     app.downloads.pair = pair;
     app.downloads.errors.clear();
     app.downloads.total = jobs.len();
@@ -867,4 +928,14 @@ mod tests {
         assert_eq!(normalized_languages(""), "DE");
         assert_eq!(language_summary("AR,DE"), "German + Arabic");
     }
+}
+
+pub(crate) fn retry_title(app: &mut App, title: String, media: Media, lang: String) {
+    clear_results(app);
+    app.posters = Default::default();
+    app.title = title;
+    app.media = media;
+    app.lang = lang;
+    app.focus_search = true;
+    app.page = 0;
 }

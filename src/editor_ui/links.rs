@@ -9,6 +9,11 @@ use std::path::PathBuf;
 pub(super) struct Link {
     pub main: Vec<usize>,
     pub other: Vec<usize>,
+    // A gesture moves the editable cues immediately. Keep its old span long
+    // enough to estimate drift for the intervening dialogue on Smart Sync.
+    // Saved copies and reopened originals each supply their own clock.
+    #[serde(skip)]
+    pub before: Option<(u64, u64)>,
 }
 
 impl Link {
@@ -29,7 +34,7 @@ impl Link {
     }
 }
 
-fn check_all(links: &[Link], n: usize, m: usize) -> Result<(), String> {
+pub(super) fn check_all(links: &[Link], n: usize, m: usize) -> Result<(), String> {
     let (mut a, mut b) = (0, 0);
     for l in links {
         l.check(n, m)?;
@@ -283,10 +288,18 @@ impl Editor {
             group.sort_unstable();
             group.dedup();
         }
-        let link = Link { main, other };
+        let link = Link {
+            main,
+            other,
+            before: None,
+        };
         link.check(n, m)?;
-        if self.links.contains(&link) {
-            return Ok(());
+        if let Some(pos) = self
+            .links
+            .iter()
+            .position(|g| g.main == link.main && g.other == link.other)
+        {
+            return self.snap_match(self.links.clone(), pos);
         }
         if link
             .main
@@ -305,8 +318,7 @@ impl Editor {
         let pos = next.partition_point(|g| g.main[0] < link.main[0]);
         next.insert(pos, link);
         check_all(&next, n, m)?;
-        self.edit_links(next);
-        Ok(())
+        self.snap_match(next, pos)
     }
 
     pub(super) fn unlink(&mut self, main: bool, index: usize) -> Result<(), String> {
@@ -347,8 +359,19 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let mut a = sample();
         a.book.path = Some(path.clone());
-        a.link(vec![0], vec![1]).unwrap();
-        a.link(vec![6, 5], vec![6]).unwrap();
+        // Simulate a book created before immediate timing was introduced.
+        a.edit_links(vec![
+            Link {
+                main: vec![0],
+                other: vec![1],
+                before: None,
+            },
+            Link {
+                main: vec![5, 6],
+                other: vec![6],
+                before: None,
+            },
+        ]);
         assert!(!a.has_edits());
         let data = std::fs::read(&path).unwrap();
         assert!(!String::from_utf8_lossy(&data).contains("Warte kurz"));
@@ -401,7 +424,7 @@ mod tests {
         assert_eq!(partner_range(&e.links, true, 1), 2..4);
         e.set_dual(false).unwrap();
         assert!(!e.session.dual_open);
-        assert!(!e.has_edits());
+        assert!(e.has_edits());
         e.set_dual(true).unwrap();
         assert_eq!(e.links.len(), 2);
         e.undo();
@@ -417,6 +440,10 @@ mod tests {
         let reference = e.reference.clone();
         e.link(vec![0], vec![1]).unwrap();
         e.link(vec![5, 6], vec![6]).unwrap();
+        let snapped = e.cues.clone();
+        assert_eq!(snapped[0].start_ms, 13_000);
+        assert_eq!(snapped.len(), 7);
+        assert_eq!(snapped[5].text, "Komm mal her!\nSchau mal!");
         e.session.pins = "3=1".into(); // old numerical pair cannot override the gesture
         e.sync(&eframe::egui::Context::default(), false).unwrap();
         let outcome = e
@@ -428,18 +455,22 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(outcome.timing);
-        assert_eq!(e.cues, before);
+        assert_eq!(e.cues, snapped);
         e.session.proposal = Some(outcome);
         e.apply_proposal().unwrap();
         assert_eq!(e.cues[0].start_ms, 13000);
-        for (c, old) in e.cues.iter().zip(&before) {
-            assert_eq!(c.text, old.text);
-            assert_eq!(c.start_ms, old.start_ms + 2000);
-            assert_eq!(c.end_ms, old.end_ms + 2000);
+        assert_eq!(e.cues.len(), 7);
+        assert!(e
+            .cues
+            .iter()
+            .flat_map(|c| c.text.split_whitespace())
+            .eq(before.iter().flat_map(|c| c.text.split_whitespace())));
+        for (c, locked) in e.cues.iter().zip(&reference.as_ref().unwrap().1[1..]) {
+            assert_eq!((c.start_ms, c.end_ms), (locked.start_ms, locked.end_ms));
         }
         let after = e.cues.clone();
         e.undo();
-        assert_eq!(e.cues, before);
+        assert_eq!(e.cues, snapped);
         assert_eq!(e.links.len(), 2);
         e.redo();
         assert_eq!(e.cues, after);

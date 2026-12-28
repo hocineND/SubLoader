@@ -87,7 +87,9 @@ impl Editor {
                 };
                 icons::named(ui, &sync, "Smart Sync");
                 if sync
-                    .on_hover_text("Calculate and preview the editable track's timing")
+                    .on_hover_text(
+                        "Review exact starts, ends, splits and merges against the locked reference",
+                    )
                     .on_disabled_hover_text("Choose a reference first")
                     .clicked()
                 {
@@ -115,7 +117,7 @@ impl Editor {
         let response = ui.add_enabled(ready, button);
         icons::named(ui, &response, "Match");
         let hint = concat!(
-            "Drag text across columns or Ctrl-click a group and release Ctrl. ",
+            "Drag to copy both times. Ctrl-click consecutive cues and release Ctrl to split or merge. ",
             "Turn on Match to click two lines in succession."
         );
         if response.on_hover_text(hint).clicked() {

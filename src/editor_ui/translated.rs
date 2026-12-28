@@ -20,11 +20,12 @@ fn pair(i: usize, j: usize) -> Link {
     Link {
         main: vec![i],
         other: vec![j],
+        before: None,
     }
 }
 
 // Unlike machine evidence, never drop or relocate a numbered pair silently.
-fn confirmed(
+pub(super) fn confirmed(
     main: &[Cue],
     other: &[Cue],
     manual: &[Link],
@@ -274,9 +275,11 @@ impl Editor {
         {
             return Err("The translation must correspond to the current editable cues.".into());
         }
-        let mut links = confirmed(&self.cues, other, &self.links, &self.session.pins)?;
-        let reference = other.clone();
         let source = self.cues.clone();
+        let mut clock = source.clone();
+        super::offline::restore_clock(&mut clock, &self.links);
+        let mut links = confirmed(&clock, other, &self.links, &self.session.pins)?;
+        let reference = other.clone();
         let (ends, cuts) = (!self.session.keep_ends, self.session.cuts);
         let (tx, rx) = mpsc::channel();
         let wake = ctx.clone();
@@ -291,7 +294,7 @@ impl Editor {
                 );
                 links.extend(inferred);
                 // Only the original source and reference enter the timing engine.
-                let (out, detail) = anchored::fit(&reference, &source, &links, false, ends, cuts)?;
+                let (out, detail) = anchored::fit(&reference, &clock, &links, false, ends, cuts)?;
                 if out.len() != source.len()
                     || out.iter().zip(&source).any(|(a, b)| a.text != b.text)
                 {
@@ -362,7 +365,12 @@ mod tests {
     #[test]
     fn translated_preview_changes_only_timing_and_preserves_a_manual_split() {
         let (mut e, mut translated) = sample();
-        e.link(vec![5, 6], vec![6]).unwrap();
+        // A saved match from an older project can still be many-to-one.
+        e.edit_links(vec![Link {
+            main: vec![5, 6],
+            other: vec![6],
+            before: None,
+        }]);
         translated[5].text = "هذا جميل جدا".into(); // conflicting suggestion inside the split
         let saved = e.cues.clone();
         let locked = e.reference.clone();
@@ -391,8 +399,10 @@ mod tests {
         let (mut e, t) = sample();
         e.link(vec![2], vec![3]).unwrap();
         let r = &e.reference.as_ref().unwrap().1;
-        let pins = confirmed(&e.cues, r, &e.links, "2=1, 4=3, 5=4").unwrap();
-        assert_eq!(pins, [pair(0, 1), pair(2, 3), pair(3, 4)]);
+        let mut clock = e.cues.clone();
+        super::super::offline::restore_clock(&mut clock, &e.links);
+        let pins = confirmed(&clock, r, &e.links, "2=1, 4=3, 5=4").unwrap();
+        assert_eq!(pins, [pair(0, 1), e.links[0].clone(), pair(3, 4)]);
         for wrong in ["0=1", "99=1", "2=3", "5=2", "3=1,2=2", "4=1", "1=x"] {
             e.session.pins = wrong.into();
             assert!(e

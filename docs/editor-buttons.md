@@ -15,14 +15,14 @@ Choose **Dual** or press **Ctrl+D** to reveal the track selectors, **Match**, ti
 ## Match lines in Dual mode
 
 1. Open [spark.de.srt](samples/spark.de.srt). Select **Dual** and use **Choose reference** to load [spark.ar.srt](samples/spark.ar.srt). The blue German track is editable. The green Arabic track is locked. The two outer columns show start above end.
-2. Drag **Warte kurz.** from German row 1 onto **انتظر لحظة.** in Arabic row 2. Release the mouse to connect them. The first Arabic cue describes laughter. The cue numbers belong to the files. A blank cell shows where a track has no matching cue.
-3. For a group, hold **Ctrl**, click **Komm mal her!** and **Schau mal!** on the left and **تعال هنا وانظر!** on the right. Release **Ctrl**. A group can contain several consecutive cues on either side. Match groups in dialogue order so their connecting lines do not cross.
-4. Choose **Smart Sync**. Check the original and proposed times. The first German cue should move from 11.000 to 13.000 seconds. **Discard** keeps the original times. **Apply Sync** accepts the whole correction as one undoable change.
+2. Drag **Warte kurz.** from German row 1 onto **انتظر لحظة.** in Arabic row 2. Release the mouse. The German cue immediately changes to 00:13.000–00:14.600, the same interval as the Arabic translation. The first Arabic cue describes laughter. The cue numbers belong to the files. A blank cell shows where a track has no matching cue.
+3. For a group, hold **Ctrl**, click **Komm mal her!** and **Schau mal!** on the left and **تعال هنا وانظر!** on the right. Release **Ctrl**. Both German lines now share the Arabic interval of 00:22.900–00:26.500. A group can contain several consecutive cues on either side. Match groups in dialogue order so their connecting lines do not cross.
+4. Choose **Smart Sync**. Check the original, reference and proposed intervals. Select **Review** to see uncertain groups. Check **Include group** for each suggestion you want. **Discard** leaves the earlier manual edits in place. **Apply Sync** accepts the selected changes in one undoable step.
 5. Choose **Export → Save a copy**. For a German-only SRT, leave bilingual export unchecked.
 
 ![A temporary arrow connects Warte kurz to the second Arabic row while both original timelines remain visible](images/editor.png)
 
-Drag and Ctrl-click work immediately. Turn on **Match** if you prefer to click one line on each side in succession. **Esc** cancels a pending selection. Hover over a match to see the connection. A blue dot marks a confirmed group. Green and amber hover hints estimate overlap, and a red outline indicates no overlap. Right-click a linked cue and choose **Unlink match** to remove its group. Undo and Redo also work on matches.
+Drag and Ctrl-click work immediately. Turn on **Match** if you prefer to click one line on each side in succession. **Esc** cancels a pending selection. Hover over a match to see the connection. A blue dot marks a confirmed group. Green and amber hover hints estimate overlap, and a red outline indicates no overlap. Right-click a linked cue and choose **Unlink match** to remove its group. **Unlink match** removes the link and keeps the edit. Use **Undo** to restore the previous timing, wording and group in one step.
 
 Click an editable text or time cell to type. **Enter** commits a draft and **Shift+Enter** adds a text line. Click a reference cue to seek. Use **Swap tracks** to exchange the editable and locked roles after saving any edits. **Preview** shows the video or captions alongside the table on wide screens and expands on smaller screens.
 
@@ -78,7 +78,7 @@ While typing, the text field handles its own undo and redo. **Space** toggles pl
 
 | Control | Scope | Result |
 | --- | --- | --- |
-| Smart Sync | Entire editable track | Tries timing patterns and lightweight matching. Adjusts recurring end differences unless disabled. Optional local Qwen3 is off by default. |
+| Smart Sync | Entire editable track | Uses local timing patterns, a dictionary and sentence boundaries. Matches take both reference timestamps. Review splits, merges and unpaired lines. Optional local Qwen3 is off by default. |
 | −100 ms / +100 ms | Current cue | Moves both boundaries by 0.1 seconds. Moving before zero or crossing a neighbour's start is blocked. |
 | Speed factor / Delay | Entire editable track | **Preview manual timing** multiplies each timestamp and adds the delay. A factor of 0.97 with +2000 ms maps 10 seconds to 11.7 seconds. |
 | Allow timing changes after cuts | Automatic timing | Accounts for sections with different offsets. Optional pins use reference cue number = editable cue number, such as `12=15, 30=34`. |

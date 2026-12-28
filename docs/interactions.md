@@ -27,10 +27,10 @@ Press Ctrl+7 to open [Dual in Editor](user-flows.md#combine-two-tracks), or drop
 | --- | --- | --- |
 | Dual (Ctrl+D) | Shows or hides the second track and matching controls. | Toggle again to restore the same tracks and matches. |
 | Swap tracks | Exchanges the editable and locked roles. | Save unsaved edits as an SRT copy before swapping. Swap again to reverse the roles. |
-| Drag between text cells | Links one cue to its counterpart, including a different row. | Right-click the cue and choose **Unlink match**, or undo. |
-| Ctrl+click | Select consecutive cues in both columns. Release Ctrl to link the group. | Press Escape to cancel a selection. Confirmed groups must follow dialogue order. |
+| Drag between text cells | Links two cues and copies the locked start and end times to the editable cue. | **Undo** restores both timestamps and the previous link. **Unlink match** keeps the timing. |
+| Ctrl+click | Select consecutive cues in both columns. Release Ctrl to copy intervals and split or merge the editable lines when possible. | Press Escape to cancel a selection. Confirmed groups must follow dialogue order. |
 | Match | Lets you click a cue on each side in succession. | Turn it off to resume inline editing. Enter accepts an edit. Shift+Enter adds a line. |
-| Smart Sync | Previews timing from the locked reference and confirmed matches. | **Discard** leaves timing alone. **Apply Sync** changes the working copy and can be undone. |
+| Smart Sync | Previews both timestamps and groups. **Include group** accepts an uncertain suggestion. | **Discard** leaves timing alone. **Apply Sync** changes the working copy and can be undone. |
 
 ## Subtitle tools
 

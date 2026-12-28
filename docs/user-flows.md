@@ -87,9 +87,9 @@ flowchart TD
 ```
 
 1. Check both filenames and play a few lines. The left track is editable. The right track is locked. The outer columns show start and end times. **Swap tracks** exchanges the roles. Save any edits as an SRT copy before swapping.
-2. Drag **Warte kurz.** from the German column onto **انتظر لحظة.** in the Arabic column, even if they are on different rows. Alternatively, turn on **Match** and click the two cues in turn. This records a match without changing either track’s timing.
-3. For a split sentence, hold Ctrl and click consecutive cues on each side. Release Ctrl to link the group. Keep groups in dialogue order. To correct a match, right-click a linked cue and choose **Unlink match**.
-4. Choose **Smart Sync**. A single linked cue takes the reference times. A group can stretch to fit its reference span. Check the beginning, middle and end. **Apply Sync** updates the editable track. **Discard** leaves the timing unchanged.
+2. Drag **Warte kurz.** from the German column onto **انتظر لحظة.** in the Arabic column, even if they are on different rows. Alternatively, turn on **Match** and click the two cues in turn. The editable cue immediately takes both timestamps from the reference.
+3. For a split sentence, hold Ctrl and click consecutive cues on each side. Release Ctrl to link the group and split or merge the editable wording across the reference intervals. Keep groups in dialogue order. Use **Undo** to restore the original lines and times. Right-click and choose **Unlink match** to keep the edit and remove only the link.
+4. Choose **Smart Sync**. Check [the proposed matches](smart-sync.md#review-offline-matches) and any suggested splits or merges. Uncertain changes need **Include group**. **Apply Sync** updates the editable track. **Discard** closes the preview and keeps earlier manual matches.
 5. Press Ctrl+S, check **Include the reference as bilingual subtitles**, choose SRT, VTT, ASS or SSA and select **Save a copy…**. The editable dialogue appears above the reference. Unmatched lines are included. Leave the box clear to save just the editable track.
 
 To test a timing method separately, open **Timing → Advanced timing and SRT export…**. Use automatic alignment with optional pins, manual speed and delay, line pairing or same-language comparison. **Generate preview** uses the current tracks. **Export SRT copy…** writes a separate file and leaves the grid unchanged.

@@ -27,7 +27,7 @@ Windows x64 builds use a per-user Inno Setup installer. The installer provides S
 
 Press **Ctrl+3** to open **Editor**. Drop one subtitle onto the grid to edit it, or drop two to start in **Dual**. The toolbar sits below the grid and above the timeline. **Dual** (Ctrl+D) shows or hides the second track while keeping your work.
 
-Drag a German cue onto its Arabic translation, even several rows away. For a group, hold Ctrl, click consecutive cues in each column and release Ctrl. This records a match. **Smart Sync** previews the timing and **Apply Sync** changes the editable track. [Try the German and Arabic example](docs/editor-buttons.md#match-lines-in-dual-mode).
+Drag a German cue onto its Arabic translation, even several rows away. For a group, hold Ctrl, click consecutive cues in each column and release Ctrl. The editable cues immediately take the reference start and end times. **Smart Sync** previews exact matches, splits and merges for the rest of the track. Check uncertain groups before choosing **Apply Sync**. [Try the German and Arabic example](docs/editor-buttons.md#match-lines-in-dual-mode).
 
 ![Matching the first German cue to the second Arabic cue in the desktop editor](docs/images/editor.png)
 
@@ -92,7 +92,7 @@ Databases are accessed read-only. Downloads are limited to 256 GiB. Database fil
 
 ## Smart Sync on dev
 
-Keep one subtitle track on time and adjust the other without rewriting its dialogue. Use **Dual → Smart Sync** in the desktop editor or **Sync before playback** in the extension. [Smart Sync](docs/smart-sync.md) checks timing, then a small Arabic, German and English dictionary. Local Qwen3 is optional and off by default.
+Keep one subtitle track on time and adjust the other without rewriting its dialogue. Use **Dual → Smart Sync** in the desktop editor or **Sync before playback** in the extension. [Smart Sync](docs/smart-sync.md) checks timing, then a small Arabic, German and English dictionary. The editor aligns groups of consecutive cues offline and keeps the original wording. [See the review window](docs/smart-sync.md#review-offline-matches). Local Qwen3 is optional and off by default.
 
 ## Browser subtitles on dev
 

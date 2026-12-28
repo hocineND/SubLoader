@@ -1,0 +1,508 @@
+//! Local alignment after clock correction. Skipping either side is always free.
+//! A pair describes an entire block of consecutive cues, never a partial line.
+use super::Cue;
+use crate::lexical;
+use std::{ops::Range, sync::OnceLock};
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Pair {
+    pub a: Range<usize>,
+    pub b: Range<usize>,
+    pub confident: bool,
+}
+
+#[derive(PartialEq)]
+enum Token {
+    Concept(usize),
+    Name(String),
+    Number(String),
+}
+
+struct Line {
+    start: u64,
+    end: u64,
+    kind: u8,
+    units: usize,
+    words: usize,
+    question: bool,
+    keys: Vec<Token>,
+}
+
+impl Line {
+    fn new(c: &Cue, kind: u8) -> Self {
+        static DICT: OnceLock<lexical::Lexicon> = OnceLock::new();
+        let dict = DICT.get_or_init(lexical::lexicon);
+        let mut keys = vec![];
+        let mut words = 0;
+        let mut units = 0;
+        let mut question = false;
+        // Limit feature extraction even on very large malformed lines. Ignore
+        // markup and its numbers, e.g. font colours and alignment overrides.
+        let mut closed_by = None;
+        let mut spoken = false;
+        let mut text = String::new();
+        for ch in c.text.chars().take(1000) {
+            if let Some(end) = closed_by {
+                if end == ch {
+                    closed_by = None;
+                }
+                continue;
+            }
+            if matches!(ch, '<' | '{') {
+                closed_by = Some(if ch == '<' { '>' } else { '}' });
+                continue;
+            }
+            if matches!(ch, 'ـ' | '\u{064b}'..='\u{065f}' | '\u{0670}') {
+                continue;
+            }
+            question |= matches!(ch, '?' | '؟');
+            if spoken && matches!(ch, '.' | '!' | '?' | '؟' | '。' | '…') {
+                units += 1;
+                spoken = false;
+            }
+            spoken |= ch.is_alphanumeric();
+            text.push(ch);
+        }
+        for word in text
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .take(100)
+        {
+            words += 1;
+            if keys.len() == 12 {
+                continue;
+            }
+            let term = lexical::normalize(word);
+            let key = if term.bytes().all(|x| x.is_ascii_digit()) {
+                Token::Number(term)
+            } else if let Some(id) = lexical::term(&term, dict) {
+                Token::Concept(id)
+            } else if word.starts_with(char::is_uppercase) && word.chars().count() >= 4 {
+                Token::Name(term)
+            } else {
+                continue;
+            };
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+        Self {
+            start: c.start_ms,
+            end: c.end_ms,
+            kind,
+            units: units + usize::from(spoken),
+            words,
+            question,
+            keys,
+        }
+    }
+}
+
+fn contiguous(lines: &[Line]) -> bool {
+    lines.iter().all(|l| l.kind == 0)
+        && lines
+            .windows(2)
+            .all(|p| p[0].end <= p[1].start && p[1].start - p[0].end <= 850)
+}
+
+fn keys(lines: &[Line]) -> impl Iterator<Item = &Token> {
+    lines.iter().flat_map(|l| &l.keys)
+}
+
+fn score(a: &[Line], b: &[Line]) -> Option<(f64, bool)> {
+    let first = &a[0];
+    let other = &b[0];
+    if first.kind >= 3 || first.kind != other.kind {
+        return None;
+    }
+    let grouped = a.len() + b.len() > 2;
+    if grouped && (!contiguous(a) || !contiguous(b)) {
+        return None;
+    }
+    let last = a.last()?;
+    let tail = b.last()?;
+    let shared = last
+        .end
+        .min(tail.end)
+        .saturating_sub(first.start.max(other.start));
+    let span = last.end.max(tail.end) - first.start.min(other.start);
+    let coverage = shared as f64 / span as f64;
+    let start = first.start.abs_diff(other.start);
+    let end = last.end.abs_diff(tail.end);
+    if coverage < 0.32 || (grouped && coverage < 0.64) {
+        return None;
+    }
+    // A long block must not absorb a neighboring orphan on a sliver of overlap.
+    if grouped {
+        let covers = |group: &[Line], lo: u64, hi: u64| {
+            group.iter().all(|l| {
+                let part = l.end.min(hi).saturating_sub(l.start.max(lo));
+                part as f64 >= 0.58 * (l.end - l.start) as f64
+            })
+        };
+        if !covers(a, other.start, tail.end) || !covers(b, first.start, last.end) {
+            return None;
+        }
+        // Split a compound path at an already aligned inner boundary. This
+        // favours exact independent matches over unnecessary resegmentation.
+        if a[1..]
+            .iter()
+            .any(|x| b[1..].iter().any(|y| x.start.abs_diff(y.start) <= 200))
+        {
+            return None;
+        }
+    }
+    let hits = keys(a).filter(|x| keys(b).any(|y| *x == y)).take(2).count();
+    let number = |x: &Token| matches!(x, Token::Number(_));
+    let conflict = keys(a).any(number)
+        && keys(b).any(number)
+        && !keys(a).any(|x| number(x) && keys(b).any(|y| x == y));
+    let questions = |lines: &[Line]| lines.iter().any(|l| l.question);
+    let question = questions(a) == questions(b);
+    let words = |lines: &[Line]| lines.iter().map(|l| l.words).sum::<usize>();
+    let (na, nb) = (words(a), words(b));
+    let ratio = na.min(nb) as f64 / na.max(nb).max(1) as f64;
+    let units = |lines: &[Line]| lines.iter().map(|l| l.units).sum::<usize>();
+    let shape = units(a) >= b.len() && units(b) >= a.len();
+    let close = start <= 175 && end <= 250;
+    // Sometimes both files have two cues but the speaker turn is inside
+    // the wrong one. Only propose moving that boundary when the outer
+    // times agree and the longer source cue has a second sentence.
+    let shifted_turn = a.len() == 2 && b.len() == 2;
+    if shifted_turn {
+        let moving = if a[1].start < b[1].start {
+            &a[1]
+        } else {
+            &a[0]
+        };
+        if start > 175
+            || end > 350
+            || coverage < 0.85
+            || a[1].start.abs_diff(b[1].start) < 550
+            || moving.units < 2
+        {
+            return None;
+        }
+    }
+    let reliable = if grouped {
+        let boundary = close
+            || (coverage >= 0.78 && start.min(end) <= 210 && start.max(end) <= 1000)
+            || (coverage >= 0.87 && start.max(end) <= 520);
+        // A joined translation may be a single sentence. Dividing source
+        // text instead requires evidence of a usable break in the source.
+        let merge = b.len() == 1 && close && coverage >= 0.88;
+        boundary
+            && (shape || merge || (units(a) >= b.len() && hits != 0))
+            && ratio >= 0.25
+            && (question || hits != 0)
+    } else {
+        close
+            || coverage >= 0.76
+            || (question && coverage >= 0.55 && start <= 155 && end <= 1300)
+            || (hits > 0 && coverage >= 0.47 && start <= 600)
+    };
+    // Quality rewards narrower timing residuals, lexical agreement and
+    // plausible phrase lengths. A 2:3 block competes against two 1:1 edges.
+    let mut quality = coverage * 2.0 + ratio * 0.25 + hits as f64 * 0.32;
+    if close {
+        quality += 0.35;
+    }
+    if !question {
+        quality -= 0.25;
+    }
+    if conflict {
+        quality -= 0.65;
+    }
+    if grouped {
+        quality -= if shape { 0.08 } else { 0.28 };
+    }
+    let confident = reliable && !shifted_turn && !conflict && (ratio >= 0.18 || close || hits > 0);
+    Some((quality.max(0.01) * a.len().min(b.len()) as f64, confident))
+}
+
+#[derive(Clone, Copy, Default)]
+struct Best {
+    total: f64,
+    index: Option<usize>,
+}
+
+struct Step {
+    pair: Pair,
+    prev: Option<usize>,
+    weight: f64,
+}
+
+// Keep the best two single-cue alternatives on each side before enforcing
+// order. Simultaneous speakers, including non-neighbours, can be ambiguous.
+#[derive(Clone, Copy, Default)]
+struct Choices {
+    best: f64,
+    next: f64,
+}
+impl Choices {
+    fn offer(&mut self, value: f64) {
+        self.next = self.next.max(value.min(self.best));
+        self.best = self.best.max(value);
+    }
+    fn clear(&self, value: f64) -> bool {
+        value >= self.best && value > self.next + 0.14
+    }
+}
+
+// Prefix maxima on the reference axis. A step is published only when we
+// reach its editable end, so no cue is ever consumed twice.
+fn prefix(tree: &[Best], mut end: usize) -> Best {
+    let mut best = Best::default();
+    while end != 0 {
+        if tree[end].total > best.total {
+            best = tree[end];
+        }
+        end &= end - 1;
+    }
+    best
+}
+fn publish(tree: &mut [Best], mut end: usize, best: Best) {
+    while end < tree.len() {
+        if tree[end].total < best.total {
+            tree[end] = best;
+        }
+        end += end & end.wrapping_neg();
+    }
+}
+
+pub(super) fn groups(a: &[Cue], b: &[Cue], kinds_a: &[u8], kinds_b: &[u8]) -> Vec<Pair> {
+    let valid = |cues: &[Cue], kinds: &[u8]| {
+        !cues.is_empty()
+            && cues.len() == kinds.len()
+            && cues.iter().all(|c| c.start_ms < c.end_ms)
+            && cues.windows(2).all(|w| w[0].start_ms <= w[1].start_ms)
+    };
+    if !valid(a, kinds_a) || !valid(b, kinds_b) {
+        return vec![];
+    }
+    let analyze = |cues: &[Cue], kinds: &[u8]| {
+        cues.iter()
+            .zip(kinds)
+            .map(|(c, &k)| Line::new(c, k))
+            .collect::<Vec<_>>()
+    };
+    let a = analyze(a, kinds_a);
+    let b = analyze(b, kinds_b);
+    let mut path = vec![];
+    let mut choices_a = vec![Choices::default(); a.len()];
+    let mut choices_b = vec![Choices::default(); b.len()];
+    let mut tree = vec![Best::default(); b.len() + 1];
+    let mut pending = vec![vec![]; a.len() + 1];
+    for i in 0..=a.len() {
+        for (end, best) in pending[i].drain(..) {
+            publish(&mut tree, end, best);
+        }
+        let Some(line) = a.get(i) else {
+            break;
+        };
+        let lo = b.partition_point(|l| l.start < line.start.saturating_sub(1350));
+        let hi = b.partition_point(|l| l.start <= line.start.saturating_add(1350));
+        // Excessive simultaneous cues are ambiguous. Refuse to manufacture
+        // an arbitrary order and keep work bounded on dense or corrupt tracks.
+        if hi - lo > 12 {
+            continue;
+        }
+        for j in lo..hi {
+            let prev = prefix(&tree, j);
+            for (p, q) in [
+                (1, 1),
+                (1, 2),
+                (2, 1),
+                (1, 3),
+                (3, 1),
+                (2, 2),
+                (2, 3),
+                (3, 2),
+            ] {
+                let (Some(left), Some(right)) = (a.get(i..i + p), b.get(j..j + q)) else {
+                    continue;
+                };
+                let Some((weight, confident)) = score(left, right) else {
+                    continue;
+                };
+                if p == 1 && q == 1 {
+                    choices_a[i].offer(weight);
+                    choices_b[j].offer(weight);
+                }
+                let total = prev.total + weight;
+                if prefix(&tree, j + q).total >= total {
+                    continue;
+                }
+                let best = Best {
+                    total,
+                    index: Some(path.len()),
+                };
+                pending[i + p].push((j + q, best));
+                path.push(Step {
+                    pair: Pair {
+                        a: i..i + p,
+                        b: j..j + q,
+                        confident,
+                    },
+                    prev: prev.index,
+                    weight,
+                });
+            }
+        }
+    }
+    let mut pairs = vec![];
+    let mut index = prefix(&tree, b.len()).index;
+    while let Some(k) = index {
+        let step = &path[k];
+        let (left, right) = (&step.pair.a, &step.pair.b);
+        let confident = step.pair.confident
+            && (left.len() > 1
+                || right.len() > 1
+                || (choices_a[left.start].clear(step.weight)
+                    && choices_b[right.start].clear(step.weight)));
+        pairs.push(Pair {
+            a: left.clone(),
+            b: right.clone(),
+            confident,
+        });
+        index = step.prev;
+    }
+    pairs.reverse();
+    pairs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn c(start_ms: u64, end_ms: u64, text: &str) -> Cue {
+        Cue {
+            start_ms,
+            end_ms,
+            text: text.into(),
+        }
+    }
+    fn dialogue(a: &[Cue], b: &[Cue]) -> Vec<Pair> {
+        groups(a, b, &vec![0; a.len()], &vec![0; b.len()])
+    }
+    fn pair(a: Range<usize>, b: Range<usize>) -> Pair {
+        Pair {
+            a,
+            b,
+            confident: true,
+        }
+    }
+
+    #[test]
+    fn unrelated_tail_does_not_get_absorbed_by_long_source() {
+        let a = [c(
+            4743,
+            8956,
+            "Ich freue mich auf Ihre Antwort.\nMit besten Grüßen, Lena Berger.\"",
+        )];
+        let b = [
+            c(4743, 6119, "أتطلع إلى ردكم."),
+            c(6203, 8163, "مع أطيب التحيات، لينا بيرغر."),
+            c(8247, 10249, "كيف يمكننا مساعدتك؟"),
+        ];
+        assert_eq!(dialogue(&a, &b), [pair(0..1, 0..2)]);
+        assert_eq!(dialogue(&b, &a), [pair(0..2, 0..1)]);
+    }
+
+    #[test]
+    fn exact_pairs_stay_independent_and_small_delays_can_have_different_ends() {
+        let a = [
+            c(25371, 27249, "Er hat Mama gesagt."),
+            c(27290, 29917, "- Der Brief ist da.\n- Lies vor."),
+            c(30084, 32420, "Sag Bohrer. Sag Bohrer."),
+        ];
+        let b = [
+            c(25414, 27249, "لقد قال ماما."),
+            c(27332, 28875, "وصلت الرسالة.\nاقرأها."),
+            c(30085, 31795, "قل مثقاب. قل مثقاب."),
+            c(31878, 33004, "هيا!"),
+        ];
+        assert_eq!(
+            dialogue(&a, &b),
+            [pair(0..1, 0..1), pair(1..2, 1..2), pair(2..3, 2..3)]
+        );
+    }
+
+    #[test]
+    fn three_sentences_split_or_merge_but_soft_breaks_need_review() {
+        let a = [c(0, 3600, "Hallo! Warte. Danke.")];
+        let b = [
+            c(0, 1150, "مرحبا!"),
+            c(1200, 2390, "انتظر."),
+            c(2400, 3600, "شكرا."),
+        ];
+        assert_eq!(dialogue(&a, &b), [pair(0..1, 0..3)]);
+        assert_eq!(dialogue(&b, &a), [pair(0..3, 0..1)]);
+        let wrapped = [c(0, 3600, "Ein Satz\nmit unklaren Grenzen.")];
+        assert_eq!(
+            dialogue(&wrapped, &b),
+            [Pair {
+                a: 0..1,
+                b: 0..3,
+                confident: false
+            }]
+        );
+    }
+
+    #[test]
+    fn many_to_many_when_inner_boundaries_disagree() {
+        let a = [
+            c(0, 1400, "Guten Tag. Du"),
+            c(1500, 3000, "bist hier. Danke!"),
+        ];
+        let b = [
+            c(0, 950, "مرحبا."),
+            c(1000, 1950, "أنت هنا."),
+            c(2000, 3000, "شكرا."),
+        ];
+        assert_eq!(dialogue(&a, &b), [pair(0..2, 0..3)]);
+        assert_eq!(dialogue(&b, &a), [pair(0..3, 0..2)]);
+    }
+
+    #[test]
+    fn lexicon_and_digits_resolve_simultaneous_candidates() {
+        let a = [c(0, 900, "Die Wahrheit?"), c(950, 2300, "Paris 2027")];
+        let b = [
+            c(0, 900, "انتظر؟"),
+            c(0, 900, "والحَقيقَة؟"),
+            c(950, 2300, "Paris ٢٠٢٧"),
+            c(950, 2300, "Paris ٢٠٢٦"),
+        ];
+        assert_eq!(dialogue(&a, &b), [pair(0..1, 1..2), pair(1..2, 2..3)]);
+        let mut v = dialogue(&a[1..], &b[3..]);
+        assert!(!v.pop().unwrap().confident);
+        assert!(!dialogue(&a[..1], &[b[1].clone(), b[0].clone(), b[1].clone()])[0].confident);
+    }
+
+    #[test]
+    fn omitted_sounds_and_skipped_kinds_do_not_steal_speech() {
+        let a = [
+            c(0, 1100, "[Regen]"),
+            c(0, 1100, "Warte."),
+            c(1500, 1800, "♪"),
+        ];
+        let b = [c(0, 1100, "انتظر."), c(1500, 1800, "♪")];
+        assert_eq!(groups(&a, &b, &[1, 0, 2], &[0, 3]), [pair(1..2, 0..1)]);
+        assert_eq!(
+            groups(&a, &b, &[1, 0, 2], &[0, 2]),
+            [pair(1..2, 0..1), pair(2..3, 1..2)]
+        );
+    }
+
+    #[test]
+    fn sparse_gaps_long_lists_and_overlap_bursts() {
+        let a: Vec<_> = (0..2000)
+            .map(|i| c(i * 2500, i * 2500 + 1900, "Hallo!"))
+            .collect();
+        let b: Vec<_> = a.iter().step_by(2).cloned().collect();
+        let p = dialogue(&a, &b);
+        assert_eq!(p.len(), 1000);
+        assert_eq!(p.last().unwrap(), &pair(1998..1999, 999..1000));
+        let simultaneous = vec![a[0].clone(); 200];
+        assert!(dialogue(&a, &simultaneous).is_empty());
+    }
+}

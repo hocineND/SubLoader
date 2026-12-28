@@ -340,14 +340,18 @@ impl Editor {
             }
         }
         self.commit()?;
-        // A commit may replace a cue. Matching is non-structural, so the file
-        // indices carried by this action still point at the user's selection.
+        // Commit the draft first. A group match may replace several cues.
         self.grid.edit = None;
         match action {
             Action::Link(a, b) => {
-                let flash = a.first().copied();
                 self.link(a, b)?;
-                self.grid.flash = flash.map(|index| (Cell { main: true, index }, now + 0.65));
+                self.grid.flash = Some((
+                    Cell {
+                        main: true,
+                        index: self.selected,
+                    },
+                    now + 0.65,
+                ));
             }
             Action::Unlink(cell) => self.unlink(cell.main, cell.index)?,
             Action::Open(cell, field) => {
@@ -943,7 +947,9 @@ impl Editor {
                     if main && !self.grid.matching {
                         ui.weak("Click to edit · Enter to save · Shift+Enter for a new line");
                     }
-                    ui.weak("Drag across tracks or hold Ctrl to group consecutive cues.");
+                    ui.weak(
+                        "Drag to copy both times. Ctrl-click consecutive cues to split or merge.",
+                    );
                 });
         }
         if let Some((block, e)) = edit {
@@ -1104,11 +1110,21 @@ mod tests {
         assert_eq!(s.editor.links.len(), 1);
         assert_eq!(s.editor.links[0].main, vec![0]);
         assert_eq!(s.editor.links[0].other, vec![1]);
+        assert_eq!(
+            (s.editor.cues[0].start_ms, s.editor.cues[0].end_ms),
+            (52_000, 53_100)
+        );
+        assert_eq!(s.editor.session.play.position, 52_000);
+        assert_eq!(s.editor.cues[0].text, original.0[0].text);
+        assert_eq!(s.editor.reference, original.1);
+        let snapped = s.editor.cues.clone();
         s.editor.undo();
         assert!(s.editor.links.is_empty());
+        assert_eq!(s.editor.cues, original.0);
         s.editor.redo();
         assert_eq!(s.editor.links.len(), 1);
-        assert_eq!(original, (s.editor.cues, s.editor.reference));
+        assert_eq!(s.editor.cues, snapped);
+        assert_eq!(s.editor.reference, original.1);
     }
 
     #[test]
@@ -1145,8 +1161,12 @@ mod tests {
         s.click(menu, false);
         assert!(s.editor.links.is_empty());
         s.editor.undo();
-        assert_eq!(s.editor.links[0].main, vec![0, 1]);
+        assert_eq!(s.editor.links[0].main, vec![0]);
         assert_eq!(s.editor.links[0].other, vec![1]);
+        assert_eq!(s.editor.cues[0].text, "Warte kurz.\nBist du bereit?");
+        s.editor.undo();
+        assert_eq!(s.editor.cues.len(), 3);
+        assert_eq!(s.editor.cues[1].text, "Bist du bereit?");
     }
 
     #[test]
@@ -1305,7 +1325,10 @@ mod tests {
         s.editor.session.find_open = true;
         s.editor.refresh_matches();
         s.frame(false, vec![]);
-        assert_eq!(s.editor.grid.filter.unwrap().2, vec![3]);
+        let visible = s.editor.grid.filter.unwrap().2;
+        assert_eq!(visible.len(), 1);
+        assert_eq!(s.editor.grid.alignment.rows[visible[0]].other, Some(3));
+        assert_eq!(s.editor.cues[1].start_ms, 54000);
     }
 
     fn timed(start_ms: u64, text: &str) -> Cue {
@@ -1407,6 +1430,11 @@ mod tests {
         assert_eq!(s.editor.links[0].other, vec![2]);
         assert_eq!(s.editor.aligned_partner(true, 2), Some(2));
         assert_eq!(s.editor.aligned_partner(false, 1), None);
+        assert_eq!(
+            (s.editor.cues[2].start_ms, s.editor.cues[2].end_ms),
+            (5800, 7000)
+        );
+        s.editor.undo();
         assert_eq!(original, (s.editor.cues, s.editor.reference));
     }
 
@@ -1507,7 +1535,14 @@ mod tests {
             if t.galley.text().contains("No overlap"))));
         s.editor.link(vec![0], vec![1, 2]).unwrap();
         assert_eq!(s.editor.aligned_partner(true, 0), Some(1));
-        assert_eq!(s.editor.aligned_partner(false, 2), Some(0));
+        assert_eq!(s.editor.aligned_partner(false, 2), Some(1));
+        assert_eq!(
+            (
+                s.editor.cues[0].text.as_str(),
+                s.editor.cues[1].text.as_str()
+            ),
+            ("Warte", "kurz.")
+        );
         assert_eq!(s.editor.aligned_partner(false, 3), None);
     }
 }

@@ -1482,6 +1482,7 @@ mod tests {
         let links = [Link {
             main: vec![0, 1],
             other: vec![1, 2],
+            before: None,
         }];
         let mut tracks = Tracks {
             cues: &cues,

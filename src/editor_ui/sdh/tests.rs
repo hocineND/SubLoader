@@ -149,6 +149,7 @@ fn sync_excludes_sounds_but_keeps_manual_pairs_and_every_original_cue() {
         cue.end_ms += 500;
     }
     e.set_reference(Some(fixed.clone()));
+    let before = e.cues.clone();
     e.link(vec![2], vec![1]).unwrap();
     e.sync(&eframe::egui::Context::default(), false).unwrap();
     let proposal = e
@@ -161,7 +162,8 @@ fn sync_excludes_sounds_but_keeps_manual_pairs_and_every_original_cue() {
         .unwrap();
     assert!(proposal.summary.contains("3 non-dialogue"));
     assert_eq!(proposal.cues.len(), e.cues.len());
-    for (old, new) in e.cues.iter().zip(proposal.cues) {
+    assert_eq!(e.cues[2].start_ms, before[2].start_ms + 500);
+    for (old, new) in before.iter().zip(proposal.cues) {
         assert_eq!(old.text, new.text);
         assert_eq!(old.start_ms + 500, new.start_ms);
     }

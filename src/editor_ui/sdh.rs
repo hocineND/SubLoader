@@ -230,7 +230,7 @@ impl Editor {
             .map(Annotation::kind)
             .filter(|k| *k != Kind::Dialogue)
     }
-    fn speaker_id(&self, main: bool, i: usize) -> Option<usize> {
+    pub(super) fn speaker_id(&self, main: bool, i: usize) -> Option<usize> {
         let a = self.sdh.track(main).get(i)?;
         if a.kind() != Kind::Dialogue {
             return None;

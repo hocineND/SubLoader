@@ -30,6 +30,11 @@ impl Change {
     }
 }
 
+fn next_layout() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 fn divide(text: &str, caret: Option<usize>) -> Result<(String, String), String> {
     let center = text.chars().count() / 2;
     let at = caret
@@ -192,10 +197,7 @@ impl Editor {
                     .iter()
                     .zip(&insert)
                     .any(|(a, b)| a.start_ms != b.start_ms && a.text != b.text));
-        let layout = structural.then(|| {
-            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        });
+        let layout = structural.then(next_layout);
         let links = structural.then(|| {
             let mut list = self.links.clone();
             for l in &mut list {
@@ -219,6 +221,54 @@ impl Editor {
             layout,
             annotations,
         });
+    }
+
+    // Keep the link update, timestamps, text boundaries and speaker assignments
+    // in the same history entry. The mapping contains original file indices.
+    pub(super) fn commit_matches(
+        &mut self,
+        old: std::ops::Range<usize>,
+        rows: Vec<Cue>,
+        origins: &[usize],
+        links: Vec<Link>,
+        focus: usize,
+    ) -> Result<(), String> {
+        let n = self.cues.len() - old.len() + rows.len();
+        let other = self.reference.as_ref().ok_or("Choose a reference first.")?;
+        super::links::check_all(&links, n, other.1.len())?;
+        if rows.len() != origins.len() || !origins.iter().all(|i| old.contains(i)) {
+            return Err("Invalid cue mapping. Review the selected group.".into());
+        }
+        self.validate_rows(old.start, old.len(), &rows)?;
+        if self.cues[old.clone()] == rows {
+            if self.links != links {
+                self.edit_links(links);
+            }
+            self.select(focus);
+        } else {
+            let structural = rows.len() != old.len()
+                || rows
+                    .iter()
+                    .zip(&self.cues[old.clone()])
+                    .any(|(a, b)| a.text != b.text);
+            let annotations = structural.then(|| self.sdh.retained(origins, &rows));
+            self.remember(Change {
+                at: old.start,
+                remove: old.len(),
+                insert: rows,
+                links: Some(links),
+                focus,
+                layout: structural.then(next_layout),
+                annotations,
+            });
+            if structural {
+                self.session.pins.clear();
+            }
+        }
+        self.pause();
+        self.cue_seek();
+        self.session.media.seek();
+        Ok(())
     }
 
     pub(super) fn forget_link_history(&mut self) {
@@ -269,6 +319,14 @@ impl Editor {
         {
             return Err("Unlink the affected match before splitting, merging, inserting inside it or deleting it.".into());
         }
+        self.validate_rows(at, n, &rows)?;
+        if self.cues[at..at + n] != rows {
+            self.splice(at, n, rows, focus);
+        }
+        Ok(())
+    }
+
+    fn validate_rows(&self, at: usize, n: usize, rows: &[Cue]) -> Result<(), String> {
         if self.cues.len() + rows.len() - n == 0 {
             return Err("Keep at least one subtitle.".into());
         }
@@ -289,9 +347,6 @@ impl Editor {
             > 16 * 1024 * 1024
         {
             return Err("Edited subtitle exceeds 16 MiB.".into());
-        }
-        if self.cues[at..at + n] != rows {
-            self.splice(at, n, rows, focus);
         }
         Ok(())
     }

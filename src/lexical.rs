@@ -178,8 +178,8 @@ pub(crate) fn normalize(input: &str) -> String {
     }
     out
 }
-type Lexicon = HashMap<String, usize>;
-fn lexicon() -> Lexicon {
+pub(crate) type Lexicon = HashMap<String, usize>;
+pub(crate) fn lexicon() -> Lexicon {
     let mut dict = HashMap::new();
     for (id, row) in include_str!("../browser/lexicon.mjs")
         .split('`')
@@ -201,7 +201,7 @@ fn lexicon() -> Lexicon {
     dict
 }
 
-fn term(word: &str, dict: &Lexicon) -> Option<usize> {
+pub(crate) fn term(word: &str, dict: &Lexicon) -> Option<usize> {
     let valid = |id: &usize| (*id != usize::MAX).then_some(*id);
     if let Some(id) = dict.get(word) {
         return valid(id);

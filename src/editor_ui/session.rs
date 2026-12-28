@@ -87,6 +87,7 @@ pub(super) struct Proposal {
     pub timing: bool,
     pub speaker_styles: bool,
     pub retained: Option<Vec<usize>>,
+    pub offline: Option<super::offline::Review>,
 }
 
 impl Proposal {
@@ -111,6 +112,7 @@ impl Proposal {
             timing: false,
             speaker_styles: false,
             retained: None,
+            offline: None,
         })
     }
 }
@@ -237,6 +239,7 @@ impl Editor {
             .map(|g| super::links::Link {
                 main: g.other.clone(),
                 other: g.main.clone(),
+                before: None,
             })
             .collect();
         self.grid.matching = old.grid.matching;
@@ -345,6 +348,12 @@ impl Editor {
         if !manual && reference.is_none() {
             return Err("Open a timing reference first.".into());
         }
+        let metadata = reference.as_ref().filter(|_| !manual).map(|r| {
+            (
+                self.metadata(true, 0..source.len()),
+                self.metadata(false, 0..r.len()),
+            )
+        });
         let dialogue = if !manual
             && self.sdh.open
             && self.sdh.dialogue_sync
@@ -398,19 +407,48 @@ impl Editor {
                         super::anchored::fit(r, c, groups, ai, ends, mode == "adaptive")
                     }
                 };
-                let (out, summary) = if let Some((a, b)) = dialogue {
-                    super::anchored::dialogue_fit(&source, target, &a, &b, links, fit)?
-                } else {
-                    fit(target, &source, &links)?
+                let Some(metadata) = metadata else {
+                    let (out, summary) = fit(target, &source, &[])?;
+                    let mut proposal = Proposal::new(&source, out, summary)?;
+                    proposal.timing = true;
+                    return Ok(proposal);
                 };
-                if out.len() != source.len()
-                    || out.iter().zip(&source).any(|(a, b)| a.text != b.text)
-                {
-                    return Err("Sync aborted because the dialogue changed.".into());
-                }
-                let mut proposal = Proposal::new(&source, out, summary)?;
-                proposal.timing = true;
-                Ok(proposal)
+                let mut clock = source.clone();
+                super::offline::restore_clock(&mut clock, &links);
+                let fitted = if let Some((a, b)) = dialogue {
+                    super::anchored::dialogue_fit(&clock, target, &a, &b, links.clone(), fit)
+                } else {
+                    fit(target, &clock, &links)
+                };
+                // A short excerpt may have no global rhythm to estimate, yet
+                // still contain excellent local pairs, even a single 1:2.
+                let (out, summary) = match fitted {
+                    Ok(result) => result,
+                    Err(_)
+                        if links.is_empty()
+                            && pins.trim().is_empty()
+                            && !source.is_empty()
+                            && !target.is_empty()
+                            && [source.as_slice(), target].iter().all(|track| {
+                                track.windows(2).all(|p| p[0].start_ms <= p[1].start_ms)
+                                    && track
+                                        .iter()
+                                        .all(|c| c.start_ms < c.end_ms && c.end_ms < 3_600_000_000)
+                            }) =>
+                    {
+                        (
+                            clock,
+                            "Local matches only · no reliable overall timing change".to_owned(),
+                        )
+                    }
+                    Err(e) => return Err(e),
+                };
+                let anchors = if links.is_empty() {
+                    super::translated::confirmed(&source, target, &[], &pins)?
+                } else {
+                    links
+                };
+                super::offline::propose(&source, target, &out, &anchors, metadata, summary)
             })();
             let _ = tx.send(result);
             wake.request_repaint();
@@ -471,7 +509,7 @@ impl Editor {
         Ok(())
     }
     pub(super) fn apply_proposal(&mut self) -> Result<(), String> {
-        let proposal = self
+        let mut proposal = self
             .session
             .proposal
             .take()
@@ -480,8 +518,36 @@ impl Editor {
         if proposal.speaker_styles {
             self.sdh.register_styles();
         }
-        if let Some(kept) = proposal.retained {
+        if let Some(review) = &proposal.offline {
+            if let Err(message) = self.apply_offline(review) {
+                proposal.summary.clone_from(&message);
+                self.session.proposal = Some(proposal);
+                return Err(message);
+            }
+        } else if let Some(kept) = proposal.retained {
             self.apply_filtered(proposal.cues, &kept)?;
+        } else if proposal.timing
+            && self.links.iter().any(|g| g.before.is_some())
+            && proposal.cues.len() == n
+            && proposal
+                .cues
+                .iter()
+                .zip(&self.cues)
+                .all(|(a, b)| a.text == b.text)
+        {
+            // A whole-track timing change, including translation-assisted sync,
+            // consumes the old anchor offsets just like offline matching.
+            let mut links = self.links.clone();
+            for link in &mut links {
+                link.before = None;
+            }
+            self.commit_matches(
+                0..n,
+                proposal.cues,
+                &(0..n).collect::<Vec<_>>(),
+                links,
+                self.selected,
+            )?;
         } else {
             self.replace_range(0, n, proposal.cues, self.selected)?;
         }

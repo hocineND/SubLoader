@@ -4,16 +4,34 @@ For the common Arabic/German case, choose the Arabic subtitles as the **timing r
 
 ## Start with confirmed matches in the editor
 
-[Open the two example tracks](editor-buttons.md#match-lines-in-dual-mode) to try dragging a line or selecting a group. Matching records a relationship. It leaves the timestamps alone until you choose **Apply Sync**.
+[Open the two example tracks](editor-buttons.md#match-lines-in-dual-mode) to try a manual match. Drag between the two cells in either direction or click one on each side in **Match** mode. On release the editable cue takes both timestamps from the locked cue. **Undo** restores the link and timing together. **Unlink match** keeps the timing.
 
-- Equal-size groups take the reference intervals in order. With unequal groups, the editor fits the original speech and pauses proportionally into the full reference span. It keeps all original cue texts.
-- One confirmed pair supplies a delay. Two surrounding matches also determine the local change in speed. The editor can reuse a confirmed phrase where it recurs unambiguously near the predicted time.
-- For gaps where the timing still fits poorly, the editor tries timing patterns and the built-in dictionary. If enabled under **Sync settings**, the local Qwen3 fallback may sample one unresolved gap per preview. Manually matched cues are excluded. Review estimates around scene changes.
-- Linked groups override typed cue pairs in Smart Sync. Numbered pairs become active again after the last group is unlinked. The separate manual speed and delay tool always affects the whole editable track.
+- Hold **Ctrl**, select consecutive cues on both sides and release **Ctrl**. Equal groups take the reference intervals in order. With unequal groups, the editor splits or joins the editable text while preserving word order and punctuation. Each resulting cue takes its own reference interval, including any silence between cues.
+- One confirmed pair supplies a delay. Two surrounding matches can also determine a local change in speed. The editor remembers the pre-match interval for the next sync so an immediate timing edit still helps neighbouring cues.
+- Linked groups override typed pairs. If a group combines speakers, sounds or protected formatting, the editor can keep the link and warn you to adjust the text manually. Export the edited copy to keep new cue boundaries.
+
+## Review offline matches
+
+Drop [intervals.de.srt](samples/intervals.de.srt) and [intervals.ar.srt](samples/intervals.ar.srt) into the editor and choose **Smart Sync**. The first cue takes both Arabic times. The German letter splits into two parts with an 84 ms pause. The Arabic question that follows has no German counterpart. The final two German cues merge. Try **Review** to see a sentence with an uncertain break.
+
+![Review Smart Sync with exact times, a split letter, an unmatched Arabic question and an optional suggestion](images/smart-sync-review.png)
+
+| Label | Result when you choose Apply Sync |
+| --- | --- |
+| Manual | Confirmed matches take priority over automatic proposals. |
+| High confidence | Both timestamps come directly from the reference, even if the overall delay is zero. |
+| Review | The original stays unless you check **Include group**. Hover to read a complete line. If no safe break is available, edit the cues manually. |
+| Unmatched | No text is created on the missing side. Unpaired cues keep independent intervals and can follow the overall timing correction. |
+
+**Apply Sync** changes only the editable track. **Discard** closes this preview without reverting earlier manual changes. **Undo** reverses an applied batch in one step.
+
+The editor compares nearby groups of up to three consecutive cues per track. A dynamic programming pass finds an ordered set of nonoverlapping matches between manual anchors. It weighs timing overlap, duration, punctuation, sentence counts and shared dictionary terms, names and numbers. A second pass looks for word boundaries using the reference durations. Very short clips can use local overlap even when there is too little evidence for a global delay. Ambiguity, competing speakers, inline styling and missing lines can require manual review.
+
+This runs offline by default. Local Qwen3 remains an optional fallback for estimating the overall timing. It is off by default. The separate translation tool is unnecessary for this workflow.
 
 ## Match recurring endings
 
-Keep the track that fits the video selected as **Timing reference**. A German line can start at the correct time and remain visible for a fraction of a second after the Arabic line disappears. That brief extra interval can look like missing dialogue in the comparison. The automatic end correction changes only the other track’s end time. It preserves all text and requires no model.
+Keep the track that fits the video selected as **Timing reference**. A German line can start at the correct time and remain visible for a fraction of a second after the Arabic line disappears. That brief extra interval can look like missing dialogue in the comparison. The recurring-end heuristic below is a separate timing aid for comparison, the extension and the initial timing estimate. The editor also checks each individual matched interval as described above. The heuristic changes only the other track’s end time. It preserves all text and requires no model.
 
 For example, the original German line at 00:20.229 ends at 00:22.147. Its Arabic counterpart ends at 00:21.813. When a nearby pair repeats the same difference, the German line can end 334 ms earlier. [Try both files](acceptance-tests.md#recurring-end-times).
 

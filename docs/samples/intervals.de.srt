@@ -1,0 +1,24 @@
+1
+00:00:07,290 --> 00:00:09,917
+Ist der Brief schon da?
+
+2
+00:00:14,743 --> 00:00:18,956
+Ich freue mich auf Ihre Antwort.
+Mit besten Grüßen, Lena Berger.
+
+3
+00:00:20,332 --> 00:00:24,044
+Ich komme morgen vorbei.
+
+4
+00:00:25,000 --> 00:00:28,200
+Das ist schon lange her.
+
+5
+00:00:30,000 --> 00:00:31,000
+Ja.
+
+6
+00:00:31,200 --> 00:00:33,000
+Danke.

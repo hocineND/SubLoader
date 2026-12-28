@@ -1,5 +1,6 @@
 //! Each exposed editor command has a single owner. Menu variants reuse that
 //! owner, including the compact layout and the keyboard dispatch.
+mod review;
 use super::{format_time, session::Tray, Action, Destination, Editor};
 use crate::{
     icons::{self, Icon},
@@ -711,6 +712,7 @@ impl Editor {
             Tray::Sync | Tray::Manual | Tray::Timing => {
                 if self.session.dual_open && self.reference.is_some() && tray == Tray::Manual {
                     ui.strong("Smart Sync · locked reference");
+                    ui.label("Match start and end times offline. Review proposed splits and merges before applying.");
                     let s = &mut self.session;
                     ui.checkbox(&mut s.cuts, "Allow timing changes after cuts");
                     if self.links.is_empty() {
@@ -724,7 +726,7 @@ impl Editor {
                         });
                         ui.weak("Optional pairs use reference number = editable number.");
                     } else {
-                        ui.weak("Your manual matches take priority over numbered pairs. Matched groups use their reference interval.");
+                        ui.weak("Manual matches take priority over numbered pairs.");
                     }
                     ui.add_enabled_ui(!self.links.is_empty() || s.pins.trim().is_empty(), |ui| {
                         ui.checkbox(
@@ -882,9 +884,19 @@ impl Editor {
             if wait.should_close() {
                 self.session.pending = None;
             }
-        } else if let Some(p) = &self.session.proposal {
+        } else if let Some(p) = &mut self.session.proposal {
             let mut accept = false;
             let response = egui::Modal::new(egui::Id::new("preview-edits")).show(ui.ctx(), |ui| {
+                if let Some(offline) = &mut p.offline {
+                    accept = review::show(
+                        ui,
+                        &p.summary,
+                        &mut offline.rows,
+                        &self.cues,
+                        self.reference.as_ref().map_or(&[], |r| r.1.as_slice()),
+                    );
+                    return;
+                }
                 ui.set_width((ui.ctx().content_rect().width() - 55.).clamp(210., 680.));
                 ui.heading(if p.timing {
                     "Review timing"

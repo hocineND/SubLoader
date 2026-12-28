@@ -434,6 +434,7 @@ mod tests {
         Link {
             main: main.to_vec(),
             other: other.to_vec(),
+            before: None,
         }
     }
     fn starts(track: &[Cue]) -> Vec<u64> {

@@ -13,6 +13,7 @@ mod grid;
 mod handoff;
 mod links;
 mod media;
+mod offline;
 mod sdh;
 mod session;
 mod timeline;

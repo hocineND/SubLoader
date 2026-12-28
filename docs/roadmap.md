@@ -27,13 +27,25 @@ Today, **Merge downloads** remembers up to six recent SRT downloads in the curre
 
 ## 1.0.2 — Automatic bilingual pairing and smarter synchronization
 
-The current merge tool suggests consecutive single-file downloads from the same search and folder. It can already align nearby cue boundaries. Extend that workflow to larger selections and releases with timing differences.
+The draft merge tool can suggest a unique second-language SRT from the same search and folder. It can already align nearby cue boundaries. Extend that workflow to larger selections and releases with timing differences.
 
 - [ ] Match the chosen languages by title and edition. Use the movie year or the series season and episode when available. Handle downloads in any order and files extracted from season packs.
 - [ ] Flag ambiguous matches and conflicting episode numbers. Let the user pick a different pair, swap tracks or leave a file unmatched.
 - [ ] Preview suggested timing corrections, including constant offsets and gradual drift. Keep changes optional and preserve unmatched dialogue and original files.
 
 **Acceptance test.** Shuffle German and Arabic files for two episodes, omit one translation and add a same-title film. Suggest only the complete episode pair. Preview the correction against known timestamps, then compare the export with the source files.
+
+### Semantic Sync — planned extension to bilingual pairing
+
+**Download best pair** should compare the actual dialogue before recommending two subtitle files. Start with timing and sequence in 1.0.2. Evaluate offline semantic matching alongside the language models planned for 1.1.0. No specific model has been selected.
+
+- [ ] Shortlist matching titles, episodes and editions before fetching candidates. Respect provider download limits and tell the user how many downloads the comparison will use.
+- [ ] Compare cues directly with a multilingual model or translate one track temporarily for comparison. Keep both original texts intact. Never send dialogue to an online translation service without consent.
+- [ ] Match consecutive groups in dialogue order. Combine meaning, neighbouring lines, time and duration. Allow one-to-many and many-to-one matches and leave gaps when dialogue is missing.
+- [ ] Estimate offset and drift from strong matches across the beginning, middle and end. Flag abrupt changes for review. Avoid stretching the whole track across a missing scene.
+- [ ] Explain the suggested pair using matched coverage, unresolved passages and timing differences. Let users preview, adjust or reject it. Offer translation of missing lines as a separate opt-in action.
+
+**German–Arabic acceptance test.** Match “Warte hier. Ich hole den Schlüssel.” to two cues, “انتظر هنا.” and “سأحضر المفتاح.”, even with a timing offset. Include repeated “Ja” and “نعم” in different scenes, a missing line and a wrong episode with similar timestamps. The correct pair should rank first. Repeated replies alone must not anchor a shift. Leave the missing line visible and preserve the original Arabic wording in the export.
 
 ## 1.0.3 — More subtitle providers and quality ranking
 

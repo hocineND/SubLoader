@@ -78,6 +78,13 @@ fn median(mut values: Vec<f64>) -> f64 {
 // Compare local rhythm, independently of text, encoding, or a common time origin.
 // Sample over the entire input, capping work even when files have many cues.
 fn fingerprints(reference: &[Cue], source: &[Cue]) -> Result<Vec<Point>, String> {
+    fingerprints_with_rate(reference, source, None)
+}
+fn fingerprints_with_rate(
+    reference: &[Cue],
+    source: &[Cue],
+    expected: Option<f64>,
+) -> Result<Vec<Point>, String> {
     let short="Automatic sync needs at least five cues in each track. Add matching cue numbers or use manual timing.";
     if reference.len() < 5 || source.len() < 5 {
         return Err(short.into());
@@ -103,7 +110,8 @@ fn fingerprints(reference: &[Cue], source: &[Cue]) -> Result<Vec<Point>, String>
         let mut ri = 0;
         for (index, (r, s)) in refs.iter().enumerate() {
             let rate = s / span;
-            if !(0.85..=1.18).contains(&rate) {
+            if !(0.85..=1.18).contains(&rate) || expected.is_some_and(|k| (rate - k).abs() > 0.015)
+            {
                 continue;
             }
             let mut err = 0.;
@@ -500,6 +508,128 @@ pub fn cascade(
     )
 }
 
+/// A release FPS ratio is only a search prior. Ordinary timing/dictionary
+/// evidence wins. The fallback still requires distinct, distributed matches.
+#[allow(clippy::too_many_arguments)]
+pub fn cascade_release(
+    reference: &[Cue],
+    source: &[Cue],
+    mode: &str,
+    pins: &str,
+    factor: &str,
+    offset: &str,
+    ai: bool,
+    match_endings: bool,
+    expected: Option<f64>,
+) -> Result<Correction, String> {
+    let Some(rate) = expected.filter(|k| (0.85..=1.18).contains(k)) else {
+        return cascade(
+            reference,
+            source,
+            mode,
+            pins,
+            factor,
+            offset,
+            ai,
+            match_endings,
+        );
+    };
+    if mode != "auto" || !pins.trim().is_empty() {
+        return cascade(
+            reference,
+            source,
+            mode,
+            pins,
+            factor,
+            offset,
+            ai,
+            match_endings,
+        );
+    }
+    let failure = match cascade(
+        reference,
+        source,
+        mode,
+        pins,
+        factor,
+        offset,
+        false,
+        match_endings,
+    ) {
+        Ok(mut c) => {
+            if (c.factor - rate).abs() <= 0.001 {
+                c.note
+                    .push_str(&format!(" · FPS ratio ×{rate:.7} agrees with timing"));
+            } else {
+                c.note.push_str(&format!(
+                    " · FPS ratio ×{rate:.7} not confirmed; timing evidence used"
+                ));
+            }
+            return Ok(c);
+        }
+        Err(e) => e,
+    };
+    if let Ok(c) = rate_candidate(reference, source, rate, match_endings) {
+        return Ok(c);
+    }
+    if ai {
+        cascade(
+            reference,
+            source,
+            mode,
+            pins,
+            factor,
+            offset,
+            true,
+            match_endings,
+        )
+    } else {
+        Err(failure)
+    }
+}
+
+fn rate_candidate(
+    reference: &[Cue],
+    source: &[Cue],
+    rate: f64,
+    match_endings: bool,
+) -> Result<Correction, String> {
+    validate(reference, source)?;
+    let points = fingerprints_with_rate(reference, source, Some(rate))?;
+    if points.len() < 5 {
+        return Err("Not enough distinct FPS-guided matches".into());
+    }
+    let (line, missed) = fit(&points, "auto", true)?;
+    if (line.k - rate).abs() > 0.001 || points.len() - missed < 5 {
+        return Err("FPS ratio not independently confirmed".into());
+    }
+    let mut pins = Vec::new();
+    let mut last = None;
+    for p in points.iter().filter(|p| line.residual(**p) <= 400.) {
+        let i = source.partition_point(|c| (c.start_ms as f64) < p.x);
+        let j = reference.partition_point(|c| (c.start_ms as f64) < p.y);
+        if last.is_none_or(|(a, b)| i > a && j > b) {
+            pins.push(format!("{}={}", j + 1, i + 1));
+            last = Some((i, j));
+        }
+    }
+    if pins.len() < 5 {
+        return Err("Not enough ordered FPS-guided matches".into());
+    }
+    let mut c = compute(reference, source, "auto", &pins.join(","), "", "", true)?;
+    if (c.factor - rate).abs() > 0.001 {
+        return Err("FPS ratio not independently confirmed".into());
+    }
+    c.note = format!("FPS-guided timing · {} · expected ×{rate:.7}", c.note);
+    if match_endings {
+        let changed = crate::endings::adjust(reference, &mut c.cues);
+        if changed > 0 {
+            c.note
+                .push_str(&format!(" · {changed} recurring end times corrected"));
+        }
+    }
+    Ok(c)
+}
 #[allow(clippy::too_many_arguments)]
 fn route(
     reference: &[Cue],
@@ -1096,5 +1226,79 @@ mod routing_tests {
         let literal = route(&b, &shifted, "auto", "", "", "", true, false, forbidden).unwrap();
         assert_eq!(literal.cues[2].start_ms, b[2].start_ms);
         assert_eq!(literal.cues[2].end_ms, b[2].end_ms + 175);
+    }
+}
+
+#[cfg(test)]
+mod metadata_tests {
+    use super::*;
+    fn tracks() -> (Vec<Cue>, Vec<Cue>) {
+        let mut t = 1000u64;
+        let a = (0..60)
+            .map(|i| {
+                t += 1000 + (i * i * 137 % 3100) as u64;
+                Cue {
+                    start_ms: t,
+                    end_ms: t + 700,
+                    text: format!("Line {i}"),
+                }
+            })
+            .collect::<Vec<_>>();
+        let rate = 25. / 23.976;
+        let b = a
+            .iter()
+            .map(|c| Cue {
+                start_ms: (c.start_ms as f64 * rate + 1100.).round() as u64,
+                end_ms: (c.end_ms as f64 * rate + 1100.).round() as u64,
+                text: c.text.clone(),
+            })
+            .collect();
+        (a, b)
+    }
+    #[test]
+    fn release_hint_cannot_override_verified_rate_or_manual_settings() {
+        let (source, reference) = tracks();
+        let correct = cascade_release(
+            &reference,
+            &source,
+            "auto",
+            "",
+            "1",
+            "0",
+            false,
+            false,
+            Some(25. / 23.976),
+        )
+        .unwrap();
+        assert!((correct.factor - 25. / 23.976).abs() < 0.001);
+        assert!(correct.note.contains("agrees with timing"));
+        let wrong = cascade_release(
+            &reference,
+            &source,
+            "auto",
+            "",
+            "1",
+            "0",
+            false,
+            false,
+            Some(0.96),
+        )
+        .unwrap();
+        assert!((wrong.factor - correct.factor).abs() < 1e-8);
+        assert!(wrong.note.contains("not confirmed"));
+        let manual = cascade_release(
+            &reference,
+            &source,
+            "combined",
+            "",
+            "1",
+            "100",
+            false,
+            false,
+            Some(25. / 23.976),
+        )
+        .unwrap();
+        assert_eq!(manual.cues[0].start_ms, source[0].start_ms + 100);
+        assert!(rate_candidate(&reference, &source, 0.96, false).is_err());
     }
 }

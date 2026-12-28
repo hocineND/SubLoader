@@ -61,6 +61,7 @@ pub(crate) struct Saved {
     folders_open: bool,
     confirm_forget: bool,
     matching: Option<Matching>,
+    properties: Option<crate::metadata::Properties>,
     notice: Feedback,
     // Preserve the originating title and episode even when the edited file is renamed.
     editing: Option<Hint>,
@@ -176,6 +177,7 @@ impl Saved {
         if self.active {
             self.active = false;
             self.matching = None;
+            self.properties = None;
             self.folders_open = false;
         }
     }
@@ -311,6 +313,7 @@ impl Saved {
                 }
             }
             Action::OpenFolder(path) => open_parent(&path)?,
+            Action::Properties(path) => self.properties = Some(crate::inventory::properties(&path)),
             Action::Review(a, b) => self.review(app, a, b)?,
             Action::Search(name, media, year, season, episode) => {
                 let key = Title::key_for(&name, year, media);
@@ -484,6 +487,7 @@ impl Saved {
             }
         }
         if self.matching.is_none()
+            && self.properties.is_none()
             && !self.folders_open
             && self.views.is_detail()
             && !egui::Popup::is_any_open(ui.ctx())
@@ -507,6 +511,30 @@ impl Saved {
         }
         if self.folders_open {
             self.folders(app, ui.ctx());
+        }
+        if let Some(p) = self.properties.as_mut() {
+            let mut changed = false;
+            let response = egui::Modal::new("library-properties".into()).show(ui.ctx(), |ui| {
+                ui.set_width((ui.ctx().content_rect().width() - 60.).clamp(220., 560.));
+                ui.horizontal(|ui| {
+                    ui.heading("Subtitle properties");
+                    if ui.button("Close").clicked() {
+                        ui.close();
+                    }
+                });
+                egui::ScrollArea::vertical()
+                    .max_height((ui.ctx().content_rect().height() - 150.).max(100.))
+                    .show(ui, |ui| {
+                        p.show(ui);
+                        changed = p.correction_form(ui);
+                    });
+            });
+            if response.should_close() {
+                self.properties = None;
+            }
+            if changed {
+                self.invalidate();
+            }
         }
         if let Some(dialog) = self.matching.as_mut() {
             let (assigned, close) = dialog.dialog(ui.ctx(), self.configured);

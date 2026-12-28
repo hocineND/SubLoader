@@ -56,7 +56,11 @@ mod folder_tests{
 }
 pub(crate) fn handle_archive(bytes: &[u8], folder: &std::path::Path, name: &str, extract: bool) -> Result<Saved,String> {
     use std::io::{Cursor,Write};
-    if extract {return extract_subtitles(bytes,folder);}
+    if extract {
+        let mut saved=extract_subtitles(bytes,folder)?;
+        for origin in &mut saved.origins { origin.archive_name=name.chars().take(350).collect(); }
+        return Ok(saved);
+    }
     // Validate the archive structure without decompressing or altering the original bytes.
     zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e|format!("Invalid ZIP archive: {e}"))?;
     let stem=std::path::Path::new(name).file_stem().and_then(|s|s.to_str()).unwrap_or("subtitle");

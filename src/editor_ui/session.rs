@@ -35,6 +35,7 @@ pub(super) enum Tray {
     Sync,
     Clean,
     More,
+    Properties,
     Export,
     Manual,
     Timing,
@@ -260,6 +261,7 @@ impl Editor {
         self.grid = Default::default();
         self.session.dual_open = reference.is_some();
         self.reference = reference;
+        self.properties[1] = None;
         self.session.reference_fragments.clear();
         self.sdh
             .set_other(self.reference.as_ref().map_or(&[], |r| r.1.as_slice()));
@@ -425,6 +427,14 @@ impl Editor {
         } else {
             None
         };
+        let release_hint = if manual {
+            None
+        } else {
+            self.properties[0]
+                .as_ref()
+                .zip(self.properties[1].as_ref())
+                .map(|(a, b)| (a.ratio(b), a.warnings(b)))
+        };
         let s = &mut self.session;
         let mode = if manual {
             "combined"
@@ -452,8 +462,18 @@ impl Editor {
                 let target = reference.as_deref().unwrap_or(&source);
                 let fit = |r: &[Cue], c: &[Cue], groups: &[super::links::Link]| {
                     if groups.is_empty() {
-                        crate::time_fit::cascade(r, c, mode, &pins, &factor, &offset, ai, ends)
-                            .map(|result| (result.cues, result.note))
+                        crate::time_fit::cascade_release(
+                            r,
+                            c,
+                            mode,
+                            &pins,
+                            &factor,
+                            &offset,
+                            ai,
+                            ends,
+                            release_hint.as_ref().and_then(|(rate, _)| *rate),
+                        )
+                        .map(|result| (result.cues, result.note))
                     } else {
                         super::anchored::fit(r, c, groups, ai, ends, mode == "adaptive")
                     }
@@ -499,6 +519,13 @@ impl Editor {
                 } else {
                     links
                 };
+                let mut summary = summary;
+                if let Some((_, warnings)) = &release_hint {
+                    if !warnings.is_empty() {
+                        summary
+                            .push_str(&format!(" · Release differences: {}", warnings.join("; ")));
+                    }
+                }
                 super::offline::propose(&source, target, &out, &anchors, metadata, summary)
             })();
             let _ = tx.send(result);
@@ -615,6 +642,12 @@ impl Editor {
         } else {
             self.replace_range(0, n, proposal.cues, self.selected)?;
         }
+        if proposal.timing {
+            self.sync_history.push(proposal.summary.clone());
+            if self.sync_history.len() > 32 {
+                self.sync_history.remove(0);
+            }
+        }
         self.cue_seek();
         self.session.tray = Tray::Closed;
         Ok(())
@@ -662,6 +695,12 @@ impl Editor {
         }
         crate::tools_ui::save_new(&p, output.as_bytes())
             .map_err(|e| format!("Choose a new file. {e}"))?;
+        if let Err(e) = self.inherit_export(&p, self.session.dual) {
+            return Err(format!(
+                "File exported to {} but metadata could not be saved: {e}",
+                p.display()
+            ));
+        }
         Ok(Some(p))
     }
 }

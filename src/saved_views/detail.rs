@@ -436,6 +436,10 @@ fn file_row(ui: &mut Ui, track: &Track, action: &mut Option<Action>) {
                             });
                     });
                 }
+                if ui.button("Subtitle properties…").clicked() {
+                    *action = Some(Action::Properties(track.path.clone()));
+                    ui.close();
+                }
                 if ui.button("Open folder").clicked() {
                     *action = Some(Action::OpenFolder(track.path.clone()));
                     ui.close();

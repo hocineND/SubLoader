@@ -289,12 +289,25 @@ impl Editor {
         } else {
             self.sdh.other_sdh
         };
-        override_value.unwrap_or_else(|| {
-            self.sdh
-                .track(main)
-                .iter()
-                .any(|a| a.kind() != Kind::Dialogue)
-        })
+        override_value
+            .or_else(|| {
+                self.properties[usize::from(!main)].as_ref().and_then(|p| {
+                    if p.contested("SDH") {
+                        return None;
+                    }
+                    match p.get("SDH") {
+                        Some("Yes") => Some(true),
+                        Some("No") => Some(false),
+                        _ => None,
+                    }
+                })
+            })
+            .unwrap_or_else(|| {
+                self.sdh
+                    .track(main)
+                    .iter()
+                    .any(|a| a.kind() != Kind::Dialogue)
+            })
     }
     pub(super) fn set_sdh_track(&mut self, main: bool, enabled: bool) {
         if main {

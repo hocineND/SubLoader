@@ -56,23 +56,24 @@ impl Editor {
             icons::named(ui, &response, name);
             response.on_hover_text(tip).clicked()
         };
+        let main_tip = self.properties[0]
+            .as_ref()
+            .map(|p| format!("Choose the subtitle to retime\n{}", p.technical()))
+            .unwrap_or("Choose the subtitle to retime".into());
+        let ref_tip = self.properties[1]
+            .as_ref()
+            .map(|p| format!("Choose the locked timing reference\n{}", p.technical()))
+            .unwrap_or("Choose the locked timing reference".into());
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = if small { 3. } else { 6. };
             ui.spacing_mut().button_padding = vec2(if small { 3. } else { 7. }, 3.);
-            if track(
-                ui,
-                &main,
-                "Editable track",
-                "Choose the subtitle to retime",
-                false,
-            ) {
+            if track(ui, &main, "Editable track", &main_tip, false) {
                 *action = Action::Navigate(Destination::Secondary);
             }
             if icons::action(ui, Icon::ArrowSwap, None, "Swap tracks", side, ready).clicked() {
                 *action = Action::Navigate(Destination::Swap);
             }
-            let tip = "Choose the locked timing reference";
-            if track(ui, &reference, "Reference track", tip, true) {
+            if track(ui, &reference, "Reference track", &ref_tip, true) {
                 *action = Action::Navigate(Destination::Reference);
             }
             if !small {
@@ -92,6 +93,20 @@ impl Editor {
                         }
                     }
                 });
+            }
+            if w >= 1000.
+                && self.properties[0].is_some()
+                && icons::action(
+                    ui,
+                    Icon::DocumentText,
+                    None,
+                    "Compare subtitle properties",
+                    side,
+                    true,
+                )
+                .clicked()
+            {
+                self.session.tray = Tray::Properties;
             }
             self.match_control(ui, status, w, ready);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

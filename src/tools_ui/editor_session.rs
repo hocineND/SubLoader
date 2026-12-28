@@ -217,6 +217,9 @@ impl Tools {
         save_new(&path, text.as_bytes()).map_err(|e| {
             format!("Could not save a new copy. Existing files are never overwritten. {e}")
         })?;
+        self.editor
+            .metadata_paths(self.primary.as_deref(), self.editor_reference.as_deref());
+        let metadata_warning = self.editor.inherit_export(&path, false).err();
         self.editor.mark_saved();
         self.primary = Some(path.clone());
         self.encoding = Encoding::Auto;
@@ -224,6 +227,9 @@ impl Tools {
             "Copy saved · {}",
             path.file_name().unwrap_or_default().to_string_lossy()
         );
+        if let Some(e) = metadata_warning {
+            self.status.push_str(&format!(" · Metadata not saved: {e}"));
+        }
         self.saved_copy = Some(path);
         Ok(())
     }
@@ -442,6 +448,8 @@ impl Tools {
     pub(super) fn show_editor(&mut self, ui: &mut egui::Ui, recent: &RecentTracks) {
         self.handle_drop(ui, recent);
         let action = if self.editor.loaded() {
+            self.editor
+                .metadata_paths(self.primary.as_deref(), self.editor_reference.as_deref());
             self.editor
                 .show(ui, self.library_edit, &mut self.status, recent)
         } else {

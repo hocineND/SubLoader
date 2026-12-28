@@ -10,7 +10,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -41,6 +41,7 @@ pub struct Note {
 pub struct Origin {
     pub member: String,
     pub archive_path: String,
+    pub archive_name: String,
     pub note: Note,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -59,6 +60,14 @@ struct Entry {
     facts: String,
     size: u64,
     modified: u64,
+    provider_id: String,
+    provider_facts: String,
+    language_evidence: Option<crate::metadata::Evidence>,
+    episode_evidence: Option<crate::metadata::Evidence>,
+    overrides: BTreeMap<String, String>,
+    derived_from: String,
+    timing_reference: String,
+    sync_history: Vec<String>,
 }
 type Store = HashMap<PathBuf, Entry>;
 static LOCK: Mutex<()> = Mutex::new(());
@@ -207,25 +216,42 @@ pub fn provider_fields(v: &serde_json::Value) -> String {
         ("audio_language", "Audio language"),
         ("uploader", "Uploader"),
         ("author", "Author"),
+        ("language", "Language"),
+        ("lang", "Language"),
+        ("language_code", "Language"),
+        ("release", "Release"),
+        ("release_name", "Release"),
+        ("download_count", "Downloads"),
+        ("downloads", "Downloads"),
+        ("ratings", "Rating"),
+        ("rating", "Rating"),
+        ("votes", "Votes"),
+        ("format", "Provider format"),
+        ("video_source", "Video source"),
+        ("resolution", "Resolution"),
+        ("video_codec", "Video codec"),
+        ("audio_codec", "Audio"),
+        ("edition", "Edition"),
+        ("release_group", "Release group"),
     ] {
         let raw = &v[key];
         let value = match raw {
             serde_json::Value::String(s) => clean(s),
             serde_json::Value::Number(n) => n.to_string(),
-            serde_json::Value::Bool(true) => "Yes".to_string(),
+            serde_json::Value::Bool(b) => if *b { "Yes" } else { "No" }.to_string(),
             serde_json::Value::Object(_) if key == "uploader" => {
                 clean(raw["name"].as_str().unwrap_or_default())
             }
             _ => continue,
         };
-        if value.trim().is_empty() || value == "0" || value.contains(['\n', '\r']) {
+        if value.trim().is_empty() || value.contains(['\n', '\r']) {
             continue;
         }
         details.push_str(&format!("\n{label} · {value}"));
     }
     details
 }
-fn member_language(name: &str) -> Option<&'static str> {
+pub(crate) fn member_language(name: &str) -> Option<&'static str> {
     let p = Path::new(name);
     if let Some(c) = language::file_code(p) {
         return Some(c);
@@ -348,7 +374,7 @@ pub fn capture(
     saved: &crate::storage::Saved,
 ) -> Result<(), String> {
     let mut rows = Store::new();
-    if sub.local.is_some() || (saved.origins.is_empty() && saved.tracks.is_empty()) {
+    if sub.local.is_some() || saved.files.is_empty() {
         return Ok(());
     }
     let now = ms(SystemTime::now());
@@ -381,21 +407,24 @@ pub fn capture(
         });
         let mut ctx = context.clone();
         let mut lang = sub.language.clone();
+        let mut language_evidence = crate::metadata::Evidence::Provider;
+        let mut episode_evidence = crate::metadata::Evidence::Provider;
         if !origin.member.is_empty() {
-            if let Some(code) = language::code(&origin.note.lang)
-                .filter(|_| saved.files.len() > 1 || lang.is_empty())
-                .or_else(|| {
-                    member_language(&origin.member)
-                        .filter(|_| saved.files.len() > 1 || lang.is_empty())
-                })
-            {
-                lang = code.into();
+            if saved.files.len() > 1 || lang.is_empty() {
+                if let Some(code) = language::code(&origin.note.lang) {
+                    lang = code.into();
+                    language_evidence = crate::metadata::Evidence::Archive;
+                } else if let Some(code) = member_language(&origin.member) {
+                    lang = code.into();
+                    language_evidence = crate::metadata::Evidence::Filename;
+                }
             }
             if let Some((s, e)) = ep(&origin.member) {
                 if saved.files.len() > 1 || ctx.episode.is_none() {
                     ctx.season = Some(s);
                     ctx.episode = Some(e);
-                    ctx.series = true
+                    ctx.series = true;
+                    episode_evidence = crate::metadata::Evidence::Filename;
                 }
             } else if let Some((pre, s, e)) = compact(&origin.member) {
                 let pack = siblings
@@ -404,7 +433,8 @@ pub fn capture(
                 if (pack || ctx.season == Some(s)) && (pack || ctx.episode.is_none()) {
                     ctx.season = Some(s);
                     ctx.series = true;
-                    ctx.episode = Some(e)
+                    ctx.episode = Some(e);
+                    episode_evidence = crate::metadata::Evidence::Filename;
                 }
             }
         }
@@ -416,15 +446,292 @@ pub fn capture(
             release: clean(&sub.release_name),
             source: crate::search_ui::Provider::for_subtitle(sub).label().into(),
             archive: format!("{} · {}{}", clean(&sub.name), provider_id, sub.metadata),
+            provider_id: provider_id.clone(),
+            provider_facts: sub.metadata.clone(),
+            language_evidence: Some(language_evidence),
+            episode_evidence: Some(episode_evidence),
             added: now,
             ..Default::default()
         };
-        inspect(&mut record, p);
+        if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
+            record.origin.archive_name = p.file_name().unwrap_or_default().to_string_lossy().into();
+        } else {
+            inspect(&mut record, p);
+        }
         rows.insert(p.clone(), record);
     }
     let _guard = LOCK.lock().map_err(|_| "Index busy")?;
     let mut db = load()?;
     db.extend(rows);
+    store(&db)
+}
+/// The same record is used by Library, Editor and exported copies.
+fn properties_from(p: &Path, r: &Entry) -> crate::metadata::Properties {
+    use crate::metadata::{Evidence::*, Properties};
+    let mut m = Properties::new(p);
+    let name = p.file_name().unwrap_or_default().to_string_lossy();
+    m.infer_name(&name, Filename);
+    m.add(
+        "Format",
+        p.extension()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_uppercase(),
+        Content,
+    );
+    let n = &r.origin.note;
+    let downloaded = !r.archive.is_empty();
+    if !r.origin.member.is_empty() {
+        m.add(
+            "Original member",
+            &r.origin.member,
+            if downloaded { Archive } else { Filename },
+        );
+        m.infer_name(&r.origin.member, Filename);
+    }
+    m.add("ZIP member", &r.origin.archive_path, Archive);
+    m.add("Archive", &n.archive, Archive);
+    m.add("Archive", &r.origin.archive_name, Archive);
+    if downloaded {
+        m.add("Provider", &r.source, Provider);
+        m.add("Provider subtitle ID", &r.provider_id, Provider);
+        m.add(
+            "Download record",
+            r.archive.lines().next().unwrap_or_default(),
+            Provider,
+        );
+        m.pairs(
+            if r.provider_facts.is_empty() {
+                &r.archive
+            } else {
+                &r.provider_facts
+            },
+            Provider,
+        );
+    }
+    if !r.title.is_empty() {
+        let (title, year) = split_year(&r.title);
+        let source = if downloaded { Provider } else { Filename };
+        m.add("Title", title, source);
+        if let Some(y) = year {
+            m.add("Year", y.to_string(), source);
+        }
+        m.add(
+            "Type",
+            if r.ctx.series { "TV series" } else { "Movie" },
+            source,
+        );
+    }
+    if !n.title.is_empty() {
+        let (t, y) = split_year(&n.title);
+        m.add("Title", t, Archive);
+        if let Some(y) = y {
+            m.add("Year", y.to_string(), Archive);
+        }
+    }
+    m.add(
+        "IMDb ID",
+        &r.ctx.imdb,
+        if downloaded { Provider } else { Filename },
+    );
+    m.add("IMDb ID", &n.imdb, Archive);
+    for (field, value) in [("Season", r.ctx.season), ("Episode", r.ctx.episode)] {
+        if let Some(v) = value {
+            m.add(
+                field,
+                v.to_string(),
+                r.episode_evidence
+                    .unwrap_or(if downloaded { Provider } else { Filename }),
+            );
+        }
+    }
+    m.add(
+        "Language",
+        &r.language,
+        r.language_evidence
+            .unwrap_or(if downloaded { Provider } else { Filename }),
+    );
+    m.add(
+        "Language",
+        language::code(&n.lang).unwrap_or(&n.lang),
+        Archive,
+    );
+    m.add(
+        "Release",
+        &r.release,
+        if downloaded { Provider } else { Filename },
+    );
+    m.add("Release", &n.release, Archive);
+    m.infer_name(&r.release, Filename);
+    m.infer_name(&n.release, Filename);
+    m.pairs(&n.info.join("\n"), Archive);
+    if let Some(v) = r
+        .facts
+        .split("Likely language · ")
+        .nth(1)
+        .and_then(|v| v.get(..2))
+    {
+        m.add("Language", v, Content);
+    }
+    m.add("Content analysis", &r.facts, Content);
+    m.add("SHA-256", &r.hash, Content);
+    m.add("Derived from", &r.derived_from, Content);
+    m.add("Timing reference", &r.timing_reference, Content);
+    for v in &r.sync_history {
+        m.add("Applied sync", v, Content);
+    }
+    if !r.derived_from.is_empty() && !r.sync_history.is_empty() {
+        m.source_clock_only();
+    }
+    m.apply_overrides(&r.overrides);
+    m
+}
+fn prepare_record(p: &Path, mut r: Entry) -> Entry {
+    if crate::extension_registry::ordinary(p, false).is_ok() {
+        inspect(&mut r, p);
+    }
+    if r.origin.note.file.is_empty() {
+        let mut notes = Vec::new();
+        if let Some(dir) = p.parent() {
+            if let Ok(entries) = fs::read_dir(dir) {
+                for f in entries
+                    .take(256)
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("nfo")))
+                {
+                    if crate::extension_registry::ordinary(&f, false).is_ok() {
+                        if let Some(bytes) = read(&f, 65536) {
+                            notes.push(note(&String::from_utf8_lossy(&bytes)));
+                        }
+                    }
+                }
+            }
+        }
+        let name = p.file_name().unwrap_or_default().to_string_lossy();
+        if let Some(n) = matching_note(&notes, &name) {
+            r.origin.note = n;
+        }
+    }
+    r
+}
+pub fn properties(p: &Path) -> crate::metadata::Properties {
+    // When the index cannot be read, still display local guesses; don't replace a damaged index.
+    let Ok(_guard) = LOCK.lock() else {
+        return properties_from(p, &prepare_record(p, Entry::default()));
+    };
+    let Ok(mut db) = load() else {
+        return properties_from(p, &prepare_record(p, Entry::default()));
+    };
+    let existing = db.get(p).cloned().unwrap_or_default();
+    let mut r = prepare_record(p, existing.clone());
+    if !r.hash.is_empty() && (existing.hash != r.hash || existing.added == 0) {
+        if r.added == 0 {
+            r.added = ms(SystemTime::now());
+        }
+        db.insert(p.into(), r.clone());
+        // A read-only view can function in a read-only configuration directory.
+        let _ = store(&db);
+    }
+    properties_from(p, &r)
+}
+pub fn correct(p: &Path, mut values: BTreeMap<String, String>) -> Result<(), String> {
+    use crate::metadata::EDITABLE;
+    crate::extension_registry::ordinary(p, false)?;
+    for (k, v) in &mut values {
+        *v = v.trim().to_owned();
+        if !EDITABLE.contains(&k.as_str()) || v.len() > 350 || v.chars().any(char::is_control) {
+            return Err(format!("Invalid {k}"));
+        }
+        if k == "FPS"
+            && !v
+                .parse::<f64>()
+                .is_ok_and(|f| f.is_finite() && (10. ..=120.).contains(&f))
+        {
+            return Err("FPS must be 10–120.".into());
+        }
+        if k == "Language" && v != "Bilingual" {
+            *v = language::code(v)
+                .ok_or("Use a supported language code or name.")?
+                .into();
+        }
+        if k == "Type" && !matches!(v.as_str(), "Movie" | "TV series") {
+            return Err("Type must be Movie or TV series.".into());
+        }
+        if matches!(k.as_str(), "Season" | "Episode" | "Year") && v.parse::<u32>().is_err() {
+            return Err(format!("Enter a numeric {k}."));
+        }
+        if matches!(k.as_str(), "SDH" | "Forced") && !matches!(v.as_str(), "Yes" | "No") {
+            return Err(format!("Use Yes or No for {k}."));
+        }
+    }
+    let _guard = LOCK.lock().map_err(|_| "Index busy")?;
+    let mut db = load()?;
+    let mut r = prepare_record(p, db.remove(p).unwrap_or_default());
+    if r.added == 0 {
+        r.added = ms(SystemTime::now());
+    }
+    r.overrides = values;
+    db.insert(p.into(), r);
+    store(&db)
+}
+/// Keep original release provenance on a new file without inheriting its old hash.
+pub fn inherit(
+    source: &Path,
+    dest: &Path,
+    reference: Option<&Path>,
+    sync: &[String],
+    bilingual: bool,
+    language_override: Option<&str>,
+) -> Result<(), String> {
+    if source == dest {
+        return Ok(());
+    }
+    let _guard = LOCK.lock().map_err(|_| "Index busy")?;
+    let mut db = load()?;
+    let mut r = prepare_record(source, db.get(source).cloned().unwrap_or_default());
+    if r.origin.member.is_empty() {
+        r.origin.member = source
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into();
+    }
+    let original_properties = properties_from(source, &r);
+    if r.title.is_empty() {
+        if let Some(title) = original_properties.get("Title") {
+            r.title = original_properties
+                .get("Year")
+                .map_or_else(|| title.to_owned(), |y| format!("{title} ({y})"));
+            r.ctx.series = original_properties.get("Type") == Some("TV series");
+            r.ctx.season = original_properties
+                .get("Season")
+                .and_then(|v| v.parse().ok());
+            r.ctx.episode = original_properties
+                .get("Episode")
+                .and_then(|v| v.parse().ok());
+        }
+    }
+    r.derived_from = source.display().to_string();
+    r.timing_reference = reference.map_or_else(String::new, |p| p.display().to_string());
+    if !sync.is_empty() {
+        r.overrides.remove("FPS");
+    }
+    r.sync_history.extend(sync.iter().cloned());
+    if r.sync_history.len() > 32 {
+        r.sync_history.drain(..r.sync_history.len() - 32);
+    }
+    r.hash.clear();
+    r.modified = 0;
+    r.alias.clear();
+    r.added = ms(SystemTime::now());
+    if bilingual {
+        r.overrides.insert("Language".into(), "Bilingual".into());
+    } else if let Some(lang) = language_override.filter(|v| !v.is_empty()) {
+        r.overrides.insert("Language".into(), lang.into());
+    }
+    inspect(&mut r, dest);
+    db.insert(dest.into(), r);
     store(&db)
 }
 pub struct Index {
@@ -478,7 +785,9 @@ impl Index {
             }
         }
         for (p, r) in self.updates {
-            if db.get(&p).map(|r| r.added) == self.data.get(&p).map(|r| r.added) {
+            if db.get(&p).map(|r| (r.added, &r.overrides, &r.hash))
+                == self.data.get(&p).map(|r| (r.added, &r.overrides, &r.hash))
+            {
                 db.insert(p, r);
             }
         }
@@ -636,7 +945,19 @@ impl Index {
                 .into();
         }
         if r.language.is_empty() {
-            r.language = track.language.clone()
+            r.language = track.language.clone();
+            r.language_evidence = Some(
+                if r.facts
+                    .contains(&format!("Likely language · {}", track.language))
+                    && member_language(&name).is_none()
+                {
+                    crate::metadata::Evidence::Content
+                } else if language::code(&n.lang).is_some() {
+                    crate::metadata::Evidence::Archive
+                } else {
+                    crate::metadata::Evidence::Filename
+                },
+            );
         }
         if !r.source.is_empty() {
             track.source = r.source.clone()
@@ -723,6 +1044,69 @@ impl Index {
         if !r.hash.is_empty() {
             info.push(format!("SHA-256 · {}", r.hash));
         }
+        let properties = properties_from(p, &r);
+        if let Some(v) = r.overrides.get("Title") {
+            t.title = v.clone();
+        }
+        if let Some(v) = r.overrides.get("Type") {
+            t.media = if v == "TV series" {
+                Media::Series
+            } else {
+                Media::Movie
+            };
+        }
+        t.year = r
+            .overrides
+            .get("Year")
+            .and_then(|v| v.parse().ok())
+            .or(t.year);
+        track.season = r
+            .overrides
+            .get("Season")
+            .and_then(|v| v.parse().ok())
+            .or(track.season);
+        track.episode = r
+            .overrides
+            .get("Episode")
+            .and_then(|v| v.parse().ok())
+            .or(track.episode);
+        if let Some(v) = r.overrides.get("Language") {
+            track.language = v.clone();
+        }
+        if let Some(v) = r.overrides.get("Release") {
+            track.release = v.clone();
+        }
+        if properties.get("SDH") == Some("No") {
+            badges.retain(|v| *v != "SDH");
+        }
+        if properties.get("SDH") == Some("Yes") && !badges.contains(&"SDH") {
+            badges.push("SDH");
+        }
+        if properties.get("Forced") == Some("No") {
+            badges.retain(|v| *v != "Forced");
+        }
+        if properties.get("Forced") == Some("Yes") && !badges.contains(&"Forced") {
+            badges.push("Forced");
+        }
+        track.badges = badges.join(" · ");
+        if !r.overrides.is_empty() && !properties.technical().is_empty() {
+            track.details = properties.technical();
+        }
+        info = info
+            .into_iter()
+            .flat_map(|v| {
+                v.lines()
+                    .filter(|l| !l.starts_with("FPS · ") && !l.starts_with("Duration · "))
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        if let Some(fps) = properties.fps() {
+            info.insert(0, format!("FPS · {fps}"));
+        }
+        if let Some(d) = properties.get("Duration") {
+            info.insert(0, format!("Duration · {d}"));
+        }
         track.metadata = info.join("\n");
         let date = if self.persist {
             UNIX_EPOCH + Duration::from_millis(r.added)
@@ -739,6 +1123,54 @@ impl Index {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn properties_merge_zip_provider_filename_and_corrections() {
+        let p = Path::new("renamed.srt");
+        let mut r = Entry {
+            title: "Dune (2021)".into(),
+            release: "Dune.2021.2160p.BluRay.x265.Atmos-GROUP".into(),
+            language: "DE".into(),
+            ctx: Context {
+                imdb: "tt1160419".into(),
+                ..Default::default()
+            },
+            archive: "download.zip · 123".into(),
+            provider_id: "123".into(),
+            provider_facts: provider_fields(
+                &serde_json::json!({"fps":25,"hearing_impaired":false,"rating":8,"tmdb_id":438631}),
+            ),
+            origin: Origin {
+                member: "Dune.2021.25fps.de.srt".into(),
+                archive_name: "download.zip".into(),
+                archive_path: "Dune/de/Dune.2021.25fps.de.srt".into(),
+                note: Note {
+                    info: vec!["FPS · 23.976".into()],
+                    ..Default::default()
+                },
+            },
+            ..Default::default()
+        };
+        let m = properties_from(p, &r);
+        assert_eq!(m.get("Title"), Some("Dune"));
+        assert_eq!(m.get("Provider subtitle ID"), Some("123"));
+        assert_eq!(m.get("TMDb ID"), Some("438631"));
+        assert_eq!(m.get("Archive"), Some("download.zip"));
+        assert_eq!(m.get("SDH"), Some("No"));
+        assert!(m.contested("FPS"));
+        assert!(m.fps().is_none());
+        r.overrides.insert("FPS".into(), "25".into());
+        assert_eq!(properties_from(p, &r).fps(), Some(25.));
+        r.derived_from = "original.srt".into();
+        r.sync_history.push("Applied a timing change".into());
+        r.overrides.remove("FPS");
+        let copy = properties_from(p, &r);
+        assert_eq!(copy.get("Source release FPS"), Some("25"));
+        assert_eq!(copy.fps(), None);
+        // Old JSON index records remain readable.
+        let old: Entry = serde_json::from_str(r#"{"release":"Film","language":"DE"}"#).unwrap();
+        assert_eq!(old.language, "DE");
+        assert!(old.overrides.is_empty());
+    }
     #[test]
     fn zip_associates_notes_by_member_even_after_renaming() {
         use std::io::{Cursor, Write};

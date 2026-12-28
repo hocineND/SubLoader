@@ -513,6 +513,7 @@ impl Editor {
                 Tray::Clean => "Clean subtitles",
                 Tray::Export => "Export a copy",
                 Tray::More => "More tools",
+                Tray::Properties => "Subtitle properties",
                 Tray::Validate => "Validate working copy",
                 Tray::Timing => "Timing",
                 Tray::Manual => "Smart Sync settings",
@@ -634,7 +635,42 @@ impl Editor {
                 ui.weak("Local video and waveform use ffmpeg and ffprobe. Audio playback uses ffplay. You can edit and play captions without media.");
             }
             Tray::Validate => {}
+            Tray::Properties => {
+                if let (Some(a), Some(b)) = (&self.properties[0], &self.properties[1]) {
+                    ui.strong("Release comparison");
+                    let warnings = a.warnings(b);
+                    if warnings.is_empty() {
+                        ui.weak("No known release conflict; timing still needs verification.");
+                    }
+                    for warning in warnings {
+                        ui.colored_label(ui.visuals().warn_fg_color, warning);
+                    }
+                    ui.separator();
+                }
+                for (i, p) in self.properties.iter_mut().enumerate() {
+                    if let Some(p) = p {
+                        ui.push_id(i, |ui| {
+                            ui.heading(if i == 0 {
+                                "Editable track"
+                            } else {
+                                "Locked reference"
+                            });
+                            if !p.technical().is_empty() {
+                                ui.label(p.technical());
+                            }
+                            p.show(ui);
+                            if p.correction_form(ui) {
+                                *status = "Metadata corrections saved".into();
+                            }
+                        });
+                        ui.separator();
+                    }
+                }
+            }
             Tray::More => {
+                if ui.button("Subtitle properties…").clicked() {
+                    self.session.tray = Tray::Properties;
+                }
                 ui.horizontal_wrapped(|ui| {
                     for cmd in SECONDARY {
                         let enabled = cmd != Merge || self.selected + 1 < self.cues.len();

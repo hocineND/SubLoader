@@ -18,6 +18,7 @@ pub(crate) enum Action {
     Refresh,
     ManageFolders,
     OpenFolder(PathBuf),
+    Properties(PathBuf),
     Edit(PathBuf),
     Resume,
     Review(PathBuf, PathBuf),

@@ -29,6 +29,8 @@ pub(crate) struct Editor {
     title: String,
     language: String,
     release: String,
+    properties: [Option<crate::metadata::Properties>; 2],
+    sync_history: Vec<String>,
     cues: Vec<Cue>,
     baseline: Vec<Cue>,
     reference: Option<(String, Vec<Cue>)>,
@@ -128,6 +130,63 @@ impl Editor {
         Ok(editor)
     }
 
+    pub(crate) fn metadata_paths(
+        &mut self,
+        a: Option<&std::path::Path>,
+        b: Option<&std::path::Path>,
+    ) {
+        let mut changed = false;
+        for (slot, path) in self.properties.iter_mut().zip([a, b]) {
+            if slot.as_ref().map(|p| p.path.as_path()) != path {
+                *slot = path.map(crate::inventory::properties);
+                changed = true;
+            }
+        }
+        // Only use inferred language when the user has not already chosen one.
+        if self.language.is_empty()
+            || self.properties[0]
+                .as_ref()
+                .and_then(|p| p.origin("Language"))
+                == Some(crate::metadata::Evidence::User)
+        {
+            if let Some(lang) = self.properties[0].as_ref().and_then(|p| p.get("Language")) {
+                self.language = lang.into();
+            }
+        }
+        if let Some((lang, _)) = self.reference.as_mut().filter(|(l, _)| {
+            l.is_empty()
+                || self.properties[1]
+                    .as_ref()
+                    .and_then(|p| p.origin("Language"))
+                    == Some(crate::metadata::Evidence::User)
+        }) {
+            if let Some(code) = self.properties[1].as_ref().and_then(|p| p.get("Language")) {
+                *lang = code.into();
+            }
+        }
+        if changed {
+            self.refresh_alignment();
+        }
+    }
+    pub(crate) fn inherit_export(
+        &self,
+        dest: &std::path::Path,
+        bilingual: bool,
+    ) -> Result<(), String> {
+        let a = self.properties[0].as_ref().map(|p| p.path.as_path());
+        let b = self.properties[1].as_ref().map(|p| p.path.as_path());
+        let Some(source) = a.filter(|p| p.is_file()).or(b.filter(|p| p.is_file())) else {
+            return Ok(());
+        };
+        crate::inventory::inherit(
+            source,
+            dest,
+            b,
+            &self.sync_history,
+            bilingual,
+            Some(&self.language),
+        )
+    }
     pub(crate) fn loaded(&self) -> bool {
         !self.cues.is_empty()
     }

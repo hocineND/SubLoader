@@ -1,86 +1,104 @@
-# SubLoader
+# <img src="assets/app/SubLoader.png" width="40" height="40" alt="" align="absmiddle"> SubLoader
 
 **Lightweight. Native. Local-first.**
 
-A Windows subtitle downloader and toolbox written in Rust, with a Fluent-inspired native interface. Formerly SubHunter-RS.
+A portable Windows subtitle downloader and toolbox written in Rust, with a Fluent-inspired native interface. Formerly SubHunter-RS.
 
-[Releases](https://github.com/hocineND/SubHunter-RS/releases) · [Issues](https://github.com/hocineND/SubHunter-RS/issues)
+[Releases](https://github.com/hocineND/SubLoader/releases) · [Issues](https://github.com/hocineND/SubLoader/issues) · [Windows builds](https://github.com/hocineND/SubLoader/actions)
 
 ## Download
 
-The published prerelease [v0.7.0](https://github.com/hocineND/SubHunter-RS/releases/tag/v0.7.0) retains the previous name. SubLoader v0.8.0 is merged into main; v0.8.1 is under development. test builds are available through GitHub Actions for authorized repository users.
+SubLoader v1.0.0 is the first stable-core release candidate. Feature development is frozen pending acceptance and security review. The published v0.7.0 prerelease retains the former name. Authorized repository users can download current Windows test builds from Actions.
 
-Run the standalone Windows x64 executable directly. No installer, Python, Electron or WebView2 is required. Preferences and credentials are stored per Windows user.
+Two Windows x64 distribution formats are prepared: a standalone portable executable and an optional per-user Inno Setup installer. The installer provides Start menu and optional desktop shortcuts plus standard Windows uninstall support. Uninstall preserves user configuration, credentials, databases, extensions and downloads. No Python, Electron or WebView2 is required by the core application. Publication remains on hold pending resolution of the reported Defender detection and manual acceptance tests. Builds are unsigned; do not bypass operating-system security warnings.
 
 ## Features
 
-| Feature | Availability |
+### Search and download
+
+- SubDL, OpenSubtitles and offline SQLite search.
+- Multiple languages, provider, season and episode filters.
+- Adaptive result rows with optional season/episode grouping and compact density.
+- Season packs, multi-episode releases and unclassified results remain visible.
+- Parallel provider searches, automatic subtitle extraction or archive preservation.
+- Organized download folders and duplicate-safe filenames.
+
+### Subtitle toolbox
+
+| Tool | Purpose |
 | --- | --- |
-| SubDL and OpenSubtitles search and download | Implemented |
-| Language, season, episode and provider filters | Implemented |
-| Offline SQLite library | Implemented |
-| Parallel searches and on-demand download workers | Implemented |
-| Automatic ZIP extraction or archive preservation | Implemented |
-| Automatic title/season/episode folders and duplicate-safe filenames | Implemented |
-| Native vector icons and collapsible navigation | Implemented |
-| System, light and dark themes | Implemented |
-| Compact search with automatic collapse and distinct list/card layouts | v0.8.0 development |
-| Consistent settings cards and toggle switches | v0.8.0 development |
-| SRT timing, bilingual merge, encoding conversion and cue editing | v0.8.0 development |
-| Optional native Mica Alt | Experimental; Windows runtime validation pending |
-| Optional offline translation and extensions | Planned |
+| Timing | Shift subtitle timestamps |
+| Bilingual merge | Pair downloaded or local SRTs, preview timing and export SRT, WebVTT or ASS |
+| Encoding | Convert legacy encodings and UTF-16 to UTF-8 |
+| Editor | Edit individual cues and timestamps |
+| Format conversion | Convert SRT, WebVTT, ASS and SSA dialogue |
+| Cleaning | Trim trailing whitespace, remove exact duplicates, sort cues |
+| Validation | Detect structural errors, overlaps and readability warnings |
+| Synchronization | Estimate offset and linear drift from a same-language SRT reference |
+
+Preview changes and export to a new file without overwriting existing files. Format conversion does not preserve styling, positioning or other advanced metadata. Synchronization does not analyze audio or video. Bulk cue editing is not included.
+
+### Interface
+
+Bundled Microsoft Fluent System Icons, collapsible navigation, responsive controls, progress indicators, System/Light/Dark themes and optional Mica Alt. Mica Alt requires Windows 11 build 22621 or later; a solid background is used when unavailable.
+
+Choose **Settings → Appearance → Control size** for Standard, Touch or Compact controls. Ctrl+1 through Ctrl+6 follow the sidebar order. Ctrl+F focuses the title field on Search. See the [interface and accessibility review](docs/ui-accessibility.md) for the ISO 9241 design references, checks and known limits.
 
 ## Getting started
 
 1. Open Settings → Providers.
-2. Enable online search and add a personal API key from [SubDL](https://subdl.com/panel/api) or [OpenSubtitles](https://www.opensubtitles.com/), or configure an offline library.
-3. Save credentials. Online searches are opt-in.
-4. Choose archive handling and an optional default destination in Settings → Downloads.
-5. Search for a title, select language and optional season/episode, and download a result.
+2. Enable online search and enter your personal API key from [SubDL](https://subdl.com/panel/api) or [OpenSubtitles](https://www.opensubtitles.com/). Alternatively, configure a local library.
+3. Save credentials and choose download preferences.
+4. Choose All, Movies or TV series. Enter a title and select languages. For TV series, you can narrow by season and episode. [Find posters](POSTERS.md) optionally sends your title to Cinemeta and lets you pick an exact online match.
+5. Download the desired release.
 
-Downloads are organized by title and episode, e.g. `Downloads/Westworld S01E02`. ZIP archives can be retained or extracted to supported subtitle files (SRT, ASS, SSA, VTT and SUB). Uncompressed supported provider responses are saved directly.
+For each language and online media type, SubDL requests up to 30 results and OpenSubtitles requests up to five pages. All queries both types. The offline limit is 2,000 results per language. Groups reflect available matches.
 
-## Subtitle toolbox (v0.8.0)
+### From Search to bilingual subtitles
 
-- Shift SRT timestamps forward or backward.
-- Merge two subtitle tracks by timestamp overlap, retaining unmatched cues.
-- Convert UTF-8, UTF-16 LE/BE, Windows-1252, Windows-1256 (Arabic) and Windows-1250 to UTF-8. Unicode BOMs are recognized automatically; legacy encodings require explicit selection.
-- Preview results and edit individual cue text and timestamps, with text filtering, pagination and draft apply/revert.
-- Export to a new file without overwriting existing files.
-
-Input files are limited to 4 MiB, 50,000 cues and 64 KiB per cue. Merge work and merged/edited text are bounded (16 MiB text). Unsaved-edit confirmation protects ordinary closing/discarding; forced termination and automatic recovery are not covered. Insertion, deletion and bulk editing remain planned.
+1. Download your first and second SRT. For ZIP downloads, enable extraction first. Choose **Merge downloads** or open **Tools → Bilingual merge**.
+2. Check both filenames. The picker remembers the last six downloads containing SRTs for this session. Two consecutive single-file downloads in different languages from the same search and folder can be suggested together. For a season pack, select each episode explicitly. **Clear list** forgets recent paths without deleting any files.
+3. Put your timing reference on top. At 150 ms, eligible bottom cue edges snap to nearby overlapping top cue edges. Set the tolerance to zero to keep exact times.
+4. Choose **Generate preview** and check the dialogue. **SRT** and **WebVTT** stack lines. **ASS → Separate top and bottom positions** writes independent events for each language. The preview shows reading order. Playback placement depends on player support.
+5. Save to a new filename. Unmatched text remains available. Arabic previews use a shaping renderer. Editing cursor behavior for mixed-direction text still needs Windows testing.
 
 ## Offline library
 
-Obtain the metadata index `subtitles.db` (see [opensubs-db-search](https://github.com/Lowitle/opensubs-db-search)) and matching archive database `opensubs.db` separately. Select both under Library or Settings → Offline library. Databases are opened read-only; results are limited to 300. Large datasets are not bundled. Index creation from raw TSV is not implemented.
+Use a compatible FTS5 metadata index and a matching SQLite subtitle archive. See [opensubs-db-search](https://github.com/Lowitle/opensubs-db-search) for upstream setup instructions.
 
-## Privacy and performance
+The Library workspace supports manual selection, folder scanning for compatible schemas and direct HTTPS database downloads. Downloads require a trusted SQLite URL and independently obtained SHA-256 checksum. Files are streamed to disk, checked for integrity and compatible schema, and published without overwriting existing files. The destination filesystem must support hard links.
+
+Databases are accessed read-only. Downloads are limited to 256 GiB. Database files are not bundled; a predefined download catalogue, torrent handling and raw TSV index generation are not included.
+
+## Extensions and offline translation
+
+Extensions can be discovered locally or installed from a ZIP file or HTTPS URL with an independently verified SHA-256 checksum. Packages are limited to 256 entries and 2 GiB compressed/expanded.
+
+The Translate workspace supports English → Arabic and German → English → Arabic through a compatible external protocol-v1 worker. One worker process is retained for each subtitle job. Translation is batched, supports cancellation, preserves timestamps and can export bilingual SRT files.
+
+**No neural engine or model package is bundled or distributed with this release.** A compatible trusted external worker is required. Built-in AI runtime and downloadable models are deferred.
+
+Workers run with your user permissions. A separate process is not a security sandbox, and checksum verification alone does not authenticate a publisher. Only install and execute trusted packages. See [extension protocol source](src/extension_protocol.rs) for the interface.
+
+## Privacy and storage
 
 - No telemetry, mandatory account or permanent background service.
-- Online requests occur when online features are enabled and used.
-- Preferences are stored in `%APPDATA%/SubLoader/settings.json`. On first use, existing SubHunter-RS preferences are imported if the new file does not exist. The old file is retained.
-- API keys remain in Windows Credential Manager under the original service identifier for compatibility; no plaintext keys in settings JSON.
-- Temporary workers keep network and subtitle processing off the UI thread.
-- Future heavyweight AI models will be optional downloads and use separate on-demand processes.
+- Online requests are made when online features are used.
+- Preferences: `%APPDATA%/SubLoader/settings.json`.
+- Existing SubHunter-RS preferences are migrated if the new settings file does not exist.
+- API keys are stored in Windows Credential Manager, not plaintext settings.
+- Extensions: `%APPDATA%/SubLoader/extensions/`.
+- In **Settings → About**, select Stable or Development and choose **Check for updates**. When a compatible newer release is available, choose **Download installer** or **Download portable** and pick a local NTFS folder. SubLoader verifies the size and SHA-256 before saving a new file. Installation remains manual. See [update distribution](docs/update-distribution.md) for channel rules and release checks.
 
-## Roadmap
+## Limits and compatibility
 
-| Version | Focus | Status |
-| --- | --- | --- |
-| v0.7.0 | Native interface and download organization | Published under former name |
-| v0.7.1 | Modular architecture, search redesign, development CI | Merged into main |
-| v0.8.0 | Subtitle toolbox, UI consistency, SubLoader rebranding | Merged into main |
-| v0.8.1 | Format conversion, cleaning, validation, synchronization | In development |
-| v0.9.0 | Extensions and offline English/German → Arabic translation | Planned |
-| v1.0.0 | Stability, accessibility, touch UX and performance validation | Planned |
+Subtitle processing inputs are limited to 4 MiB. SRT tools support up to 50,000 cues and 64 KiB per cue, with additional bounded processing and output limits. Translation accepts up to 5,000 cues of 4,096 bytes each. Cancellation is cooperative and may be delayed by blocking network reads. Forced termination can leave partial files.
 
-Media discovery is deferred. The Chrome extension is a separate future project.
+Windows visual behavior, live provider downloads, credential persistence and database/extension integration require manual acceptance testing. OpenSubtitles account login and video hash matching are not included.
 
-Manual update checks are available under Settings → About. Private repository access requires an authorized read token (session only). No automatic installation or download verification is implemented.
+## Build from source
 
-## Build and contribute
-
-Install stable Rust and Windows MSVC build tools.
+Install stable Rust, the Windows MSVC build tools and the Windows SDK. The SDK resource compiler embeds the [multi-size application icon](assets/app/SubLoader.ico) in the executable. The portable app needs no separate icon files.
 
 ```sh
 cargo check --all-targets
@@ -89,28 +107,29 @@ cargo run
 cargo build --release
 ```
 
-The optimized executable is `target/release/subloader.exe`. Development builds run checks and tests; main, manual executable builds and commits containing the test-exe marker also produce Windows artifacts. Keep changes on development branches and merge reviewed changes through pull requests.
+The optimized executable is `target/release/subloader.exe`. [Windows CI](.github/workflows/ci.yml) runs checks and prepares review artifacts. The [release workflow](.github/workflows/release.yml) publishes the approved files from a successful main run after a matching tag is created. The [distribution checklist](docs/update-distribution.md) explains the required review record. To build the installer locally, install [Inno Setup 6](https://jrsoftware.org/isinfo.php), run `cargo build --release`, then run `./installer/build.ps1` in PowerShell. Installer output is placed in `dist/`.
 
-The application separates UI, preferences, provider requests, archive storage, offline SQLite, update checking, temporary workers, subtitle parsing, encoding, editing and operations into focused modules. The extension protocol is a data-only foundation; process discovery, installation and execution are not yet implemented.
+See the [Windows acceptance checklist](docs/windows-acceptance.md) and [v1.0.0 release notes](docs/release-v1.0.0.md).
 
-Live providers, credential persistence, configuration import and Windows visual behavior require manual regression testing. OpenSubtitles account login and video hash matching are not implemented.
+## Roadmap
+
+The [project roadmap](docs/roadmap.md) tracks planned work and acceptance tests. The [UI roadmap](docs/ui-redesign-roadmap.md) covers navigation, accessibility and performance.
+
+| Target | Focus |
+| --- | --- |
+| 1.0.0 | Windows release candidate under feature freeze, pending testing and security review |
+| 1.0.1 | Subtitle download history, cancellation and retry |
+| 1.0.2 | Automatic bilingual pairing and smarter synchronization |
+| 1.0.3 | Additional subtitle providers and quality ranking |
+| 1.1.0 | Offline neural translation and downloadable models |
+| 1.2.0 | Optional browser integration |
+| 1.3.0 | Media discovery and richer metadata |
 
 ## License and credits
 
-GPL-3.0-only. Inspired by [SubHunter](https://github.com/Hyzokaaa/SubHunter) by Hyzokaaa; SubLoader is a native Rust reimplementation, not a complete port. Built with egui/eframe, fluent-egui, reqwest, rusqlite, encoding_rs and other open-source Rust libraries.
+GPL-3.0-only. Inspired by [SubHunter](https://github.com/Hyzokaaa/SubHunter) by Hyzokaaa. SubLoader is a native Rust reimplementation, not a complete port. Built with egui/eframe, fluent-egui, reqwest, rusqlite, encoding_rs and other open-source Rust libraries.
 
-Mica Alt uses the Windows DWM system backdrop API (Windows 11 build 22621+) with solid fallback if the API fails. Enable it under Settings → Appearance. Rendering and compositor behavior require manual Windows testing; the default is solid.
 
-## Advanced tools (v0.8.1 development)
+The Arabic preview uses cosmic-text and the bundled Noto Sans Arabic font. See the [SIL Open Font License](assets/fonts/OFL-NotoSansArabic.txt).
 
-Format conversion supports plain dialogue and timestamps between SRT, WebVTT, ASS and SSA. Styling, positioning, effects, cue identifiers and other metadata are not retained. ASS/SSA export uses a default style and rounds intervals outward to centiseconds. ASS drawing overrides are rejected rather than converted to text. Native Windows tests and real-world format fixtures remain necessary.
-
-SRT cleaning offers optional trailing ASCII whitespace trimming, exact duplicate removal (identical dialogue and timestamps), and stable chronological sorting. It preserves repeated dialogue at different times, tags, accessibility captions and leading indentation. Preview reports the number of modified or removed cues; export renumbers cues and writes a new UTF-8 SRT. Advertisement/credit detection is not implemented.
-
-Read-only SRT validation reports malformed timestamps, nonpositive durations, empty dialogue, invalid or nonsequential numbering, out-of-order cues, exact duplicates, overlaps and heuristic readability warnings (0.5–7 seconds, >20 Unicode characters/second including markup). Blank lines delimit blocks, so malformed separators can affect recovery. Findings include block and line references; up to 2,000 details are displayed, with aggregate counts. No automatic repair. Reference-based synchronization is implemented below.
-
-Reference synchronization (SRT) estimates a global offset and optionally linear drift using unique, normalized, same-language dialogue matches. It requires six consistent anchors, at least 80% agreement within 350 ms, and a 30-second span (two minutes for drift). Drift is limited to ±10% and offset to ±10 minutes. Unreliable estimates or negative adjusted timestamps are rejected. No audio/video decoding, cross-language alignment or scene-dependent correction. The preview reports the estimate and match statistics; export creates a new file without removing cues.
-
-### v0.8.1 stabilization
-
-Regression coverage includes malformed WebVTT headers, literal brackets, ASS position overrides, centisecond rounding, partial synchronization coverage, missing SRT separators and capped diagnostic lists. Synchronization rejects estimates supported only by a small fragment of the source timeline and timestamps outside seven days. Format exports have a conservative 40 MiB allocation budget; SRT-only tools reject other extensions. These are algorithmic limits, not measured process RAM figures. Manual Windows tests and representative media fixtures remain necessary.
+[Microsoft Fluent System Icons](assets/fluent/README.md) are distributed under the [MIT license](assets/fluent/LICENSE.txt).

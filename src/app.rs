@@ -1,90 +1,130 @@
-use crate::{preferences, settings_ui, icons::icon_button, model::Subtitle, workers::Event, theme::{apply_theme,surface,database_picker}};
+use crate::icons::Icon;
+use crate::{preferences, settings_ui, icons::navigation_button, model::Subtitle, workers::{SearchResult,DownloadResult},feedback::Feedback, theme::apply_theme};
 use eframe::egui;
-use std::{sync::mpsc::{self,Receiver},time::Duration};
+use std::{sync::mpsc::{self,Receiver},time::{Duration,Instant}};
 pub(crate) struct App {
+    pub(crate) recent:crate::recent_tracks::RecentTracks,
+    pub(crate) posters:crate::posters::Picker,
     pub(crate) tools:crate::tools_ui::Tools,
+    extensions:crate::extensions_ui::Extensions,
+    translation:crate::translation_ui::Translation,
+    library:crate::library_ui::Library,
     close_confirm:bool,
     pub(crate) mica_active:bool,backdrop_state:Option<(bool,bool)>,
-    pub(crate) search_expanded:bool, pub(crate) search_running:bool, pub(crate) search_provider:crate::search_ui::Provider, pub(crate) result_language:String, pub(crate) result_provider:crate::search_ui::Provider,
-    pub(crate) settings: bool, pub(crate) sidebar_collapsed: bool, pub(crate) compact_results: bool, pub(crate) dark: bool, pub(crate) styled: bool, pub(crate) searched: bool, pub(crate) result_filter: String,
+    pub(crate) media:crate::model::Media, pub(crate) result_media:crate::model::Media,
+    pub(crate) search_generation:u64,pub(crate) search_expanded:bool, pub(crate) search_running:bool, pub(crate) search_provider:crate::search_ui::Provider, pub(crate) result_language:String, pub(crate) result_provider:crate::search_ui::Provider,
+    pub(crate) settings: bool, pub(crate) sidebar_collapsed: bool, pub(crate) result_language_filter:String, pub(crate) dark: bool, pub(crate) styled: bool, pub(crate) searched: bool, pub(crate) result_filter: String,
     pub(crate) prefs: preferences::Preferences, pub(crate) saved_prefs: preferences::Preferences, pub(crate) settings_page: usize, pub(crate) page: usize, pub(crate) saved_key: String, pub(crate) saved_os_key: String,
     pub(crate) index: Option<std::path::PathBuf>, pub(crate) blob: Option<std::path::PathBuf>,
     pub(crate) key: String, pub(crate) os_key: String, pub(crate) title: String, pub(crate) lang: String, pub(crate) season: String, pub(crate) episode: String,
     pub(crate) result_title: String, pub(crate) result_season: String, pub(crate) result_episode: String,
-    pub(crate) update_token:String, pub(crate) update_status:String, pub(crate) update_pending:Option<Receiver<Result<crate::updates::Outcome,String>>>,
-    pub(crate) results: Vec<Subtitle>, pub(crate) pending: Option<Receiver<Event>>, pub(crate) status: String,
+    pub(crate) updater:crate::updates::Updater,
+    pub(crate) results: Vec<Subtitle>,pub(crate) results_view:crate::results_ui::ResultsView, pub(crate) search_pending: Option<Receiver<SearchResult>>,pub(crate) download_pending:Option<Receiver<DownloadResult>>,pub(crate) search_feedback:Feedback,pub(crate) download_feedback:Feedback,pub(crate) credential_feedback:Feedback,preference_feedback:Feedback,prefs_observed:preferences::Preferences,prefs_changed_at:Instant,
 }
 impl Default for App {
     fn default() -> Self {
         let prefs=preferences::load();
         let key=preferences::load_key("SubDL");
         let os_key=preferences::load_key("OpenSubtitles");
-        Self {tools:crate::tools_ui::Tools::default(),close_confirm:false,mica_active:false,backdrop_state:None,search_expanded:true,search_running:false,search_provider:crate::search_ui::Provider::All,result_language:String::new(),result_provider:crate::search_ui::Provider::All,settings:false,sidebar_collapsed:false,compact_results:false,dark:prefs.theme!="Light",styled:false,searched:false,result_filter:String::new(),
+        Self {recent:Default::default(),posters:Default::default(),tools:crate::tools_ui::Tools::default(),extensions:crate::extensions_ui::Extensions::default(),translation:crate::translation_ui::Translation::default(),library:crate::library_ui::Library::default(),close_confirm:false,mica_active:false,backdrop_state:None,media:Default::default(),result_media:Default::default(),search_generation:0,search_expanded:false,search_running:false,search_provider:crate::search_ui::Provider::All,result_language:String::new(),result_provider:crate::search_ui::Provider::All,settings:false,sidebar_collapsed:false,result_language_filter:String::new(),dark:prefs.theme!="Light",styled:false,searched:false,result_filter:String::new(),
             settings_page:0,page:0,saved_key:key.clone(),saved_os_key:os_key.clone(),
-            index:prefs.index.clone(),blob:prefs.blob.clone(),lang:prefs.language.clone(),prefs:prefs.clone(),saved_prefs:prefs,
+            index:prefs.index.clone(),blob:prefs.blob.clone(),lang:crate::search_ui::normalized_languages(&prefs.language),prefs:prefs.clone(),saved_prefs:prefs.clone(),prefs_observed:prefs,prefs_changed_at:Instant::now(),
             key,os_key,title:String::new(),season:String::new(),episode:String::new(),
-            update_token:String::new(),update_status:String::new(),update_pending:None,
-            result_title:String::new(),result_season:String::new(),result_episode:String::new(),results:vec![],pending:None,status:"Ready. Configure a local database or enable online providers.".into()}
+            updater:Default::default(),
+            result_title:String::new(),result_season:String::new(),result_episode:String::new(),results:vec![],results_view:Default::default(),search_pending:None,download_pending:None,search_feedback:Feedback::Idle,download_feedback:Feedback::Idle,credential_feedback:Feedback::Idle,preference_feedback:Feedback::Idle}
     }
 }
 impl App {
-    fn persist(&mut self){
+    fn persist(&mut self,force:bool,ctx:Option<&egui::Context>){
         self.prefs.language=self.lang.clone();self.prefs.index=self.index.clone();self.prefs.blob=self.blob.clone();
-        if self.prefs!=self.saved_prefs {
-            match preferences::save(&self.prefs){Ok(())=>self.saved_prefs=self.prefs.clone(),Err(e)=>self.status=format!("Settings save failed: {e}")}
+        if self.prefs!=self.prefs_observed{
+            self.prefs_observed=self.prefs.clone();self.prefs_changed_at=Instant::now();
+        }
+        if self.prefs!=self.saved_prefs{
+            let delay=Duration::from_millis(500);
+            if force||self.prefs_changed_at.elapsed()>=delay{
+                match preferences::save(&self.prefs){
+                    Ok(())=>{self.saved_prefs=self.prefs.clone();self.preference_feedback=Feedback::Idle;}
+                    Err(e)=>{self.preference_feedback=Feedback::Error(format!("Settings could not be saved: {e}"));self.prefs_changed_at=Instant::now();}
+                }
+            }
+            if self.prefs!=self.saved_prefs{if let Some(ctx)=ctx{ctx.request_repaint_after(delay.saturating_sub(self.prefs_changed_at.elapsed()));}}
         }
     }
     pub(crate) fn persist_keys(&mut self){
         let mut errors=Vec::new();
         if self.key!=self.saved_key {match preferences::save_key("SubDL",self.key.trim()){Ok(())=>self.saved_key=self.key.clone(),Err(e)=>errors.push(e)}}
         if self.os_key!=self.saved_os_key {match preferences::save_key("OpenSubtitles",self.os_key.trim()){Ok(())=>self.saved_os_key=self.os_key.clone(),Err(e)=>errors.push(e)}}
-        self.status=if errors.is_empty(){"Credentials saved locally.".into()}else{format!("Credential save failed: {}",errors.join("; "))};
+        self.credential_feedback=if errors.is_empty(){Feedback::Success("Credentials saved locally.".into())}else{Feedback::Error(format!("Credential save failed: {}",errors.join("; ")))};
     }
 }
 impl eframe::App for App {
     fn clear_color(&self,_:&egui::Visuals)->[f32;4]{if self.mica_active{[0.0,0.0,0.0,0.0]}else if self.dark{[0.10,0.10,0.10,1.0]}else{[0.98,0.98,0.98,1.0]}}
     fn ui(&mut self, root: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx=&root.ctx().clone();
+        self.updater.poll(ctx);
+        if ctx.input(|i|i.viewport().close_requested()) && !self.tools.has_unsaved_edits()
+            && !self.translation.active() && self.updater.defer_exit()
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+        if ctx.input(|i|i.viewport().close_requested())&&self.translation.active(){self.translation.cancel();ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);self.settings=false;self.page=4;}
+        let opening=!self.close_confirm && ctx.input(|i|i.viewport().close_requested()) && self.tools.has_unsaved_edits();
         if ctx.input(|i|i.viewport().close_requested())&&self.tools.has_unsaved_edits(){ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);self.close_confirm=true;}
-        if self.close_confirm{
-            egui::Window::new("Unsaved subtitle edits").collapsible(false).resizable(false).show(ctx,|ui|{
-                ui.label("Your subtitle has unsaved changes.");
-                ui.horizontal(|ui|{
-                    if ui.button("Return to editor").clicked(){self.close_confirm=false;self.settings=false;self.page=3;}
-                    if ui.button("Discard and exit").clicked(){self.tools.discard_edits();self.close_confirm=false;ctx.send_viewport_cmd(egui::ViewportCommand::Close);}
+        if self.close_confirm {
+            let dialog=egui::Modal::new(egui::Id::new("unsaved_edits")).show(ctx,|ui|{
+                ui.set_max_width(340.);
+                ui.heading("Unsaved subtitle edits");
+                ui.label("Closing now will discard your changes.");
+                ui.horizontal_wrapped(|ui|{
+                    let resume=ui.button("Return to editor");
+                    if opening {resume.request_focus();}
+                    if resume.clicked() {ui.close();}
+                    if ui.button("Discard and exit").clicked() {
+                        self.tools.discard_edits();
+                        self.close_confirm=false;
+                        if !self.updater.defer_exit() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                    }
                 });
             });
+            if self.close_confirm && dialog.should_close() {
+                self.close_confirm=false;
+                self.settings=false;
+                self.page=3;
+            }
         }
         let system_dark=ctx.system_theme().map(|t|t==egui::Theme::Dark).unwrap_or(true);
         let desired_dark=match self.prefs.theme.as_str(){"Light"=>false,"Dark"=>true,_=>system_dark};
         if self.dark!=desired_dark{self.dark=desired_dark;self.styled=false;}
         if let Some(rect)=ctx.input(|i|i.viewport().inner_rect){let size=[rect.width(),rect.height()];if size[0]>0.0&&size[1]>0.0{self.prefs.window_size=size;}}
-        self.persist();
-        if let Some(rx) = &self.pending {
-            match rx.try_recv() {
-                Ok(event) => {
-                    self.pending = None;
-                    match event {
-                        Event::Search(Ok((v,w))) => { self.search_running=false; self.search_expanded=v.is_empty(); self.status = format!("{} results. {}", v.len(), w); self.results = v; }
-                        Event::Download(Ok(s)) => self.status = s,
-                        Event::Search(Err(e)) => {self.search_running=false;self.search_expanded=true;self.status=e;}
-                        Event::Download(Err(e)) => self.status = e,
+        self.persist(false,Some(ctx));
+        if let Some(rx)=&self.search_pending{
+            match rx.try_recv(){
+                Ok(result)=>{
+                    self.search_pending=None;self.search_running=false;
+                    match result{
+                        Ok((rows,warning))=>{
+                            
+                            self.search_feedback=if warning.is_empty(){Feedback::Success(format!("{} subtitles found",rows.len()))}else{Feedback::Partial(format!("{} subtitles found. {warning}",rows.len()))};
+                            self.results_view.reset(&rows);self.results=rows;
+                        }
+                        Err(e)=>{self.search_feedback=Feedback::Error(e);}
                     }
                 }
-                Err(mpsc::TryRecvError::Disconnected) => { self.pending = None; if self.search_running {self.search_running=false;self.search_expanded=true;} self.status = "Worker stopped".into(); }
-                Err(mpsc::TryRecvError::Empty) => { ctx.request_repaint_after(Duration::from_millis(100)); }
+                Err(mpsc::TryRecvError::Disconnected)=>{self.search_pending=None;self.search_running=false;self.search_feedback=Feedback::Error("Search worker stopped. Try searching again.".into());}
+                Err(mpsc::TryRecvError::Empty)=>ctx.request_repaint_after(Duration::from_millis(100)),
             }
         }
-        if let Some(rx)=&self.update_pending{
+        if let Some(rx)=&self.download_pending{
             match rx.try_recv(){
-                Ok(result)=>{self.update_pending=None;self.update_status=match result{
-                    Ok(crate::updates::Outcome::Current)=>"You are up to date.".into(),
-                    Ok(crate::updates::Outcome::Available(tag))=>format!("Update available: {tag}. Open releases to download."),
-                    Ok(crate::updates::Outcome::NoCompatibleRelease)=>"No compatible release found for this channel.".into(),
-                    Err(e)=>e,
-                };}
-                Err(mpsc::TryRecvError::Disconnected)=>{self.update_pending=None;self.update_status="Update worker stopped".into();}
-                Err(mpsc::TryRecvError::Empty)=>{ctx.request_repaint_after(Duration::from_millis(100));}
+                Ok(result)=>{self.download_pending=None;self.download_feedback=match result{Ok((generation,language,saved))=>{
+                    self.recent.remember(generation,language,saved.tracks);
+                    Feedback::Success(saved.message)
+                },Err(e)=>Feedback::Error(e)};}
+                Err(mpsc::TryRecvError::Disconnected)=>{self.download_pending=None;self.download_feedback=Feedback::Error("Download worker stopped. Check the destination before retrying.".into());}
+                Err(mpsc::TryRecvError::Empty)=>ctx.request_repaint_after(Duration::from_millis(100)),
             }
         }
         let requested=(self.prefs.mica_alt,self.dark);
@@ -93,44 +133,69 @@ impl eframe::App for App {
             self.backdrop_state=Some(requested);self.styled=false;
         }
         if !self.styled {
-            apply_theme(ctx,self.dark,self.prefs.compact);
+            apply_theme(ctx,self.dark,self.prefs.compact,self.prefs.touch);
             self.styled=true;
         }
         let theme=if self.dark {egui::Theme::Dark} else {egui::Theme::Light};
         root.set_style(ctx.style_of(theme));
-        let busy=self.pending.is_some();
+        let busy=self.search_pending.is_some()||self.download_pending.is_some();
         let providers=usize::from(self.prefs.online&&!self.key.trim().is_empty())+usize::from(self.prefs.online&&!self.os_key.trim().is_empty())+usize::from(self.index.is_some());
-        let sidebar_width=if self.sidebar_collapsed{56.0}else{166.0};
+        let narrow=root.available_width()<640.0;
+        let compact_sidebar=narrow || self.sidebar_collapsed;
+        let sidebar_width=if compact_sidebar{68.0}else{184.0};
         egui::Panel::left("sidebar").resizable(false).default_size(sidebar_width).size_range(sidebar_width..=sidebar_width).frame(egui::Frame::default().fill(if self.mica_active{egui::Color32::TRANSPARENT}else{ctx.style_of(theme).visuals.panel_fill}).inner_margin(egui::Margin::same(10))).show(root,|ui|{
-            if icon_button(ui,"menu",None,false,38.0,"Toggle navigation").clicked(){self.sidebar_collapsed=!self.sidebar_collapsed;}
-            ui.add_space(8.0);
-            for (i,label,icon) in [(0,"Search","search"),(1,"Library","library"),(3,"Tools","tools"),(4,"Translate","globe"),(5,"Extensions","cpu"),(2,"Settings","settings")]{
-                let selected=if self.settings {i==2}else{self.page==i};
-                let label_text=if self.sidebar_collapsed{None}else{Some(label)};
-                if icon_button(ui,icon,label_text,selected,ui.available_width(),label).clicked(){
-                    if self.settings && i!=2 {self.persist_keys();}
-                    self.settings=i==2;if i!=2{self.page=i;}
+            egui::ScrollArea::vertical().id_salt("navigation").auto_shrink([false,false]).show(ui,|ui|{
+                if !narrow {
+                    let tip=if compact_sidebar {"Expand navigation"}else{"Collapse navigation"};
+                    if navigation_button(ui,Icon::Navigation,None,false,ui.available_width().min(48.),tip).clicked(){
+                        self.sidebar_collapsed=!self.sidebar_collapsed;
+                    }
+                    ui.add_space(6.);
                 }
-            }
-            ui.add_space(14.0);ui.separator();
-            if !self.sidebar_collapsed{ui.label(egui::RichText::new(if self.prefs.online {"Local + online"}else{"Local only"}).weak().size(12.0));}
-
+                for (i,label,icon,key,number) in [
+                    (0,"Search",Icon::Search,egui::Key::Num1,1),
+                    (1,"Library",Icon::Library,egui::Key::Num2,2),
+                    (3,"Tools",Icon::Toolbox,egui::Key::Num3,3),
+                    (4,"Translate",Icon::Translate,egui::Key::Num4,4),
+                    (5,"Extensions",Icon::PuzzlePiece,egui::Key::Num5,5),
+                    (2,"Settings",Icon::Settings,egui::Key::Num6,6),
+                ] {
+                    if i==2 {ui.separator();}
+                    let selected=if self.settings {i==2}else{self.page==i};
+                    let text=if compact_sidebar{None}else{Some(label)};
+                    let tip=format!("{label} (Ctrl+{number})");
+                    let response=navigation_button(ui,icon,text,selected,ui.available_width(),&tip);
+                    let shortcut=!self.close_confirm && ui.input_mut(|input|input.consume_key(egui::Modifiers::COMMAND,key));
+                    if shortcut || response.clicked() {
+                        if self.settings && i!=2 {self.persist_keys();}
+                        self.settings=i==2;
+                        if i!=2 {self.page=i;}
+                        if shortcut {response.request_focus();response.scroll_to_me(None);}
+                    }
+                }
+                if !compact_sidebar {
+                    ui.add_space(12.);
+                    ui.weak(if self.prefs.online {"Local + online"}else{"Local only"});
+                }
+            });
         });
-        egui::CentralPanel::default().frame(egui::Frame::default().fill(if self.mica_active{egui::Color32::TRANSPARENT}else{ctx.style_of(theme).visuals.extreme_bg_color}).inner_margin(egui::Margin::same(22))).show(root, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::default().fill(if self.mica_active{egui::Color32::TRANSPARENT}else{ctx.style_of(theme).visuals.extreme_bg_color}).inner_margin(egui::Margin::same(if narrow{12}else{22}))).show(root, |ui| {
+            if !self.prefs.online { self.posters=Default::default(); }
+            self.preference_feedback.show(ui);
+            if (self.page!=0||self.settings)&&!matches!(self.download_feedback,Feedback::Success(_)){self.download_feedback.show(ui);}
             if self.settings {settings_ui::show(self,ui,busy);return;}
             if self.page==3 {
-                self.tools.show(ui);
+                self.tools.show(ui,&self.recent);
                 return;
             }
-            if self.page==4 {crate::coming_soon::translation(ui);return;}
-            if self.page==5 {crate::coming_soon::extensions(ui);return;}
+            if self.page==4 {crate::theme::page_scroll(ui,"translate_page",|ui|self.translation.show(ui));return;}
+            if self.page==5 {crate::theme::page_scroll(ui,"extensions_page",|ui|self.extensions.show(ui));return;}
             if self.page==1 {
-                ui.heading("Local library");
-                surface(ui,|ui|{database_picker(ui,"Search index",&mut self.index);database_picker(ui,"Archive database",&mut self.blob);ui.label("Search your local library from Search. No network required.");});
+                crate::theme::page_scroll(ui,"library_page",|ui|self.library.show(ui,&mut self.index,&mut self.blob,busy));
                 return;
             }
-            crate::search_ui::show(self,ui,busy,providers);
+            crate::search_ui::show(self,ui,providers);
         });
     }
 }
-impl Drop for App {fn drop(&mut self){self.persist();self.persist_keys();}}
+impl Drop for App {fn drop(&mut self){self.persist(true,None);self.persist_keys();}}

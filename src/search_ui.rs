@@ -1,4 +1,6 @@
-use crate::{app::App,workers::{self,SearchJob,DownloadJob},storage::download_folder,icons::icon_button,theme::{surface,language_name}};
+use crate::icons::{self,Icon};
+use crate::model::Media;
+use crate::{app::App,workers::{self,SearchJob,DownloadJob},storage::download_folder,theme::{surface,language_name}};
 use eframe::egui;
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
@@ -9,139 +11,306 @@ impl Provider{
     fn includes(self,p:Self)->bool{self==Self::All||self==p}
     fn available(self,subdl:bool,os:bool,offline:bool)->bool{(self.includes(Self::SubDL)&&subdl)||(self.includes(Self::OpenSubtitles)&&os)||(self.includes(Self::Offline)&&offline)}
 }
-fn number_filter(ui:&mut egui::Ui,id:&str,value:&mut String,max:u32){
-    egui::ComboBox::from_id_salt(id).selected_text(if value.is_empty(){"All"}else{value.as_str()}).width(120.0).show_ui(ui,|ui|{
-        ui.selectable_value(value,String::new(),"All");
-        egui::ScrollArea::vertical().max_height(240.0).show_rows(ui,34.0,(max+1) as usize,|ui,range|{
-            for n in range{let s=n.to_string();ui.selectable_value(value,s.clone(),s);}
-        });
+pub(crate) const LANGUAGES:[(&str,&str);8]=[("DE","German"),("EN","English"),("AR","Arabic"),("FR","French"),("ES","Spanish"),("IT","Italian"),("PT","Portuguese"),("PL","Polish")];
+pub(crate) fn language_codes(value:&str)->Vec<&'static str>{
+    LANGUAGES.iter().filter(|(code,_)|value.split(',').any(|v|v.trim().eq_ignore_ascii_case(code))).map(|(code,_)|*code).collect()
+}
+pub(crate) fn normalized_languages(value:&str)->String{
+    let codes=language_codes(value);if codes.is_empty(){"DE".into()}else{codes.join(",")}
+}
+fn language_summary(value:&str)->String{let codes=language_codes(value);if codes.len()<=2{codes.iter().map(|c|language_name(c)).collect::<Vec<_>>().join(", ")}else{format!("{} languages",codes.len())}}
+fn language_picker(ui:&mut egui::Ui,value:&mut String,width:f32){
+    let picker=egui::ComboBox::from_id_salt("language").selected_text(language_summary(value)).width(width).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show_ui(ui,|ui|{
+        let mut codes=language_codes(value);
+        for (code,name) in LANGUAGES{
+            let mut selected=codes.contains(&code);
+            if ui.add_enabled(selected==false||codes.len()>1,egui::Checkbox::new(&mut selected,name)).changed(){
+                if selected{codes.push(code);}else{codes.retain(|c|*c!=code);}
+                *value=normalized_languages(&codes.join(","));
+            }
+        }
+        ui.label("Select one or more languages.");
     });
+    icons::named(ui,&picker.response,&format!("Languages · {}",language_summary(value)));
+}
+fn valid_number(value:&str,max:u32)->bool{
+    value.is_empty()||(value.bytes().all(|b|b.is_ascii_digit())&&value.parse::<u32>().is_ok_and(|n|n<=max))
+}
+fn number_filter(ui:&mut egui::Ui,id:&str,label:&str,value:&mut String,max:u32,width:f32){
+    let label_response=ui.label(label);
+    let response=ui.add(egui::TextEdit::singleline(value).id_salt(id).hint_text("Any").desired_width(width).char_limit(4));
+    response.labelled_by(label_response.id);
+    if !valid_number(value,max){ui.colored_label(ui.visuals().error_fg_color,format!("Use 0–{max} or leave blank."));}
 }
 fn start_search(app:&mut App,ui:&egui::Ui){
+    if app.posters.browsing() {app.posters=Default::default();}
     let provider=app.search_provider;
+    app.result_media = app.media;
+    if matches!(app.download_feedback, crate::feedback::Feedback::Success(_)) {
+        app.download_feedback = crate::feedback::Feedback::Idle;
+    }
     let job=SearchJob{
+        imdb:app.posters.chosen.as_ref().map(|t|t.imdb.clone()),
+        media:app.media,
         subdl:if app.prefs.online&&provider.includes(Provider::SubDL){app.key.clone()}else{String::new()},
         os:if app.prefs.online&&provider.includes(Provider::OpenSubtitles){app.os_key.clone()}else{String::new()},
         index:if provider.includes(Provider::Offline){app.index.clone()}else{None},
         title:app.title.clone(),language:app.lang.clone(),season:app.season.clone(),episode:app.episode.clone(),
     };
-    app.result_title=job.title.trim().to_owned();app.result_language=job.language.clone();
+    app.result_title=job.title.trim().to_owned();
+    if let Some(t)=&app.posters.chosen {
+        if t.media==Media::Movie && !t.year.is_empty() {
+            app.result_title=format!("{} ({})",app.result_title,t.year);
+        }
+    }
+    app.result_language=job.language.clone();
     app.result_season=job.season.clone();app.result_episode=job.episode.clone();app.result_provider=provider;
-    app.results.clear();app.result_filter.clear();app.searched=true;app.search_running=true;app.status="Searching…".into();
-    let wake=ui.ctx().clone();app.pending=Some(workers::search(job,move||wake.request_repaint()));
+    app.results.clear();app.results_view.reset(&[]);app.search_generation=app.search_generation.wrapping_add(1);app.result_filter.clear();app.result_language_filter.clear();app.searched=true;app.search_running=true;app.search_feedback=crate::feedback::Feedback::Running("Searching subtitle sources…".into());
+    let wake=ui.ctx().clone();app.search_pending=Some(workers::search(job,move||wake.request_repaint()));
 }
-pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,busy:bool,providers:usize){
+pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,providers:usize){
+    let busy=app.search_pending.is_some();
+    let downloading=app.download_pending.is_some();
     let subdl=app.prefs.online&&!app.key.trim().is_empty();
     let os=app.prefs.online&&!app.os_key.trim().is_empty();
     let offline=app.index.is_some();
-    let mut focus_search=false;
-    ui.horizontal(|ui|{
-        ui.heading(egui::RichText::new("Search").size(24.0).strong());
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
-            if icon_button(ui,if app.search_expanded{"chevron-up"}else{"search"},None,false,34.0,if app.search_expanded{"Collapse search"}else{"Expand search"}).clicked(){
-                app.search_expanded=!app.search_expanded;focus_search=app.search_expanded;
-            }
-        });
-    });
-    if app.search_expanded{
-        egui::Frame::default().fill(ui.visuals().panel_fill).stroke(ui.visuals().widgets.noninteractive.bg_stroke).corner_radius(8).inner_margin(egui::Margin::same(8)).show(ui,|ui|{
-            let mut requested=false;
-            ui.add_enabled_ui(!busy,|ui|{
-                ui.horizontal(|ui|{
-                    let width=(ui.available_width()-42.0).max(40.0);
-                    let response=ui.add_sized([width,34.0],egui::TextEdit::singleline(&mut app.title).vertical_align(egui::Align::Center).margin(egui::Margin::symmetric(10,4)).hint_text("Search movies or series…"));
-                    if focus_search{response.request_focus();}
-                    requested=response.lost_focus()&&ui.input(|i|i.key_pressed(egui::Key::Enter));
-                    if app.search_provider.available(subdl,os,offline)&&!app.title.trim().is_empty()&&[&app.season,&app.episode].iter().all(|v|v.is_empty()||v.parse::<u32>().is_ok()){
-                        if icon_button(ui,"search",None,true,34.0,"Search subtitles (Enter)").clicked(){requested=true;}
-                    }else{ui.add_enabled_ui(false,|ui|{icon_button(ui,"search",None,false,34.0,"Enter a title and select an available provider");});}
-                });
-                ui.horizontal_wrapped(|ui|{
-                    ui.label("Language");
-                    egui::ComboBox::from_id_salt("language").selected_text(language_name(&app.lang)).width(120.0).show_ui(ui,|ui|{
-                        for (code,name) in [("DE","German"),("EN","English"),("AR","Arabic"),("FR","French"),("ES","Spanish"),("IT","Italian"),("PT","Portuguese"),("PL","Polish")]{ui.selectable_value(&mut app.lang,code.into(),name);}
-                    });
-                    ui.label("Season");number_filter(ui,"season",&mut app.season,100);
-                    ui.label("Episode");number_filter(ui,"episode",&mut app.episode,1000);
-                    ui.label("Provider");
-                    egui::ComboBox::from_id_salt("search_provider").selected_text(app.search_provider.label()).width(120.0).show_ui(ui,|ui|{
-                        for p in Provider::ALL{ui.add_enabled_ui(p.available(subdl,os,offline),|ui|{ui.selectable_value(&mut app.search_provider,p,p.label());});}
-                    });
-                });
+    let available_height=ui.available_height();
+    let max_height=if app.results.is_empty() || app.posters.browsing() {
+        available_height
+    } else {
+        (available_height-125.0).max(130.0)
+    };
+    egui::ScrollArea::vertical().id_salt("search_controls")
+        .max_height(max_height).auto_shrink([false,true]).show(ui,|ui| {
+    crate::theme::page_heading(ui,"Search");
+    let focus_search=ui.input_mut(|i|i.consume_key(egui::Modifiers::COMMAND,egui::Key::F));
+    let mut requested=false;
+    let available=app.search_provider.available(subdl,os,offline);
+    let valid=valid_number(&app.season,100)&&valid_number(&app.episode,1000);
+    surface(ui,|ui|{
+        ui.add_enabled_ui(!busy,|ui|{
+            ui.horizontal_wrapped(|ui| {
+                for (kind,icon) in [(Media::All,Icon::Grid),(Media::Movie,Icon::MoviesAndTv),(Media::Series,Icon::Tv)] {
+                    if icons::choice(ui,icon,kind.label(),app.media==kind).clicked() && app.media!=kind {
+                        app.media=kind;
+                        app.season.clear();
+                        app.episode.clear();
+                        app.search_expanded = kind == Media::Series;
+                    }
+                }
             });
-            if app.search_running{ui.horizontal(|ui|{ui.spinner();ui.label("Searching providers…");});}
-            if providers==0||!app.search_provider.available(subdl,os,offline){
-                ui.horizontal_wrapped(|ui|{ui.label("No selected provider is available.");if ui.link("Configure providers").clicked(){app.settings_page=2;app.settings=true;}});
+            let hint = match app.media {
+                Media::Movie => "Movie title",
+                Media::Series => "TV series title",
+                Media::All => "Search movies and TV series",
+            };
+            let can_search=available&&valid;
+            let response=if ui.available_width()>=220.0{
+                ui.horizontal(|ui|{
+                    let width=(ui.available_width()-112.0-ui.spacing().item_spacing.x).max(40.0);
+                    let response=ui.add_sized([width,crate::theme::height(ui)],egui::TextEdit::singleline(&mut app.title).hint_text(hint).vertical_align(egui::Align::Center));
+                    if icons::primary(ui,Icon::Search,"Search",can_search&&!app.title.trim().is_empty(),112.).clicked(){requested=true;}
+                    response
+                }).inner
+            }else{
+                let response=crate::theme::text_field(ui,&mut app.title,hint);
+                if icons::primary(ui,Icon::Search,"Search",can_search&&!app.title.trim().is_empty(),0.).clicked(){requested=true;}
+                response
+            };
+            let response = response.on_hover_text(hint);
+            icons::named(ui,&response,hint);
+            if focus_search{response.request_focus();response.scroll_to_me(None);}
+            if response.lost_focus()&&ui.input(|i|i.key_pressed(egui::Key::Enter)){requested=true;}
+            ui.horizontal_wrapped(|ui|{
+                ui.label("Languages");
+                language_picker(ui,&mut app.lang,ui.available_width().min(180.0).max(80.0));
+                let options=ui.add(icons::button(ui,if app.search_expanded{Icon::ChevronUp}else{Icon::Filter},
+                    if app.search_expanded{"Hide options"}else{"Search options"}));
+                ui.ctx().accesskit_node_builder(options.id,|node|node.set_expanded(app.search_expanded));
+                if options.clicked(){app.search_expanded=!app.search_expanded;}
+                if app.prefs.online && app.search_provider!=Provider::Offline {
+                    app.posters.button(ui,&app.title,app.media);
+                }
+            });
+            if app.search_expanded{
+                let width=ui.available_width();
+                let count=if app.media==Media::Series && width>=500.0{3}else{1};
+                let first=if app.media==Media::Series {0} else {2};
+                let cell=if first==2 {width.min(240.0)} else {((width-ui.spacing().item_spacing.x*(count-1) as f32)/count as f32).max(40.0)};
+                for start in (first..3).step_by(count){
+                    ui.horizontal_top(|ui|{
+                        for i in start..(start+count).min(3){
+                            ui.allocate_ui_with_layout(egui::vec2(cell,0.0),egui::Layout::top_down(egui::Align::Min),|ui|{
+                                ui.set_width(cell);
+                                match i{
+                                    0=>number_filter(ui,"season","Season",&mut app.season,100,(cell-16.0).max(30.0)),
+                                    1=>number_filter(ui,"episode","Episode",&mut app.episode,1000,(cell-16.0).max(30.0)),
+                                    _=>{let source=ui.label("Source");egui::ComboBox::from_id_salt("search_provider").selected_text(app.search_provider.label()).width((cell-24.0).max(30.0)).show_ui(ui,|ui|{
+                                        for p in Provider::ALL{ui.add_enabled_ui(p.available(subdl,os,offline),|ui|{ui.selectable_value(&mut app.search_provider,p,p.label());});}
+                                    }).response.labelled_by(source.id);}
+                                }
+                            });
+                        }
+                    });
+                }
             }
-            if requested&&!busy&&app.search_provider.available(subdl,os,offline)&&!app.title.trim().is_empty()&&[&app.season,&app.episode].iter().all(|v|v.is_empty()||v.parse::<u32>().is_ok()){start_search(app,ui);}
+            if !app.season.is_empty() || !app.episode.is_empty() || app.search_provider!=Provider::All { ui.horizontal_wrapped(|ui|{
+                if !app.season.is_empty()&&ui.button(format!("Season {} ×",app.season)).clicked(){app.season.clear();}
+                if !app.episode.is_empty()&&ui.button(format!("Episode {} ×",app.episode)).clicked(){app.episode.clear();}
+                if app.search_provider!=Provider::All&&ui.button(format!("{} ×",app.search_provider.label())).clicked(){app.search_provider=Provider::All;}
+            }); }
         });
-    }
+        if !valid&&!app.search_expanded{ui.colored_label(ui.visuals().error_fg_color,"Check the season or episode in Search options.");}
+        if providers==0||!available{
+            ui.horizontal_wrapped(|ui|{
+                ui.label("No selected source is available.");
+                if ui.link("Configure online sources").clicked(){app.settings_page=2;app.settings=true;}
+                if ui.link("Set up offline library").clicked(){app.settings=false;app.page=1;}
+            });
+         } else if offline && app.media == Media::Movie {
+            ui.weak("Offline movies are inferred from the absence of episode information.");
+        }
+        let catalog_enabled = app.prefs.online && app.search_provider!=Provider::Offline;
+        app.posters.reset_if_changed(&app.title,app.media,catalog_enabled);
+        if catalog_enabled {
+            ui.add_enabled_ui(!busy,|ui|{
+                if let Some(title)=app.posters.show(ui) {
+                    if title.media!=app.media {
+                        app.season.clear();
+                        app.episode.clear();
+                    }
+                    app.title=title.name.clone();
+                    app.media=title.media;
+                    app.search_expanded=title.media==Media::Series;
+                    app.posters.select(title);
+                    app.results.clear();
+                    app.results_view.reset(&[]);
+                    app.search_feedback=crate::feedback::Feedback::Idle;
+                    app.searched=false;
+                    requested=false;
+                }
+            });
+            if let Some((query,kind))=app.posters.take_back() {
+                app.title=query;
+                app.media=kind;
+                app.season.clear();
+                app.episode.clear();
+                app.search_expanded=false;
+                app.results.clear();
+                app.results_view.reset(&[]);
+                app.search_feedback=crate::feedback::Feedback::Idle;
+                app.searched=false;
+                requested=false;
+            }
+        }
+        if requested&&!busy&&app.search_provider.available(subdl,os,offline)&&!app.title.trim().is_empty()&&valid_number(&app.season,100)&&valid_number(&app.episode,1000){start_search(app,ui);}
+    });
+    if app.posters.browsing() {return;}
     if app.searched{
         ui.horizontal_wrapped(|ui|{
             ui.strong(&app.result_title);
-            let mut summary=format!("{} · {}",language_name(&app.result_language),app.result_provider.label());
+            let mut summary=format!("{} · {}",language_summary(&app.result_language),app.result_provider.label());
             if !app.result_season.is_empty(){summary.push_str(&format!(" · S{}",app.result_season));}
             if !app.result_episode.is_empty(){summary.push_str(&format!(" · E{}",app.result_episode));}
-            summary.push_str(&format!(" · {} results",app.results.len()));
+            summary.push_str(&format!(" · {}",app.result_media.label()));
             ui.label(egui::RichText::new(summary).weak().size(12.0));
-            if icon_button(ui,"list",None,app.compact_results,32.0,"Compact results").clicked(){app.compact_results=true;}
-            if icon_button(ui,"cards",None,!app.compact_results,32.0,"Card results").clicked(){app.compact_results=false;}
-            if !app.results.is_empty(){ui.add(egui::TextEdit::singleline(&mut app.result_filter).hint_text("Filter results…").desired_width(125.0));}
+            if !app.results.is_empty() && app.result_media!=Media::Movie {
+                ui.checkbox(&mut app.prefs.group_results,"Group results");
+            }
+            if !app.results.is_empty(){
+                let lang=egui::ComboBox::from_id_salt("result_language").selected_text(if app.result_language_filter.is_empty(){"All languages"}else{language_name(&app.result_language_filter)}).show_ui(ui,|ui|{
+                    ui.selectable_value(&mut app.result_language_filter,String::new(),"All languages");
+                    for code in language_codes(&app.result_language){ui.selectable_value(&mut app.result_language_filter,code.into(),language_name(code));}
+                });
+                icons::named(ui,&lang.response,"Filter by language");
+            }
+            if !app.results.is_empty(){
+                let filter=ui.add(egui::TextEdit::singleline(&mut app.result_filter).hint_text("Filter results…").desired_width(140.0));
+                icons::named(ui,&filter,"Filter subtitle results");
+            }
         });
     }
-    if app.searched&&!app.search_running&&!app.status.is_empty(){ui.label(egui::RichText::new(&app.status).weak().size(12.0));}
-    if busy&&!app.search_running{ui.horizontal(|ui|{ui.spinner();ui.label("Downloading…");});}
+    if app.recent.count()>0 {
+        ui.horizontal_wrapped(|ui|{
+            let label=format!("Merge downloads ({})",app.recent.count());
+            let ready=!downloading && app.tools.can_load_downloads();
+            if ui.add_enabled(ready,icons::button(ui,Icon::Merge,&label))
+                .on_disabled_hover_text("Finish the current operation or save your edits first.")
+                .clicked() && app.tools.load_downloads(&app.recent) {
+                app.page=3;
+            }
+            if ui.button("Clear list").on_hover_text("Forget recent paths. Files stay on disk.").clicked() {
+                app.recent.clear();
+            }
+        });
+    }
+    if !matches!(app.search_feedback,crate::feedback::Feedback::Success(_)) {
+        app.search_feedback.show(ui);
+    }
+    if matches!(app.download_feedback,crate::feedback::Feedback::Success(_)) {
+        ui.horizontal_wrapped(|ui| {
+            if ui.add(icons::button(ui,Icon::Dismiss,"Dismiss")).clicked() {
+                app.download_feedback=crate::feedback::Feedback::Idle;
+            }
+            app.download_feedback.show(ui);
+        });
+    } else {
+        app.download_feedback.show(ui);
+    }
+    if !app.searched && app.posters.chosen.is_some() && available {
+        ui.weak("Choose your languages, then press Search to find subtitles for this title.");
+        return;
+    }
     if app.results.is_empty(){
+        if app.search_running || matches!(app.search_feedback,crate::feedback::Feedback::Error(_)) { return; }
         surface(ui,|ui|{ui.vertical_centered(|ui|{
-            ui.add_space(12.0);
-            if app.search_running{ui.spinner();}
-            ui.heading(if app.search_running{"Searching…"}else if app.searched{"No results to display"}else{"Find your subtitles"});
-            ui.label(egui::RichText::new(if app.searched{"Change your search or provider and try again."}else{"Enter a title and select a language."}).weak());
-            ui.add_space(12.0);
+            ui.add_space(12.);
+            let (title,help)=if !available {
+                ("Connect a subtitle source","Choose a provider or an offline library above to enable Search.")
+            } else if app.searched {
+                ("No subtitles found","Try another title, language or provider.")
+            } else {
+                ("Find your subtitles","Enter a title and select one or more languages.")
+            };
+            ui.heading(title);
+            ui.weak(help);
+            ui.add_space(12.);
         });});
         return;
     }
-            let filter=app.result_filter.to_lowercase();
-            let mut selected=None;
-            egui::ScrollArea::vertical().auto_shrink([false,false]).show(ui,|ui|{
-                for sub in &app.results {
-                    let provider=if sub.offline_id.is_some(){"Offline"}else if sub.os_id.is_some(){"OpenSubtitles"}else{"SubDL"};
-                    let label=if sub.release_name.is_empty(){&sub.name}else{&sub.release_name};
-                    if !filter.is_empty() && !format!("{label} {} {provider}",sub.name).to_lowercase().contains(&filter){continue;}
-                    let ready=!busy&&if sub.offline_id.is_some(){app.blob.is_some()}else{app.prefs.online};
-                    let mut draw=|ui:&mut egui::Ui,card:bool|{
-                        ui.horizontal(|ui|{
-                            let width=(ui.available_width()-44.0).max(40.0);
-                            ui.allocate_ui_with_layout(egui::vec2(width,0.0),egui::Layout::top_down(egui::Align::Min),|ui|{
-                                if card{
-                                    ui.label(egui::RichText::new(label).size(15.0).strong());
-                                    ui.horizontal_wrapped(|ui|{
-                                        ui.label(egui::RichText::new(provider).weak().size(11.0));
-                                        if !sub.name.is_empty()&&sub.name!=*label{ui.label(egui::RichText::new(&sub.name).weak().size(12.0));}
-                                    });
-                                }else{
-                                    ui.horizontal_wrapped(|ui|{
-                                        ui.label(egui::RichText::new(provider).weak().size(11.0));
-                                        ui.label(egui::RichText::new(label).size(13.0));
-                                    });
-                                }
-                            });
-                            ui.add_enabled_ui(ready,|ui|{if icon_button(ui,"download",None,false,34.0,"Download subtitle").clicked(){selected=Some(sub.clone());}});
-                        });
-                    };
-                    if app.compact_results{
-                        draw(ui,false);ui.separator();
-                    }else{surface(ui,|ui|draw(ui,true));ui.add_space(4.0);}
-
-                }
-            });
+    });
+    if app.results.is_empty() || app.posters.browsing() || app.page!=0 {return;}
+    let online=app.prefs.online;let archive=app.blob.is_some();let os_ready=!app.os_key.trim().is_empty();
+    let selected=app.results_view.show(ui,&app.results,&app.result_filter,&app.result_language_filter,app.prefs.group_results && app.result_media!=Media::Movie,app.prefs.compact,&app.result_season,&app.result_episode,|sub|!downloading&&if sub.offline_id.is_some(){archive}else if sub.os_id.is_some(){online&&os_ready}else{online}).map(|i|app.results[i].clone());
             if let Some(sub)=selected{
+                let mut classified=crate::result_tree::classify(&sub);
+                if let (Some((s,e)),Some((original,crate::result_tree::Group::Episode(number)))) =
+                    (crate::result_tree::conflict(&sub),classified.clone()) {
+                    let choice = rfd::MessageDialog::new()
+                        .set_title("Check the episode")
+                        .set_description(format!("The listing says S{original:02}E{number:02}, but the file says S{s:02}E{e:02}. Use the filename for the download folder? Choose No to keep the listing."))
+                        .set_buttons(rfd::MessageButtons::YesNoCancel)
+                        .show();
+                    match choice {
+                        rfd::MessageDialogResult::Yes => classified=Some((s,crate::result_tree::Group::Episode(e))),
+                        rfd::MessageDialogResult::No => (),
+                        _ => return,
+                    }
+                }
                 if let Some(path)=app.prefs.destination.clone().or_else(||rfd::FileDialog::new().pick_folder()){
-                    app.status="Downloading…".into();
+                    app.download_feedback=crate::feedback::Feedback::Running(format!("Downloading {}",if sub.release_name.is_empty(){&sub.name}else{&sub.release_name}));
                     let key=app.os_key.clone();let blob=app.blob.clone();let extract_archives=app.prefs.extract_archives;
-                    let folder=download_folder(&path,&app.result_title,&app.result_season,&app.result_episode);
+                    let season=classified.as_ref().map(|(s,_)|s.to_string()).unwrap_or_else(||app.result_season.clone());
+                    let episode=match classified{Some((_,crate::result_tree::Group::Episode(e)))=>e.to_string(),Some(_)=>String::new(),None=>app.result_episode.clone()};
+                    let folder=download_folder(&path,&app.result_title,&season,&episode);
                     let wake=ui.ctx().clone();
-                    app.pending=Some(workers::save(DownloadJob{subtitle:sub,folder,os_key:key,blob,extract_archives},move||wake.request_repaint()));
+                    app.download_pending=Some(workers::save(DownloadJob{generation:app.search_generation,subtitle:sub,folder,os_key:key,blob,extract_archives},move||wake.request_repaint()));
                 }
             }
+}
+
+#[cfg(test)]mod tests{
+    use super::*;
+    #[test]fn numeric_options(){assert!(valid_number("",100));assert!(valid_number("0",100));assert!(valid_number("100",100));assert!(!valid_number("101",100));assert!(!valid_number("-1",100));assert!(!valid_number("abc",100));}
+    #[test]fn normalize(){assert_eq!(normalized_languages("ar,DE,ar,xx"),"DE,AR");assert_eq!(normalized_languages(""),"DE");}
 }

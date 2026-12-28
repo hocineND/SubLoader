@@ -1,0 +1,73 @@
+name: Publish reviewed release
+on:
+  push:
+    tags: ['v*.*.*', 'dev-*-*']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.event.created && !github.event.deleted
+    runs-on: ubuntu-latest
+    outputs:
+      tag_object: ${{ steps.review.outputs.tag_object }}
+      bundle: ${{ steps.review.outputs.bundle }}
+      prerelease: ${{ steps.review.outputs.prerelease }}
+    steps:
+      # Review records are committed on main after the candidate was built.
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the tag, approval and Windows CI artifact
+        id: review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/distribution.py verify
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo install cargo-audit --locked
+      - name: Run the full release audit against the reviewed lockfile
+        run: cargo audit --file dist/review/Cargo.lock
+      - uses: actions/upload-artifact@v4
+        with:
+          name: approved-${{ github.run_attempt }}
+          path: dist/review/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.verify.outputs.bundle }}
+          path: reviewed
+      - name: Publish the verified bytes once
+        working-directory: reviewed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          TAG_OBJECT: ${{ needs.verify.outputs.tag_object }}
+          PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$TAG_OBJECT"
+          sha256sum --strict --check SHA256SUMS.txt
+          case "$PRERELEASE" in
+            true) flags=(--prerelease --latest=false) ;;
+            false) flags=(--latest) ;;
+            *) exit 1 ;;
+          esac
+          gh release create "$TAG" subloader.exe SubLoader-Setup-x64.exe SHA256SUMS.txt Cargo.lock BUILD.txt \
+            --verify-tag --title "SubLoader $TAG" --notes-file notes.md "${flags[@]}"

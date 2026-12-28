@@ -1,0 +1,56 @@
+# SubLoader roadmap
+
+Version numbers below are planning targets. See [published releases](https://github.com/hocineND/SubLoader/releases) for available downloads.
+
+## 1.0.0 — Windows release candidate
+
+**Feature freeze.** Limit this milestone to fixes, testing and release review. Keep the current feature set and runtime dependencies stable. The draft includes movie and TV search, optional poster lookup, the offline library, subtitle tools, the external translation worker interface, Windows setup and manual update downloads.
+
+Before tagging, complete the [Windows acceptance checklist](windows-acceptance.md) and [accessibility review](ui-accessibility.md). Pay particular attention to these cases.
+
+- Search for a title shared by a film and a TV series. Verify that a film saves without a season suffix and TV episodes keep their season and episode numbers.
+- Preview a German and Arabic pair. Check joined Arabic letters, punctuation and reading order. Play stacked SRT and WebVTT files and separate ASS tracks in compatible players.
+- Verify app icons, keyboard navigation, Narrator and touch controls at different Windows display scales.
+- Exercise the installer, upgrade, uninstall and [manual update download](update-distribution.md) with the reviewed files.
+
+Publication remains on hold pending the [Defender investigation and security review](security-review.md). Record the CI run, source commit, checksums and clearance for the exact portable executable and installer before tagging.
+
+## 1.0.1 — Subtitle download history, cancellation and retry
+
+Today, **Merge downloads** remembers up to six recent SRT downloads in the current session. Extend this into a local history that lets users find saved subtitles and recover interrupted downloads.
+
+- [ ] Show the title, language, provider, status and destination. Let users open the folder or clear history without deleting subtitle files.
+- [ ] Allow cancellation during a subtitle download. Clean up incomplete files and keep completed files intact.
+- [ ] Retry a failed or cancelled download with its original selection. If the source has expired, offer a new search.
+
+**Acceptance test.** Download a German subtitle, interrupt the Arabic download, then retry it. Verify the German file stays unchanged, exactly one complete Arabic file appears and both files can be selected for merging.
+
+## 1.0.2 — Automatic bilingual pairing and smarter synchronization
+
+The current merge tool suggests consecutive single-file downloads from the same search and folder. It can already align nearby cue boundaries. Extend that workflow to larger selections and releases with timing differences.
+
+- [ ] Match the chosen languages by title and edition. Use the movie year or the series season and episode when available. Handle downloads in any order and files extracted from season packs.
+- [ ] Flag ambiguous matches and conflicting episode numbers. Let the user pick a different pair, swap tracks or leave a file unmatched.
+- [ ] Preview suggested timing corrections, including constant offsets and gradual drift. Keep changes optional and preserve unmatched dialogue and original files.
+
+**Acceptance test.** Shuffle German and Arabic files for two episodes, omit one translation and add a same-title film. Suggest only the complete episode pair. Preview the correction against known timestamps, then compare the export with the source files.
+
+## 1.0.3 — More subtitle providers and quality ranking
+
+Expand online coverage beyond SubDL and OpenSubtitles. Keep offline search available independently.
+
+- [ ] Add at least one provider after checking its access terms, credentials and rate limits. Show source-specific failures while retaining results from working providers.
+- [ ] Rank results by available evidence such as title ID, year, episode, language and release match. Explain each recommendation and flag conflicts.
+- [ ] Keep provider and language filters available and allow users to inspect lower-ranked candidates.
+
+**Acceptance test.** Search for a film that shares its title with a series. Simulate one unavailable provider. Verify the matching film ranks above conflicting results, the reason is visible and a working source can still download the subtitle.
+
+## Later milestones
+
+| Target | Planned scope |
+| --- | --- |
+| 1.1.0 | Local neural translation engine and downloadable models |
+| 1.2.0 | Optional browser integration |
+| 1.3.0 | Media discovery and richer metadata |
+
+See the [UI roadmap](ui-redesign-roadmap.md) for interaction details and performance targets.

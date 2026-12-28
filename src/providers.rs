@@ -1,3 +1,4 @@
+use crate::model::Media;
 use crate::{model::Subtitle, offline, storage::handle_archive};
 use reqwest::blocking::Client;
 use serde::Deserialize;
@@ -11,20 +12,21 @@ struct SearchResponse {
 fn client() -> Result<Client, String> {
     Client::builder().timeout(Duration::from_secs(30)).build().map_err(|e| e.to_string())
 }
-fn search(key: &str, title: &str, lang: &str, season: &str, episode: &str) -> Result<Vec<Subtitle>, String> {
+fn search(media:Media, imdb:Option<&str>, key: &str, title: &str, lang: &str, season: &str, episode: &str) -> Result<Vec<Subtitle>, String> {
     let c = client()?;
     let mut q = c.get("https://api.subdl.com/api/v1/subtitles")
-        .query(&[("api_key", key), ("film_name", title), ("languages", lang), ("subs_per_page", "30")]);
-    if !season.is_empty() { q = q.query(&[("season_number", season), ("type", "tv")]); }
+        .query(&[("api_key", key), imdb.map_or(("film_name", title), |id| ("imdb_id",id)), ("languages", lang), ("subs_per_page", "30")]);
+    q = q.query(&[("type", if media==Media::Movie {"movie"} else {"tv"})]);
+    if !season.is_empty() { q = q.query(&[("season_number", season)]); }
     if !episode.is_empty() { q = q.query(&[("episode_number", episode)]); }
     // Avoid exposing the API key in error messages.
     let response = q.send().map_err(|_| "Search request failed".to_owned())?
         .error_for_status().map_err(|e| format!("Search HTTP error: {:?}", e.status()))?
         .json::<SearchResponse>().map_err(|_| "Invalid provider response".to_owned())?;
     if !response.status { return Err("Provider rejected search; check API key and query".into()); }
-    Ok(response.subtitles)
+    Ok(response.subtitles.into_iter().map(|mut sub|{sub.media=media;sub.language=lang.to_ascii_uppercase();sub}).collect())
 }
-pub(crate) fn download(sub: Subtitle, path: std::path::PathBuf, os_key: &str, blob: Option<std::path::PathBuf>, extract_archives: bool) -> Result<String, String> {
+pub(crate) fn download(sub: Subtitle, path: std::path::PathBuf, os_key: &str, blob: Option<std::path::PathBuf>, extract_archives: bool) -> Result<crate::storage::Saved, String> {
     use std::io::Read;
     if let Some(id) = sub.offline_id { return offline::extract(&blob.ok_or("Select the archive database first")?, id, &path, extract_archives); }
     if let Some(id) = sub.os_id { return download_os(os_key, id, &path, extract_archives); }
@@ -42,11 +44,13 @@ pub(crate) fn download(sub: Subtitle, path: std::path::PathBuf, os_key: &str, bl
     handle_archive(&bytes, &path, &sub.name, extract_archives)
 }
 #[derive(Deserialize)]
-struct OsResponse { data: Vec<OsItem> }
+struct OsResponse { data: Vec<OsItem>, #[serde(default)] total_pages: Option<u32> }
 #[derive(Deserialize)]
 struct OsItem { attributes: OsAttributes }
 #[derive(Deserialize)]
-struct OsAttributes { #[serde(default)] release: String, files: Vec<OsFile> }
+struct OsAttributes { #[serde(default)] release: String, files: Vec<OsFile>, #[serde(default)] feature_details:Option<OsFeature> }
+#[derive(Deserialize)]
+struct OsFeature{#[serde(default)] season_number:Option<u32>,#[serde(default)] episode_number:Option<u32>}
 #[derive(Deserialize)]
 struct OsFile { file_id: u64, #[serde(default)] file_name: String }
 #[derive(Deserialize)]
@@ -58,45 +62,114 @@ fn os_client() -> Result<Client, String> {
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(30)).build().map_err(|_| "OpenSubtitles client failed".into())
 }
-fn search_os(key: &str, title: &str, lang: &str, season: &str, episode: &str) -> Result<Vec<Subtitle>, String> {
+fn os_title<'a>(media:Media, imdb:Option<&'a str>, title:&'a str)->(&'static str,&'a str) {
+    match imdb {
+        Some(id) => (if media==Media::Series {"parent_imdb_id"} else {"imdb_id"},id.trim_start_matches("tt")),
+        None => ("query",title),
+    }
+}
+#[test]
+fn series_selection_targets_the_parent() {
+    assert_eq!(os_title(Media::Series,Some("tt1234567"),"Show"),("parent_imdb_id","1234567"));
+    assert_eq!(os_title(Media::Movie,Some("tt1234567"),"Film"),("imdb_id","1234567"));
+    assert_eq!(os_title(Media::Series,None,"Show"),("query","Show"));
+}
+fn search_os(media:Media, imdb:Option<&str>, key: &str, title: &str, lang: &str, season: &str, episode: &str) -> Result<(Vec<Subtitle>,String), String> {
     let c = os_client()?;
     let language = lang.to_ascii_lowercase();
     let mut q = c.get("https://api.opensubtitles.com/api/v1/subtitles")
-        .header("Api-Key", key).query(&[("query", title), ("languages", language.as_str())]);
+        .header("Api-Key", key).query(&[os_title(media,imdb,title), ("languages", language.as_str()), ("type", if media==Media::Movie {"movie"} else {"episode"})]);
     if !season.is_empty() { q = q.query(&[("season_number", season)]); }
     if !episode.is_empty() { q = q.query(&[("episode_number", episode)]); }
-    let response = q.send().map_err(|_| "OpenSubtitles request failed".to_owned())?;
-    if !response.status().is_success() { return Err(format!("OpenSubtitles HTTP {}", response.status())); }
-    let response = response.json::<OsResponse>().map_err(|_| "Invalid OpenSubtitles response".to_owned())?;
-    Ok(response.data.into_iter().flat_map(|item| {
-        let release = item.attributes.release;
-        item.attributes.files.into_iter().map(move |file| Subtitle {
-            release_name: release.clone(), name: file.file_name, url: String::new(), os_id: Some(file.file_id), offline_id: None
-        })
-    }).collect())
+    let mut rows=Vec::new();
+    let mut seen=std::collections::HashSet::new();
+    // Bound network work per language; report partial coverage rather than pretending completeness.
+    for page in 1..=5u32{
+        let request=q.try_clone().ok_or("Cannot clone search request")?.query(&[("page",page)]);
+        let response=match request.send(){
+            Ok(r) if r.status().is_success()=>r,
+            Ok(r)=>return if rows.is_empty(){Err(format!("OpenSubtitles HTTP {}",r.status()))}else{Ok((rows,format!("Stopped at page {page}: HTTP {}",r.status())))},
+            Err(_)=>return if rows.is_empty(){Err("OpenSubtitles request failed".into())}else{Ok((rows,format!("Stopped at page {page}: request failed")))},
+        };
+        use std::io::Read;
+        let mut bytes=Vec::new();
+        if response.take(8*1024*1024+1).read_to_end(&mut bytes).is_err()||bytes.len()>8*1024*1024{
+            return if rows.is_empty(){Err("Invalid or oversized OpenSubtitles response".into())}else{Ok((rows,"Stopped at invalid or oversized page".into()))};
+        }
+        let response:OsResponse=match serde_json::from_slice(&bytes){
+            Ok(r)=>r,
+            Err(_)=>return if rows.is_empty(){Err("Invalid OpenSubtitles response".into())}else{Ok((rows,"Stopped at invalid page".into()))},
+        };
+        let total_pages=response.total_pages;
+        if response.data.is_empty(){return Ok((rows,String::new()));}
+        let before=rows.len();
+        for item in response.data{
+            let release=item.attributes.release;
+            let season=item.attributes.feature_details.as_ref().and_then(|f|f.season_number);
+            let episode=item.attributes.feature_details.as_ref().and_then(|f|f.episode_number);
+            for file in item.attributes.files{
+                if seen.insert(file.file_id){
+                    rows.push(Subtitle{media,release_name:release.clone(),season,episode,language:lang.to_ascii_uppercase(),name:file.file_name,url:String::new(),os_id:Some(file.file_id),offline_id:None});
+                }
+            }
+        }
+        if total_pages.is_some_and(|n|page>=n){return Ok((rows,String::new()));}
+        if before==rows.len(){return Ok((rows,"Provider returned repeated page; coverage may be incomplete".into()));}
+    }
+    Ok((rows,"OpenSubtitles search capped at 5 pages per language; try a more specific title".into()))
 }
-pub(crate) fn search_all(subdl: &str, os: &str, index: Option<std::path::PathBuf>, title: &str, lang: &str, season: &str, episode: &str) -> Result<(Vec<Subtitle>, String), String> {
+
+pub(crate) fn search_all(media:Media, imdb:Option<&str>, subdl: &str, os: &str, index: Option<std::path::PathBuf>, title: &str, lang: &str, season: &str, episode: &str) -> Result<(Vec<Subtitle>, String), String> {
+    let languages=crate::search_ui::language_codes(lang);
+    if languages.is_empty(){return Err("Select at least one language".into());}
     let mut results = Vec::new();
     let mut errors = Vec::new();
     let mut successes = 0;
+    // A provider can return only its first matching title for an untyped query.
+    // Keep requests sequential within each source to limit concurrency.
+    let kinds = match media {
+        Media::All => vec![Media::Movie, Media::Series],
+        kind => vec![kind],
+    };
+    let queries: Vec<_> = kinds.iter().flat_map(|&kind|
+        languages.iter().map(move |&language| (kind, language))
+    ).collect();
+    let (season, episode) = if media == Media::Series { (season, episode) } else { ("", "") };
+    // At most three simultaneous provider workers. Each uses the existing single-language query.
     std::thread::scope(|scope| {
-        let a = scope.spawn(|| if subdl.is_empty() { None } else { Some(search(subdl,title,lang,season,episode)) });
-        let b = scope.spawn(|| if os.is_empty() { None } else { Some(search_os(os,title,lang,season,episode)) });
-        let c = scope.spawn(|| index.as_ref().map(|p| offline::search(p,title,lang,season,episode)));
+        let a = scope.spawn(|| queries.iter().filter(|_|!subdl.is_empty()).map(|&(kind,l)|(l,search(kind,imdb,subdl,title,l,season,episode).map(|r|{let warning=if r.len()>=30{"SubDL result limit reached; try a more specific title".into()}else{String::new()};(r,warning)}))).collect::<Vec<_>>());
+        let b = scope.spawn(|| queries.iter().filter(|_|!os.is_empty()).map(|&(kind,l)|(l,search_os(kind,imdb,os,title,l,season,episode))).collect::<Vec<_>>());
+        let c = scope.spawn(|| languages.iter().filter_map(|l|index.as_ref().map(|p|(*l,offline::search(p,title,l,season,episode).map(|r|{let warning=if r.len()>=2000{"Offline result limit reached; try a more specific title".into()}else{String::new()};(r,warning)})))).collect::<Vec<_>>());
         for (name, outcome) in [("SubDL",a.join()),("OpenSubtitles",b.join()),("Offline",c.join())] {
             match outcome {
-                Ok(Some(Ok(mut rows))) => { successes += 1; results.append(&mut rows); }
-                Ok(Some(Err(e))) => errors.push(format!("{name}: {e}")),
+                Ok(rows)=>for (lang,outcome) in rows{match outcome{
+                    Ok((mut rows,warning))=>{successes+=1;results.append(&mut rows);if !warning.is_empty(){errors.push(format!("{name}/{lang}: {warning}"));}}
+                    Err(e)=>errors.push(format!("{name}/{lang}: {e}")),
+                }},
                 Err(_) => errors.push(format!("{name}: worker failed")),
-                Ok(None) => {}
             }
         }
+    });
+    let mut seen = std::collections::HashSet::new();
+    results.retain(|row| {
+        if row.offline_id.is_some() {
+            // The offline index has no reliable movie type. Keep ambiguous
+            // rows in All and label non-episodic movie candidates in the UI.
+            let episodic = crate::result_tree::classify(row).is_some();
+            return media == Media::All || episodic == (media == Media::Series);
+        }
+        let id = match row.os_id {
+            Some(id) => format!("os:{id}"),
+            None if !row.url.is_empty() => format!("subdl:{}",row.url),
+            None => return true,
+        };
+        seen.insert((row.language.clone(),id))
     });
     let warning = errors.join("; ");
     if successes == 0 { Err(if warning.is_empty() { "No provider configured".into() } else { warning }) }
     else { Ok((results,warning)) }
 }
-fn download_os(key: &str, id: u64, folder: &std::path::Path, extract_archives: bool) -> Result<String, String> {
+fn download_os(key: &str, id: u64, folder: &std::path::Path, extract_archives: bool) -> Result<crate::storage::Saved, String> {
     use std::io::{Read, Write};
     if key.trim().is_empty() { return Err("OpenSubtitles API key required".into()); }
     let c = os_client()?;
@@ -122,7 +195,15 @@ fn download_os(key: &str, id: u64, folder: &std::path::Path, extract_archives: b
     for n in 0..1000 {
         let name = format!("opensubtitles-{id}-{n}.srt");
         match std::fs::OpenOptions::new().write(true).create_new(true).open(folder.join(&name)) {
-            Ok(mut file) => { file.write_all(&data).map_err(|e| e.to_string())?; return Ok(format!("Saved {name}")); }
+            Ok(mut file) => {
+                let path=folder.join(&name);
+                if let Err(e)=file.write_all(&data) {
+                    drop(file);
+                    let _=std::fs::remove_file(&path);
+                    return Err(e.to_string());
+                }
+                return Ok(crate::storage::Saved{message:format!("Saved {name}"),tracks:vec![path]});
+            }
             Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e.to_string()),
         }

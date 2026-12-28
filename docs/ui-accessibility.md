@@ -11,7 +11,7 @@ This draft uses the following ISO 9241 topics as design guidance. This is a revi
 
 ## Navigation
 
-Ctrl+1 through Ctrl+6 open Search, Library, Editor, Translation, Extensions and Settings in that order. Ctrl+7 opens Dual subtitles and Ctrl+8 opens Downloads. Ctrl+F focuses search in Search and Library and toggles **Find in cues** in the [editor](editor-buttons.md). Ctrl+S in the editor opens **Export**. Use Enter to search with a valid title and source. Escape in the unsaved exit dialog returns to the editor.
+Ctrl+1 through Ctrl+6 open Search, Library, Editor, the Translate panel, Extensions and Settings in that order. Ctrl+7 enables Dual in the open editor and Ctrl+8 opens Downloads. Ctrl+F focuses search in Search and Library and toggles **Find in cues** in the [editor](editor-buttons.md). Ctrl+S in the editor opens **Export**. Use Enter to search with a valid title and source. Escape in the unsaved exit dialog returns to the editor.
 
 Choose **Settings → Appearance → Control size**. Standard, Touch and Compact set the base interaction height to 36, 44 and 30 logical points respectively. These are app choices. Actual hit areas vary by control and require testing. An older Compact preference remains in effect until changed.
 

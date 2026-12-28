@@ -499,7 +499,7 @@ fn pair_bar(ui: &mut Ui, first: &Track, second: &Track, action: &mut Option<Acti
                 |ui| {
                     let button = icons::primary(ui, Icon::Merge, "Review pair", true, 126.);
                     let description = format!(
-                        "Review {} · {} and {} in Dual subtitles",
+                        "Review {} · {} and {} in Dual",
                         first.release,
                         language::name(&first.language),
                         language::name(&second.language)

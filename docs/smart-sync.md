@@ -59,9 +59,11 @@ The existing [Match timing editor](browser.md#match-subtitle-timing) also suppor
 
 ## Use it on desktop
 
-**For a working copy**, open the track to correct in the [editor](editor-buttons.md). Choose **Open → Add timing reference…** and select the file that fits the video. Choose **Sync → Auto**, review the changes and select **Apply** to update the working copy. Ctrl+S opens **Export**.
+Open the track to correct in the [editor](editor-buttons.md) and drop the correctly timed subtitle into the same window. Choose **Smart Sync**, review the changes and select **Apply Sync** to update the working copy. Ctrl+S opens **Export**.
 
-**For separate files**, open **Editor → File utilities → Sync** and enable **Sync two tracks · any language**. Choose two SRT files. Mark A or B as the timing reference. Select a method and click **Generate preview**. Choose **Save as SRT** to write a new file. To include both languages, check **Include reference text in SRT** and regenerate the preview. To return to the same-language text matcher, uncheck the two-track option.
+For an independent preview, use **Timing → Advanced timing and SRT export…**. Choose the reference and method, then click **Generate preview**. **Export SRT copy…** writes a new file. The two editor tracks stay unchanged.
+
+To match translated wording, select **Translate**, set the reference language as the target and approve the engine. After translation, choose **Preview translation-based sync**. Only timing changes can be applied to the editable track.
 
 ## Choose a method
 

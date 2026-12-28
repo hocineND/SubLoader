@@ -530,18 +530,19 @@ fn subtitle_detail(app: &mut App, ui: &mut egui::Ui, choices: &[Provider]) {
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
         });
-        let mut label = String::from("Open in Dual subtitles");
+        let mut label = String::from("Open in Dual");
         if let Some(folder) = folder.filter(|_| app.result_media != Media::Movie) {
             label.push_str(&format!(" · {folder}"));
         }
-        let ready = app.downloads.pending.is_empty() && app.dual.can_load_downloads();
+        let ready = app.downloads.pending.is_empty() && app.tools.can_load_downloads();
         if ui
             .add_enabled(ready, icons::button(ui, Icon::Merge, &label).truncate())
             .on_disabled_hover_text("Finish the current operation or save your edits first.")
             .clicked()
-            && app.dual.load_downloads(&app.recent)
         {
-            app.page = 6;
+            match app.tools.open_recent_pair(&app.recent){
+                Ok(())=>app.page=3, Err(e)=>app.download_feedback=Feedback::Error(e),
+            }
         }
     }
 }
@@ -737,11 +738,12 @@ fn download_selection(app: &mut App, ui: &egui::Ui, selection: Selection) {
                 .map(std::slice::from_ref)
                 .or_else(|| app.downloads.files(&key(s)))
             {
-                if app.translation.load_download(path.clone(), &s.language) {
-                    app.page = 4;
+                if app.translation.active() || app.translation.has_preview() {
+                    app.download_feedback=Feedback::Error("Finish the current job or clear the translation preview first.".into());
+                } else if let Err(e)=app.tools.open_for_translation(path.clone(),s.language.clone()) {
+                    app.download_feedback=Feedback::Error(e);
                 } else {
-                    app.download_feedback =
-                        Feedback::Error("Finish the current job or clear the translation preview first.".into());
+                    crate::saved_ui::translate(app);
                 }
             }
             return;

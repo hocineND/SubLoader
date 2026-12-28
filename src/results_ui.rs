@@ -424,7 +424,7 @@ impl ResultsView {
                             }
                             &[a,b]=>{
                                 let valid=crate::downloads::compatible(&subs[a],&subs[b]);
-                                if crate::icons::primary(ui,crate::icons::Icon::Merge,"Dual subtitles",valid&&ready,0.).on_hover_text(format!("{} downloads needed for review",missing.len())).on_disabled_hover_text("Choose two languages for the same movie or episode.").clicked(){selected=Some(Selection::Dual([a,b]));}
+                                if crate::icons::primary(ui,crate::icons::Icon::Merge,"Open in Dual",valid&&ready,0.).on_hover_text(format!("{} downloads needed for review",missing.len())).on_disabled_hover_text("Choose two languages for the same movie or episode.").clicked(){selected=Some(Selection::Dual([a,b]));}
                             }
                             _=>{}
                         }

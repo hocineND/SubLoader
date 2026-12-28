@@ -1,4 +1,4 @@
-//! Dual subtitles keeps its own preview, independent of the single-file tools.
+//! File comparison and export dialog. Independent previews never mutate the open grid.
 use super::{named_encoding_picker, read, save_new, PairRequest, Preview, Tools};
 use crate::{
     dual_subtitles::{Export, Review, Timing, Variant},
@@ -1122,7 +1122,7 @@ impl Tools {
             let wide = ui.available_width() >= 470.;
             let busy = self.pending.is_some();
             ui.horizontal_wrapped(|ui| {
-                theme::page_heading(ui, "Dual subtitles");
+                theme::page_heading(ui, "File comparison");
                 if !busy && wide && self.dual_tab.preview() && self.review.is_some() {
                     ui.add_space((ui.available_size_before_wrap().x - 282.).max(0.));
                     self.export_controls(ui);

@@ -64,7 +64,6 @@ pub(crate) struct Saved {
     notice: Feedback,
     // Preserve the originating title and episode even when the edited file is renamed.
     editing: Option<Hint>,
-    review: Option<(PathBuf, PathBuf)>,
     searching: bool,
     locate: Option<PathBuf>,
 }
@@ -250,19 +249,16 @@ impl Saved {
         {
             return Err("Choose two SRT files for the same movie or episode.".into());
         }
-        if !app.dual.can_load_downloads() {
-            return Err("Finish the current Dual subtitles operation first.".into());
-        }
         app.recent.select_pair(
             app.search_generation,
             (first.language.clone(), a.clone()),
             (second.language.clone(), b.clone()),
         );
-        if !app.dual.load_downloads(&app.recent) {
-            return Err("Unable to load the selected tracks.".into());
-        }
-        self.review = Some((a, b));
-        app.page = 6;
+        app.tools.open_recent_pair(&app.recent)?;
+        app.tools.set_library_origin(context(title, first));
+        self.editing=Some(origin(title,first,Some(second)));
+        self.views.open(title,first);
+        app.page = 3;
         Ok(())
     }
 
@@ -552,19 +548,41 @@ pub(crate) fn show_tools(app: &mut App, ui: &mut egui::Ui) {
         use crate::editor_ui::Destination;
         match target {
             Destination::Search => {app.page=0;app.focus_search=true;}
-            Destination::Translate => {
-                if let Some((code,cues,path))=app.tools.translation_snapshot(){
-                    if !app.translation.load_editor(code,cues,path){
-                        app.download_feedback=crate::feedback::Feedback::Error("Finish the previous translation before importing another track.".into());
+            Destination::Translate => translate(app),
+            Destination::Review => {
+                if let (Some(a),Some(b))=app.tools.editor_tracks() {
+                    if app.comparison.dual_paths()!=(Some(a),Some(b)) {
+                        let mut recent=crate::recent_tracks::RecentTracks::default();
+                        let track=|p:&PathBuf|(app.recent.language(p).unwrap_or_default().to_owned(),p.clone());
+                        recent.select_pair(0,track(a),track(b));
+                        app.comparison.load_downloads(&recent);
                     }
                 }
-                app.page=4;
+                app.review_open=true;
             }
-            Destination::Review => app.page=6,
-            Destination::Files => app.page=8,
             _ => {}
         }
         ui.ctx().request_repaint();
+    }
+    if app.translate_open {
+        app.tools.suspend_editor(ui.ctx());
+        if app.translation.dialog(ui,&mut app.tools){app.translate_open=false;}
+    } else if app.review_open {
+        app.tools.suspend_editor(ui.ctx());
+        let mut done=false;
+        let modal=egui::Modal::new("editor-comparison".into()).show(ui.ctx(),|ui|{
+            let size=ui.ctx().content_rect().size()-egui::vec2(56.,66.);
+            ui.set_width(size.x.clamp(250.,1180.));
+            ui.set_height(size.y.clamp(215.,850.));
+            if ui.button("Back to Editor").clicked(){ui.close();}
+            if review_header(app,ui){done=true;return;}
+            app.comparison.show(ui,&mut app.recent);
+            if let Some((path,german))=app.comparison.gap_translation.take(){
+                if app.translation.load_download(path,if german{"DE"}else{"EN"}){app.translate_open=true;done=true;}
+                else{app.download_feedback=Feedback::Error("Gap file saved. Finish your current translation before opening it.".into());}
+            }
+        });
+        if done || modal.should_close() && app.comparison.can_load_downloads() {app.review_open=false;}
     }
     if app.tools.take_editor_back() {
         app.saved.editing = None;
@@ -604,28 +622,25 @@ pub(crate) fn search_back(app: &mut App, ui: &mut egui::Ui) -> bool {
     false
 }
 
-pub(crate) fn review_header(app: &mut App, ui: &mut egui::Ui) -> bool {
-    if let Some((a, b)) = &app.saved.review {
-        let paths = app.dual.dual_paths();
-        if paths != (Some(a), Some(b)) && paths != (Some(b), Some(a)) {
-            app.saved.review = None;
-        }
+pub(crate) fn translate(app:&mut App) {
+    app.page=3;
+    if !app.translation.active() && !app.translation.has_preview() {
+        if let Some((code,cues,path))=app.tools.translation_snapshot() {
+            app.translation.load_editor(code,cues,path);
+            if let Some(code)=app.tools.reference_code(){app.translation.prefer_target(code);}
+        } else if app.tools.editor_active(){return;}
+        else {app.translation.clear_source();}
     }
-    let pair = app.dual.pair_editor_paths();
-    if app.saved.review.is_none() && pair.is_none() {
-        return false;
-    }
-    let mut go_back = false;
+    app.translate_open=true;
+}
+
+fn review_header(app: &mut App, ui: &mut egui::Ui) -> bool {
+    let pair = app.comparison.pair_editor_paths();
+    if pair.is_none(){return false;}
     let mut edit = false;
     ui.horizontal_wrapped(|ui| {
-        if let Some((first, _)) = &app.saved.review {
-            go_back = back(ui);
-            if let Some((title, track)) = locate(&app.saved.data, first) {
-                ui.strong(context(title, track));
-            }
-        }
         if let Some((source, reference)) = pair {
-            let enabled = app.tools.can_load_downloads() && app.dual.can_load_downloads();
+            let enabled = app.tools.can_load_downloads() && app.comparison.can_load_downloads();
             let button = ui.add_enabled(enabled, icons::button(ui, Icon::Edit, "Edit in timeline"));
             let file = |p: &Path| {
                 p.file_name()
@@ -645,15 +660,11 @@ pub(crate) fn review_header(app: &mut App, ui: &mut egui::Ui) -> bool {
                 .clicked();
         }
     });
-    if go_back {
-        app.page = 1;
-        return true;
-    }
     if !edit {
         return false;
     }
     remember_editor(app);
-    let Some((source, reference)) = app.dual.pair_editor_paths() else {
+    let Some((source, reference)) = app.comparison.pair_editor_paths() else {
         return false;
     };
     let saved = locate(&app.saved.data, source);
@@ -697,7 +708,7 @@ pub(crate) fn review_header(app: &mut App, ui: &mut egui::Ui) -> bool {
         .map_or(0, |(_, n)| *n);
     match app
         .tools
-        .open_pair_editor(&app.dual, name, languages, release, cue, saved.is_some())
+        .open_pair_editor(&app.comparison, name, languages, release, cue, saved.is_some())
     {
         Ok(()) => {
             app.saved.editing = saved.map(|(title, track)| {

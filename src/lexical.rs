@@ -159,7 +159,7 @@ pub fn vector_pins(
     )
 }
 
-fn normalize(input: &str) -> String {
+pub(crate) fn normalize(input: &str) -> String {
     let mut out = String::new();
     for c in input.chars().flat_map(char::to_lowercase) {
         match c {

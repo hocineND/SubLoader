@@ -127,8 +127,8 @@ fn resume_saved_episode_with_reference_and_handoff_to_dual() {
     assert!(reference(&missing, track, &restored).is_none());
     let mut saved = std::mem::take(&mut app.saved);
     saved.review(app, de.clone(), ar.clone()).unwrap();
-    assert_eq!(app.page, 6);
-    assert_eq!(app.dual.dual_paths(), (Some(&de), Some(&ar)));
+    assert_eq!(app.page, 3);
+    assert_eq!(app.tools.editor_tracks(), (Some(&de), Some(&ar)));
     assert_eq!(fs::read_to_string(de).unwrap(), german);
     assert_eq!(fs::read_to_string(ar).unwrap(), arabic);
 }

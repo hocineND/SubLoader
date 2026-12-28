@@ -219,7 +219,10 @@ pub(crate) fn parse(row: &Value, media: Media) -> Option<Title> {
         imdb: imdb.into(),
         year: year.into(),
         poster,
-        backdrop: row["background"].as_str().and_then(|s| Url::parse(s).ok()).filter(trusted),
+        backdrop: row["background"]
+            .as_str()
+            .and_then(|s| Url::parse(s).ok())
+            .filter(trusted),
         requested: false,
         details: details(row),
     })
@@ -268,21 +271,31 @@ fn catalog_url(query: &str, media: Media) -> Option<Url> {
     .ok()
 }
 
-fn catalog(client: &Client, query: &str, media: Media) -> Option<Vec<Title>> {
-    let bytes = get(client, catalog_url(query, media)?, 2 * 1024 * 1024)?;
-    let data: Value = serde_json::from_slice(&bytes).ok()?;
+// The main search shows a short mixed gallery. Library can page through every
+// valid title in the same bounded metadata response, including older releases.
+const MATCH_PAGE: usize = 24;
+
+fn catalog_rows(data: &Value, media: Media, library: bool) -> Option<Vec<Title>> {
+    let rows = data["metas"].as_array()?;
+    let limit = if library { rows.len() } else { 12 };
     Some(
-        data["metas"]
-            .as_array()?
-            .iter()
+        rows.iter()
             .filter_map(|row| parse(row, media))
-            .take(12)
+            .take(limit)
             .collect(),
     )
 }
 
+fn catalog(client: &Client, query: &str, media: Media, library: bool) -> Option<Vec<Title>> {
+    let bytes = get(client, catalog_url(query, media)?, 2 * 1024 * 1024)?;
+    let data: Value = serde_json::from_slice(&bytes).ok()?;
+    catalog_rows(&data, media, library)
+}
+
 pub(crate) fn picture(url: Url, wide: bool) -> Option<egui::ColorImage> {
-    if !trusted(&url) { return None; }
+    if !trusted(&url) {
+        return None;
+    }
     let bytes = get(&client()?, url, 4 * 1024 * 1024)?;
     let mut reader = image::ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
@@ -292,7 +305,7 @@ pub(crate) fn picture(url: Url, wide: bool) -> Option<egui::ColorImage> {
     limits.max_image_height = Some(4500);
     limits.max_alloc = Some(64 * 1024 * 1024);
     reader.limits(limits);
-    let (w,h) = if wide { (1024, 480) } else { (192, 288) };
+    let (w, h) = if wide { (1024, 480) } else { (192, 288) };
     let image = reader.decode().ok()?.thumbnail(w, h).into_rgba8();
     Some(egui::ColorImage::from_rgba_unmultiplied(
         [image.width() as usize, image.height() as usize],
@@ -319,6 +332,8 @@ pub(crate) struct Picker {
     images: Vec<(usize, Receiver<Option<egui::ColorImage>>)>,
     cards: Vec<(Title, Option<egui::TextureHandle>)>,
     limited: bool,
+    library: bool,
+    page: usize,
     query: String,
     kind: Media,
     list: bool,
@@ -439,11 +454,47 @@ impl Picker {
     }
 
     pub fn lookup(&mut self, ui: &egui::Ui, text: &str, media: Media) {
+        self.lookup_for(ui, text, media, false)
+    }
+
+    pub(crate) fn lookup_library(&mut self, ui: &egui::Ui, text: &str, media: Media) {
+        self.lookup_for(ui, text, media, true)
+    }
+
+    pub(crate) fn pending(&self) -> bool {
+        self.lookup.is_some()
+    }
+
+    pub(crate) fn match_message(&self) -> Option<&'static str> {
+        if !self.library || self.pending() || !self.cards.is_empty() {
+            return None;
+        }
+        Some(if self.limited {
+            "Cinemeta is unavailable. Try again or use the local title."
+        } else {
+            "No matching titles. Check the name and type, or use the local title."
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn match_fixture(cards: Vec<Title>, limited: bool) -> Self {
+        Self {
+            query: "Test series".into(),
+            kind: Media::Series,
+            library: true,
+            limited,
+            cards: cards.into_iter().map(|t| (t, None)).collect(),
+            ..Default::default()
+        }
+    }
+
+    fn lookup_for(&mut self, ui: &egui::Ui, text: &str, media: Media, library: bool) {
         let query = text.trim();
         if self.lookup.is_none() {
             *self = Self {
                 query: query.into(),
                 kind: media,
+                library,
                 ..Default::default()
             };
             let query = query.to_owned();
@@ -460,7 +511,7 @@ impl Picker {
                         {
                             return Vec::new();
                         }
-                        catalog(&http, &query, kind).unwrap_or_else(|| {
+                        catalog(&http, &query, kind, library).unwrap_or_else(|| {
                             limited = true;
                             Vec::new()
                         })
@@ -491,6 +542,11 @@ impl Picker {
             self.cards = rows.into_iter().map(|t| (t, None)).collect();
             self.limited = limited;
             if self.cards.is_empty() {
+                if self.library {
+                    // The matching form keeps the reason visible until the next search.
+                    ui.ctx().request_repaint();
+                    return None;
+                }
                 if self.query.is_empty() {
                     self.popular_failed = true;
                     ui.ctx().request_repaint();
@@ -505,7 +561,7 @@ impl Picker {
             }
         }
 
-        // Failed images leave a selectable card. Each URL is consumed only once.
+        // Failed images leave a selectable card. Never retry a failed image.
         let cards = &mut self.cards;
         self.images.retain(|(index, rx)| match rx.try_recv() {
             Ok(Some(pixels)) => {
@@ -552,6 +608,7 @@ impl Picker {
         let mut genres: Vec<_> = self
             .cards
             .iter()
+            .filter(|_| popular)
             .filter_map(|(t, _)| t.details.as_ref())
             .flat_map(|d| d.genres.iter())
             .collect();
@@ -566,6 +623,7 @@ impl Picker {
         years.sort_unstable_by(|a, b| b.cmp(a));
         years.dedup();
         let mut close = false;
+        let previous_filter = self.year_filter.clone();
         let count = self
             .cards
             .iter()
@@ -623,8 +681,48 @@ impl Picker {
             if icons::action(ui, icon, None, action, 38., true).clicked() {
                 self.list = !self.list;
             }
+            if self.library {
+                if self.year_filter != previous_filter {
+                    self.page = 0;
+                }
+                let pages = count.div_ceil(MATCH_PAGE);
+                self.page = self.page.min(pages.saturating_sub(1));
+                if pages > 1 {
+                    if icons::action(
+                        ui,
+                        Icon::ChevronLeft,
+                        None,
+                        "Previous matches",
+                        38.,
+                        self.page > 0,
+                    )
+                    .clicked()
+                    {
+                        self.page -= 1;
+                    }
+                    ui.label(format!("Page {} of {pages}", self.page + 1));
+                    if icons::action(
+                        ui,
+                        Icon::ChevronRight,
+                        None,
+                        "Next matches",
+                        38.,
+                        self.page + 1 < pages,
+                    )
+                    .clicked()
+                    {
+                        self.page += 1;
+                    }
+                }
+            }
             close = ui
-                .link(if popular { "Close" } else { "Search by text" })
+                .link(if self.library {
+                    "Close results"
+                } else if popular {
+                    "Close"
+                } else {
+                    "Search by text"
+                })
                 .clicked();
         });
         if close {
@@ -639,7 +737,17 @@ impl Picker {
         let mut picked = None;
         let year = &self.year_filter;
         let genre = &self.genre;
-        let visible = |t: &Title| t.matches(year, genre);
+        let mut index = 0;
+        let library = self.library;
+        let page = self.page;
+        let mut visible = |t: &Title| {
+            if !t.matches(year, genre) {
+                return false;
+            }
+            let include = !library || index / MATCH_PAGE == page;
+            index += 1;
+            include
+        };
         if count == 0 {
             ui.weak("No titles match. Try another genre or year.");
             return None;
@@ -677,19 +785,29 @@ impl Picker {
             year,
             genre,
             columns,
+            page,
         ))
         .spacing(egui::vec2(gap, 18.))
         .show(ui, |ui| {
             for (i, (title, texture)) in cards.iter_mut().enumerate() {
                 if !visible(title) {
+                    // Bound decoded Library textures to the active page. Metadata
+                    // remains local and revisiting does not repeat the search.
+                    if library && texture.take().is_some() {
+                        title.requested = false;
+                    }
                     continue;
                 }
                 let tile = ui.vertical(|ui| {
                     ui.set_width(card);
                     let (rect, _) =
                         ui.allocate_exact_size(egui::vec2(card, card * 1.5), egui::Sense::hover());
-                    ui.painter()
-                        .rect_filled(rect, 6, ui.visuals().widgets.inactive.bg_fill);
+                    let fill = if library {
+                        ui.visuals().extreme_bg_color
+                    } else {
+                        ui.visuals().widgets.inactive.bg_fill
+                    };
+                    ui.painter().rect_filled(rect, 6, fill);
                     if let Some(handle) = texture {
                         let size = handle.size_vec2();
                         let scale = (rect.width() / size.x).min(rect.height() / size.y);
@@ -702,15 +820,30 @@ impl Picker {
                         );
                     } else {
                         if ui.is_enabled() && ui.is_rect_visible(rect) && images.len() < 3 {
-                            if let Some(url) = title.poster.as_ref().filter(|_| !title.requested).cloned() {
+                            if let Some(url) =
+                                title.poster.as_ref().filter(|_| !title.requested).cloned()
+                            {
                                 title.requested = true;
                                 images.push((i, worker(ui.ctx(), move || picture(url, false))));
                             }
                         }
-                        let loading =
-                            (title.poster.is_some() && !title.requested) || images.iter().any(|(idx, _)| *idx == i);
+                        let loading = (title.poster.is_some() && !title.requested)
+                            || images.iter().any(|(idx, _)| *idx == i);
+                        let label = if library {
+                            let color = crate::theme::secondary(ui.visuals().dark_mode);
+                            ui.painter().rect_stroke(
+                                rect,
+                                6,
+                                ui.visuals().widgets.noninteractive.bg_stroke,
+                                egui::StrokeKind::Inside,
+                            );
+                            Icon::Image.paint(ui, rect.center() - egui::vec2(0., 12.), color);
+                            rect.center() + egui::vec2(0., 12.)
+                        } else {
+                            rect.center()
+                        };
                         ui.painter().text(
-                            rect.center(),
+                            label,
                             egui::Align2::CENTER_CENTER,
                             if loading { "Loading…" } else { "No poster" },
                             egui::FontId::proportional(13.),
@@ -769,6 +902,62 @@ impl Picker {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn library_matching_pages_all_titles_without_expanding_main_search() {
+        let rows: Vec<_> = (1..=31)
+            .map(|i| {
+                json!({
+                    "id":format!("tt{i:07}"), "type":"series", "name":format!("Series {i}"),
+                    "year": if i % 2 == 0 { 2025 } else { 2026 }
+                })
+            })
+            .collect();
+        let data = json!({"metas":rows});
+        assert_eq!(catalog_rows(&data, Media::Series, false).unwrap().len(), 12);
+        let all = catalog_rows(&data, Media::Series, true).unwrap();
+        assert_eq!(all.len(), 31);
+        assert_eq!(all[30].name, "Series 31");
+        let mut picker = Picker::match_fixture(all, false);
+        picker.page = 1;
+        let ctx = egui::Context::default();
+        let render = |picker: &mut Picker| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(870., 800.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    picker.show(ui);
+                },
+            )
+        };
+        render(&mut picker);
+        let out = render(&mut picker);
+        let shown = |s: &str| {
+            out.shapes
+                .iter()
+                .any(|clip| matches!(&clip.shape,egui::Shape::Text(t) if t.galley.text()==s))
+        };
+        assert!(shown("Series 25") && shown("Series 31") && !shown("Series 1"));
+        assert!(picker.images.is_empty());
+        picker.year_filter = "2026".to_owned();
+        render(&mut picker);
+        assert_eq!(picker.page, 0);
+    }
+
+    #[test]
+    fn library_matching_keeps_empty_results_and_failures_distinct() {
+        assert_eq!(Picker::default().match_message(), None);
+        for (limited, reason) in [(true, "unavailable"), (false, "No matching titles")] {
+            let picker = Picker::match_fixture(vec![], limited);
+            assert!(!picker.browsing());
+            assert!(picker.match_message().unwrap().contains(reason));
+        }
+    }
 
     #[test]
     fn both_catalogs_share_the_first_row_without_losing_unpaired_matches() {

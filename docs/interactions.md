@@ -19,35 +19,32 @@
 
 Open Downloads with Ctrl+8. Pause stops the queue after the current item. Cancel queue moves unfinished jobs to the retry list for this session. Clear history keeps saved files. Use Episode pairs to review matching SRTs across season packs.
 
-## Dual subtitles
+## Dual mode
 
-Choose **Editor → [Dual subtitles](user-flows.md#combine-two-tracks)** or press Ctrl+7. While editing, choose **More → Dual subtitles**. Once both SRTs are selected, the preview starts automatically.
+Press Ctrl+7 to open [Dual in Editor](user-flows.md#combine-two-tracks), or drop two subtitle files onto the grid. The editable track is on the left, the locked reference on the right. Start and end times sit at the outside edges.
 
 | Action | What changes | How to recover |
 | --- | --- | --- |
-| One track only | Shows every interval with just one track, 32 per page. Exports still include both tracks in full. | Select the filter again. |
-| Timing reference | Keeps the selected file fixed for playback, export and browser review. | Choose the other file to recalculate. |
-| Edit in timeline | Opens the current preview in the [editor](editor-buttons.md) with the timing reference locked. | Choose **More → Dual subtitles** to revisit the original review. |
-| More tools | Opens browser review, dialogue comparison and translation actions. | Return to **Compare** for the main preview. |
-| Preview shift | Applies the suggested delay or advance to the other track in the preview and subsequent exports. | Choose **Undo shift** before exporting to restore the previous timing. |
-| Swap tracks | Reverses display order while keeping the same reference file. | Swap again. To change only the screen positions, choose **ASS · reversed**. |
-| Options | Changes tolerance or encoding. | Choose **Return to preview** to apply the new settings. Use zero tolerance and leave shifts off for original timing. |
+| Dual (Ctrl+D) | Shows or hides the second track and matching controls. | Toggle again to restore the same tracks and matches. |
+| Swap tracks | Exchanges the editable and locked roles. | Save unsaved edits as an SRT copy before swapping. Swap again to reverse the roles. |
+| Drag between text cells | Links one cue to its counterpart, including a different row. | Right-click the cue and choose **Unlink match**, or undo. |
+| Ctrl+click | Select consecutive cues in both columns. Release Ctrl to link the group. | Press Escape to cancel a selection. Confirmed groups must follow dialogue order. |
+| Match | Lets you click a cue on each side in succession. | Turn it off to resume inline editing. Enter accepts an edit. Shift+Enter adds a line. |
+| Smart Sync | Previews timing from the locked reference and confirmed matches. | **Discard** leaves timing alone. **Apply Sync** changes the working copy and can be undone. |
 
 ## Subtitle tools
 
-Press Ctrl+3 and choose **Open subtitle…**. In the [editor](editor-buttons.md), use Ctrl+F to find a cue. Valid text and timing edits carry over when you select another cue or save. Fix invalid times before continuing. Use **Undo** and **Redo** to review changes. Ctrl+S opens **Export**. Choose **Save a copy…** and a new filename.
-
-Choose **Clean → Preview cleanup** to review trimming, duplicate removal or sorting before applying changes to the working copy.
-
-For the tools below, choose **Editor → File utilities** or **More → File utilities** while editing. These tools read files you select separately.
+Press Ctrl+3 and choose **Open subtitles** or drop a file. The toolbar is below the grid, above the timeline. Ctrl+F finds cues. Use **Undo** and **Redo** to review changes.
 
 | Tool | What to do | Result |
 | --- | --- | --- |
-| Timing | Set the signed offset in milliseconds and generate a preview. | Positive delays the text. A negative shift can clip or remove cues before zero. |
-| Encoding | Select the source encoding if automatic Unicode detection fails. | Save UTF-8 while retaining timing and numbering. |
-| Format | Choose a target format and preview the conversion. | Dialogue and timing are converted. Styling and placement can be lost. |
-| Validation | Select **Validate subtitle**. | Read the issues by block and line. The input stays unchanged. |
-| Sync | Use a same-language reference or enable [Sync two tracks · any language](smart-sync.md#use-it-on-desktop) and mark the track with correct timing. | Preview the correction before saving a new SRT. |
+| Timing | Set a speed factor and signed delay, then select **Preview manual timing**. | The factor applies first. Positive delay moves text later. For negative delays, **Preview delay with clipping** ignores speed, clips starts to zero and lists cues that would disappear. With matches or cue pairs, reduce the delay to keep all cues. |
+| Encoding | Set source and reference encodings before opening the files. **Check original SRT** checks the selected file on disk. | **Save UTF-8 copy…** keeps original numbering, timestamps and line endings. Use Export for editor changes. |
+| Format or Export (Ctrl+S) | Choose SRT, VTT, ASS or SSA and **Save a copy…**. In Dual, optionally include the reference. | A single-track SRT becomes the saved working copy. Bilingual and other-format exports leave the current edits open. Non-SRT outputs use plain text and timing. |
+| Validate | Select a finding to jump to the cue. | Checks the editable working copy, including valid drafts. Fix any incomplete draft first. |
+| Sync | In single mode, add a reference or show an existing one in Dual. | In Dual, **Smart Sync** previews adjustments. **Timing → Advanced timing and SRT export…** tests alternative methods on the open tracks and exports a separate SRT. |
+| More → Clean | Select trimming, duplicate removal or sorting and choose **Preview cleanup**. | Check the proposed changes before applying them. |
+| More → Advanced file comparison and export… | Choose saved SRTs for [comparison and placement](user-flows.md#timing-and-placement). | **Back to Editor** returns to the grid. Save a working SRT first to compare your latest edits. |
 
 ## Local files and translation
 
@@ -55,8 +52,8 @@ For the tools below, choose **Editor → File utilities** or **More → File uti
 - **Settings → Offline search** — browse for the index and archive or use **Scan database folder…** and select detected files. Clearing a selection forgets the path. **Download and verify…** needs a direct HTTPS database URL and an independently obtained SHA-256 digest.
 - **Extensions → Save browser extension ZIP…** — [install browser subtitles](browser.md) separately in Edge or Chrome.
 - **Extensions** — **Scan local extensions** lists packages. **Test worker…** asks before launching the executable for a protocol check. Workers can access files with your user permissions. Only run a worker you trust.
-- **Editor → Translation** (Ctrl+4) — select an SRT. To include unsaved edits, choose **More → Translate working copy** in the editor. Repeat this step after further edits.
-- Choose [Ollama](user-flows.md#local-models) or **Extension worker** and check the language route. **Find installed workers** lists valid packages. Authorize the selected engine before starting. **Keep original dialogue** produces bilingual SRT output. **Save translated copy…** writes a new file. No translation engine or model is bundled. See [supported routes](../README.md#extensions-and-offline-translation).
+- **Translate** (Ctrl+4) opens a dialog with the current working copy. With no file open, choose **Select SRT…**. Clear an earlier preview and reopen Translate to include later edits.
+- Choose [Ollama](user-flows.md#local-models) or **Extension worker** and check the language route. **Find installed workers** lists valid packages. Authorize the selected engine before starting. **Keep original dialogue** produces bilingual SRT output. **Save translated copy…** writes a new file. **Open translation in Dual** puts the translation beside the original. With an existing reference, **Preview translation-based sync** uses the translation to align both original texts. No translation engine or model is bundled. See [supported routes](../README.md#extensions-and-offline-translation).
 
 ## Settings
 

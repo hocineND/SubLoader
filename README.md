@@ -25,26 +25,27 @@ Windows x64 builds use a per-user Inno Setup installer. The installer provides S
 
 ### Subtitle editor on dev
 
-Press **Ctrl+3**, open the track to edit and select **Dual** (Ctrl+D). Choose a locked timing reference. Drag a subtitle onto its translation, even several rows away. For a group, hold Ctrl, click consecutive lines in each column and release Ctrl. **Smart Sync** previews the result. **Apply Sync** changes the working copy. **Export** writes a new file. [Try the German and Arabic example](docs/editor-buttons.md#match-lines-in-dual-mode).
+Press **Ctrl+3** to open **Editor**. Drop one subtitle onto the grid to edit it, or drop two to start in **Dual**. The toolbar sits below the grid and above the timeline. **Dual** (Ctrl+D) shows or hides the second track while keeping your work.
+
+Drag a German cue onto its Arabic translation, even several rows away. For a group, hold Ctrl, click consecutive cues in each column and release Ctrl. This records a match. **Smart Sync** previews the timing and **Apply Sync** changes the editable track. [Try the German and Arabic example](docs/editor-buttons.md#match-lines-in-dual-mode).
 
 ![Matching the first German cue to the second Arabic cue in the desktop editor](docs/images/editor.png)
 
 The playback clock also works without media. Video and waveform preview use optional local FFmpeg and ffprobe executables. Audio playback also needs ffplay. No media tools are installed by SubLoader.
 
-- Use **Clean** for trailing whitespace, duplicates, sorting and optional text cleanup.
-- Use **More → Translate working copy** to import edited text into the translation page for review.
-- Use **Editor → [Dual subtitles](docs/user-flows.md#combine-two-tracks)** for two-file comparison and **Edit in timeline** to continue with the displayed timing.
-- **File utilities** handles file encoding, format conversion, validation, timing shifts and advanced synchronization. Format conversion keeps dialogue and timing. It can discard style and placement metadata.
+- Use **Timing** for delay and speed, **Validate** to jump to problems and **More → Clean** to preview cleanup.
+- **Encoding** controls how files open. **Format** and **Export** save a new copy. Conversion keeps dialogue and timing but can discard styling and placement.
+- **Translate** opens a dialog with the current working copy. A translation can become a new editable track or help [align an existing pair](docs/user-flows.md#local-models).
 
 ### Interface
 
 Bundled Microsoft Fluent System Icons, collapsible navigation, responsive controls, progress indicators, System/Light/Dark themes and optional Mica Alt. Mica Alt requires Windows 11 build 22621 or later; a solid background is used when unavailable.
 
-Choose **Settings → Appearance → Control size** for Standard, Touch or Compact controls. Ctrl+1 through Ctrl+6 retain their original shortcuts. Ctrl+7 opens Dual subtitles and Ctrl+8 opens Downloads. Ctrl+F focuses the title field on Search. See the [interface and accessibility review](docs/ui-accessibility.md) for the ISO 9241 design references, checks and known limits.
+Choose **Settings → Appearance → Control size** for Standard, Touch or Compact controls. Ctrl+4 opens the Translate dialog. Ctrl+7 opens Dual in Editor. Ctrl+8 opens Downloads. Ctrl+F focuses the title field on Search. See the [interface and accessibility review](docs/ui-accessibility.md) for the ISO 9241 design references, checks and known limits.
 
 ## Match a video on dev
 
-In **Search**, drop one movie or episode or press **Ctrl+O**. Check the detected title and year, choose **DE** and **AR**, then select **Find subtitles**. A unique matching pair opens a reversible timing review when you choose **Save 2 and review** or **Review pair**. [How video matching works](docs/user-flows.md#match-a-video).
+In **Search**, drop one movie or episode or press **Ctrl+O**. Check the detected title and year, choose **DE** and **AR**, then select **Find subtitles**. Choose **Save 2 and review** or **Review pair** to open a matching pair in the editor. Strong timing matches can trigger a reversible preview. [How video matching works](docs/user-flows.md#match-a-video).
 
 ## Getting started
 
@@ -67,17 +68,18 @@ Follow the [search and export diagrams](docs/user-flows.md) or [try two German a
 
 **Save 2 and review** appears when the filtered results contain a single matching pair for two languages and one movie or episode. The release names must agree on edition details including resolution, source and group. Both downloads use the same destination. A partial failure keeps the successful download and reports the failed language. Timing still needs a preview.
 
-1. Choose **Save 2 and review** or download each SRT separately. For ZIP downloads, enable extraction first. Choose **Open in Dual subtitles** when a pair is suggested. For manual pairing, use **Editor → Dual subtitles**.
-2. Check both filenames. The picker remembers the last six downloads containing SRTs for this session. The latest single-file download can pair with a unique different-language SRT from the same search and folder. German goes above Arabic by default. For a season pack, select each episode explicitly. **Options → Clear recent list** forgets paths without deleting files.
-3. Select **Timing reference** on the track that fits the video. German can stay on top while Arabic supplies the timing. By default, the other track follows nearby boundaries within 200 ms. [Recurring end differences](docs/smart-sync.md#match-recurring-endings) up to 500 ms are also corrected for clear pairs. To keep original boundaries, set **Options → Timing tolerance (ms)** to zero, return to Compare and leave any suggested shift off.
-4. Review the full file in **Compare** or **Playback**. **One track only** finds intervals with just one language. If a consistent delay is detected, try **Preview shift** and compare the timing overlap. **Undo shift** restores the previous timing. These checks run locally and cannot verify the translation.
-5. Choose **SRT**, **WebVTT** or **ASS · stacked** for stacked lines. Use **ASS · separate** or **ASS · reversed** for opposite edges in compatible players. **Export…** saves the selected timing to a new file, including unmatched dialogue. Arabic previews use a shaping renderer. Mixed-direction editing still needs Windows testing.
+1. Choose **Save 2 and review** or select two matching releases yourself. For ZIP downloads, enable extraction first. For a season pack, select the two files for the same episode in **Downloads → Episode pairs**.
+2. In **Editor**, check which file is locked. To keep Arabic timing and adjust the German subtitles, use German as the editable track on the left and Arabic as the reference on the right. **Swap tracks** exchanges the roles.
+3. [Match the lines](docs/user-flows.md#combine-two-tracks), preview **Smart Sync**, then choose **Apply Sync** or **Discard**. Review the beginning, middle and end against your video.
+4. Press **Ctrl+S** and select **Include the reference as bilingual subtitles**. Choose a format and **Save a copy…**. To save only the editable subtitles, leave the box clear.
+
+For opposite-edge ASS layouts, browser review or comparison of saved versions, use **More → Advanced file comparison and export…**. This dialog reads [saved files](docs/user-flows.md#timing-and-placement). Save an edited SRT copy first to include changes.
 
 ## Saved subtitles
 
-Open **Library** with Ctrl+2. Browse your downloads by movie or series, add existing folders and select a season and episode. **Edit** opens an SRT at its first cue. **Resume** reopens the most recent Library edit at the last cue. If a matching second language is available, check the read-only dialogue alongside your edits or choose **Review pair** to compare timings in Dual subtitles.
+Open **Library** with Ctrl+2. Browse your downloads by movie or series, add existing folders and select a season and episode. **Edit** opens an SRT at its first cue. **Resume** reopens the most recent Library edit at the last cue. If a matching second language is available, check the read-only dialogue alongside your edits or choose **Review pair** to open both tracks in Dual.
 
-Press Ctrl+F to find a cue and Ctrl+S to **Save a copy**. The editor leaves the original intact. See [browsing and editing](docs/user-flows.md#reopen-a-saved-episode) for matching, recovery and local storage.
+Press Ctrl+F to find a cue and Ctrl+S to open **Export**. The editor leaves the original intact. See [browsing and editing](docs/user-flows.md#reopen-a-saved-episode) for matching, recovery and local storage.
 
 ## Offline library
 
@@ -99,14 +101,14 @@ Play a bilingual export or two local subtitle files in Edge or Chrome. Choose **
 
 Extensions can be discovered locally or installed from a ZIP file or HTTPS URL with an independently verified SHA-256 checksum. Packages are limited to 256 entries and 2 GiB compressed/expanded.
 
-**Editor → Translation → Ollama** offers direct local translation between English, German, Arabic, French, Spanish, Italian, Portuguese and Polish. Install [Ollama for Windows](https://ollama.com/download/windows) separately. Use **Check installed** or download the models you want. SubLoader does not bundle model weights.
+**Editor → Translate → Ollama** offers direct local translation between English, German, Arabic, French, Spanish, Italian, Portuguese and Polish. Install [Ollama for Windows](https://ollama.com/download/windows) separately. Use **Check installed** or download the models you want. SubLoader does not bundle model weights.
 
 - [TranslateGemma 4B](https://ollama.com/library/translategemma:4b) translates subtitles.
-- [Qwen3 Embedding 0.6B](https://ollama.com/library/qwen3-embedding:0.6b) compares dialogue across languages in **Dual subtitles**. No translated reference is required.
+- [Qwen3 Embedding 0.6B](https://ollama.com/library/qwen3-embedding:0.6b) compares dialogue across languages for **Smart Sync**. No translated reference is required.
 
 See [local model setup and limits](docs/user-flows.md#local-models). These features are experimental pending real-model acceptance testing.
 
-**Editor → Translation → Extension worker** supports English → Arabic and German → English → Arabic through a compatible external protocol-v1 worker. One worker process is retained for each subtitle job. Translation is batched, supports cancellation, preserves timestamps and can export bilingual SRT files.
+**Editor → Translate → Extension worker** supports English → Arabic and German → English → Arabic through a compatible external protocol-v1 worker. One worker process is retained for each subtitle job. Translation is batched, supports cancellation, preserves timestamps and can export bilingual SRT files.
 
 Workers run with your user permissions. A separate process is not a security sandbox, and checksum verification alone does not authenticate a publisher. Only install and execute trusted packages. See [extension protocol source](src/extension_protocol.rs) for the interface.
 
@@ -115,6 +117,7 @@ Workers run with your user permissions. A separate process is not a security san
 - No telemetry, mandatory account or permanent background service.
 - Online requests are made when online features are used.
 - Preferences in `%APPDATA%/SubLoader/settings.json` include Library folders, selected title matches, edited copy paths and the last Library cue. Use **Library → Manage folders → Forget Library activity** to remove matches and editing history.
+- Manual matches are stored in `cue-matches.sqlite3` beside settings. They are keyed to the contents of the track pair. The database stores cue numbers and fingerprints without dialogue or filenames.
 - Existing SubHunter-RS preferences are migrated if the new settings file does not exist.
 - API keys are stored in Windows Credential Manager, not plaintext settings.
 - Extensions: `%APPDATA%/SubLoader/extensions/`.

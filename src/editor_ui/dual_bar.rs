@@ -7,10 +7,17 @@ use crate::{
 use eframe::egui::{self, vec2, Align, Layout, RichText, Ui};
 
 impl Editor {
-    pub(super) fn set_dual(&mut self, open: bool) -> Result<(), String> {
+    pub(crate) fn dual_open(&self) -> bool {
+        self.session.dual_open
+    }
+    pub(crate) fn busy(&self) -> bool {
+        self.confirm_leave || self.session.pending.is_some() || self.session.proposal.is_some()
+    }
+    pub(crate) fn set_dual(&mut self, open: bool) -> Result<(), String> {
         self.commit()?;
         self.session.dual_open = open;
         self.list_open = !open;
+        self.session.list_only = !open;
         self.session.tray = Tray::Closed;
         self.session.dual = false;
         self.session.fullscreen = false;
@@ -93,23 +100,6 @@ impl Editor {
                 }
                 if icons::action(ui, Icon::Options, None, "Sync settings", side, true).clicked() {
                     self.session.tray = Tray::Manual;
-                }
-                let active = self.session.dual_preview && w >= 890.;
-                let preview = if w >= 940. {
-                    icons::choice(ui, Icon::MoviesAndTv, "Preview", active)
-                } else {
-                    icons::action(ui, Icon::MoviesAndTv, None, "Preview subtitles", side, true)
-                };
-                icons::named(ui, &preview, "Preview subtitles");
-                if preview
-                    .on_hover_text("Show or hide the media preview")
-                    .clicked()
-                {
-                    if w >= 890. {
-                        self.session.dual_preview = !active;
-                    } else {
-                        self.session.fullscreen = true;
-                    }
                 }
             });
         });

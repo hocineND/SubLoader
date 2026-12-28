@@ -1,6 +1,16 @@
 # SubLoader desktop editor
 
-Open **Editor** with **Ctrl+3**. Start with the subtitle you want to edit. Click **Dual** or press **Ctrl+D** to reveal the track selectors, **Match**, **Preview**, timing settings and **Smart Sync**. Choosing a reference from **Open** also enters Dual mode. A second click on **Dual** hides the reference and restores the single-track workspace without removing your matches.
+Open **Editor** with **Ctrl+3**. The empty table accepts local SRT, WebVTT, ASS and SSA subtitles. Choose **Open subtitles** or drop a file. The toolbar sits below the grid and above the timeline.
+
+![Empty editor with a drop target and Open subtitles](images/editor-empty.png)
+
+One file fills the editable column. Select a cue to edit its text or timing. **Preview** shows the media pane. Drop a second subtitle to activate **Dual** without losing your edits or moving the playhead. The new file becomes the locked reference.
+
+![The editor with a single German track](images/editor-single.png)
+
+You can also drop two files together. For a recognized German and Arabic pair, German is editable and Arabic supplies the timing. Otherwise the first is editable and the second is locked. Use **Swap tracks** to reverse them. For an existing pair use the track buttons to replace either file.
+
+Choose **Dual** or press **Ctrl+D** to reveal the track selectors, **Match**, timing settings and **Smart Sync**. A second click hides the reference without removing your matches. **Ctrl+7** always opens Dual in this editor.
 
 ## Match lines in Dual mode
 
@@ -20,23 +30,29 @@ SubLoader remembers matches locally in `cue-matches.sqlite3` beside its settings
 
 ## Button map
 
-Each command below has one home. On narrow windows, the same toolbar uses icons. Hover or focus to identify the controls. The sidebar is hidden while editing. [Navigation shortcuts](README.md#where-each-sidebar-button-goes) still work.
+Each command below has one home. On narrow windows, the same toolbar uses icons. Hover or focus to identify the controls. Collapse the sidebar for a wider grid. [Navigation shortcuts](README.md#where-each-sidebar-button-goes) still work.
 
 | Command | Location | Shortcut | What it does |
 | --- | --- | --- | --- |
-| Close | Header, left | — | Returns to the editor start screen. When opened from Library this reads **Library**. Unsaved changes trigger a choice to save, stay or discard. |
+| Close | Header, left | — | Closes the file and restores the empty grid. When opened from Library this reads **Library**. Unsaved changes trigger a choice to save, stay or discard. |
 | Find in cues | Header, document search icon | Ctrl+F | Searches dialogue in both columns in Dual mode. The Edited filter follows the working copy. Close the filter to clear both. |
-| Dual | Header | Ctrl+D | Toggle the four-column editor and matching controls. Hiding the reference preserves the track and its matches. |
+| Dual | Toolbar | Ctrl+D | Toggle the four-column editor and matching controls. Hiding the reference preserves the track and its matches. |
 | Undo | Header, right | Ctrl+Z | Reverses the latest document change, including a complete sync or cleanup. |
 | Redo | Header, right | Ctrl+Y | Restores an undone document change. |
 | Export | Header, right | Ctrl+S | Writes a new file. Choose SRT, WebVTT, ASS or SSA and optionally include the reference. |
 | Open | Toolbar | Ctrl+O | Replaces the working file, manages the locked reference or attaches local audio or video. |
-| Find subtitles | Toolbar | — | Opens provider search. Return with Ctrl+3 and use **Open** to select a downloaded reference. |
-| Sync | Toolbar | — | In Single mode, nudge a cue or adjust speed and delay. In Dual mode use the sliders beside Smart Sync for timing settings and optional model fallback. |
-| Clean | Toolbar | — | Previews whitespace cleanup, duplicate removal and optional sorting, styling removal or whole bracketed lines. |
-| Split | Toolbar | — | Divides the cue at the text cursor and playhead. Without a usable position, it looks for a central word break and uses the time midpoint. |
-| Merge | Toolbar | — | Joins the selected cue and the following cue on this track. Use Export to combine languages. |
-| More | Toolbar | — | Contains cue operations, secondary workflows and pane visibility. |
+| Timing | Toolbar | — | Adjust delay or speed, preview clipping at zero and inspect timing across tracks. |
+| Encoding | Toolbar | — | Choose input encodings, check an original SRT for errors or convert a source file to UTF-8. |
+| Format | Toolbar | — | Choose an output format and export the working copy. Uses the same dialog as Export. |
+| Validate | Toolbar | — | Check the editable text and timing. Select a finding to jump to the cue. |
+| Sync | Toolbar | — | Nudge a cue or add a reference. Dual replaces this with Smart Sync and its settings. |
+| Translate | Toolbar | Ctrl+4 | Translate the current working copy. A second track enables translation-assisted timing. |
+| Preview | Toolbar | — | Show or hide the preview. Narrow windows can expand it above the transport. |
+| Find subtitles | More | — | Opens provider search. Return with Ctrl+3 and use **Open** to select a downloaded reference. |
+| Clean | More | — | Previews whitespace cleanup, duplicate removal and optional sorting, styling removal or whole bracketed lines. |
+| Split | More | — | Divides the cue at the text cursor and playhead. Without a usable position, it looks for a central word break and uses the time midpoint. |
+| Merge | More | — | Joins the selected cue and the following cue on this track. Use Export to combine languages. |
+| More | Toolbar | — | Contains cue operations, advanced file comparison and pane visibility. |
 
 While typing, the text field handles its own undo and redo. **Space** toggles playback outside text fields. **Esc** dismisses an open panel, exits the expanded preview or clears the cue filter.
 
@@ -83,7 +99,7 @@ While typing, the text field handles its own undo and redo. **Space** toggles pl
 
 - **Open** can select a downloaded reference, detach a reference, or attach and detach media. Use the two track selectors in the Dual toolbar to replace either file and the arrows between them to swap tracks. Save the editable track before swapping or replacing it.
 - **More** can insert a cue in a gap, delete a cue, or revert a changed cue to its saved version. Revert is hidden after structural edits that make row identities ambiguous. Use Undo in that case.
-- **Translate working copy** sends the current text to the translation page for review. Each new copy requires approval before an engine runs. **Bilingual export tools** and **File utilities** operate on separate inputs. Ctrl+3 returns to the editor.
+- **Translate** opens a panel over the current editor. Check the first cue and approve the selected engine before starting. With one file, **Open translation in Dual** turns the translation into a new editable track beside the locked original. Save pending source edits first. With two files, translate the editable track into the reference language and choose **Preview translation-based sync**. SubLoader compares the translated lines to the reference and proposes new times for the original editable track. It keeps both original texts, honors manual matches and declines weak evidence. Check the preview and choose **Apply Sync** or **Discard**.
 - **Show only the cue list**, **Hide preview** and **Hide text editor** adjust the workspace. The transport remains available.
 - **Save a copy** never overwrites an existing file. A single-track SRT copy becomes the saved baseline. Other formats and bilingual exports leave any unsaved working edits open. SRT style and placement support varies by player. Conversion of VTT, ASS and SSA keeps plain dialogue and timing. ASS and SSA have centisecond precision.
 
@@ -94,6 +110,6 @@ Without media, the subtitle clock and black preview work offline. For video and 
 ## Redundancy checks
 
 - One Export action handles single and bilingual output. A save prompt appears only when leaving with changes.
-- The toolbar owns cleanup. The former standalone Cleaning tab is removed. File utilities retain direct file conversion, encoding, validation, clipping shifts and advanced timing review.
-- Translation and Dual subtitles are nested destinations with retained shortcuts. The focused editor has one transport and one formatting toolbar.
+- The toolbar owns file utilities. Advanced timing can export an independent SRT preview of the open tracks.
+- Empty, single and Dual share a command registry and playback controls.
 - Automated tests compare the command table to the command registry, check unique shortcuts and inspect rendered controls at seven widths. Separate tests exercise cue edits, locked references, navigation and playback gestures.

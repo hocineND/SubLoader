@@ -348,7 +348,7 @@ mod tests {
                 if app.page == 0 {
                     super::super::show(app, ui);
                 } else {
-                    app.dual.show(ui, &mut app.recent);
+                    app.tools.show(ui, &mut app.recent);
                 }
             })
         };
@@ -401,7 +401,7 @@ mod tests {
                 ],
             );
         }
-        assert_eq!(app.page, 6);
+        assert_eq!(app.page, 3);
         assert!(app.downloads.errors.is_empty());
         assert_eq!(
             app.recent.suggestion(),

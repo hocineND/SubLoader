@@ -20,7 +20,7 @@ Record the executable commit, Windows version, display scaling and results. Do n
 - [ ] Resize from minimum to maximized; toggle sidebar; confirm controls remain visible.
 - [ ] Search the same title as Movies and TV series in German, English and Arabic. Check poster and list views, filters, adaptive result rows and optional episode grouping. Confirm film folders have no S00 suffix.
 - [ ] Select an episode, then a different season. Check the episode resets. Use **Find another episode** to request a missing episode and clear the request to return to the whole series.
-- [ ] Try a movie with a unique matched release in German and Arabic. **Save 2 and review** should ask for one destination. Verify the two saved SRTs are handed to Dual subtitles. Test an error on one download and confirm an earlier SRT is never substituted. Check that ambiguous releases have only single-file actions.
+- [ ] Try a movie with a unique matched release in German and Arabic. **Save 2 and review** should ask for one destination. Verify the two saved SRTs are opened in the same editor in Dual mode. Test an error on one download and confirm an earlier SRT is never substituted. Check that ambiguous releases have only single-file actions.
 - [ ] Run the [German and Arabic sample check](acceptance-tests.md) with 0 and 200 ms tolerance. Check the preview and exported SRT, WebVTT and ASS in compatible players. Check right-to-left text, punctuation, timing and both separate and reversed ASS positions.
 - [ ] On builds with the [full-file timing review](acceptance-tests.md#check-a-longer-pair), try the late gap and 2.5-second delay. Check **Preview shift**, **Undo shift** and full export with **One track only** active. At narrow widths, verify the page controls and Arabic text are fully visible with Touch controls.
 - [ ] Test live SubDL and OpenSubtitles search/download with personal credentials; confirm provider warnings and pagination.
@@ -30,7 +30,9 @@ Record the executable commit, Windows version, display scaling and results. Do n
 - [ ] Import a trusted protocol-v1 test worker ZIP locally and from HTTPS; test bad checksum, cancellation, handshake, removal.
 - [ ] Test translation protocol with a compatible trusted test worker if available. Test the Ollama route separately as described below.
 - [ ] Open the [editor](editor-buttons.md) with Ctrl+3. Edit a cue, check **Undo** and **Redo**, then press Ctrl+S and verify **Export → Save a copy…** preserves the original. Make another edit and check the unsaved changes prompt on close.
-- [ ] Edit the first cue. From **More**, open **File utilities** and **Dual subtitles** in turn. Verify that returning to the editor preserves the draft. Choose **More → Translate working copy**, then **Check first cue**. Confirm the edited dialogue appears before granting translation approval.
+- [ ] Start in an empty editor. Drop a subtitle, edit the first cue, then drop another subtitle. Confirm the editor stays open, Dual activates and the first edit and playhead survive. Toggle Dual twice and check the same reference. Try two simultaneous drops, a duplicate, a malformed file and a third track.
+- [ ] Check **Timing**, **Encoding**, **Format** and **Validate** below the grid. Choose **Translate → Check first cue**. Confirm edits appear before approval. In Dual, review translation-assisted timing, apply and undo. Verify both original texts.
+- [ ] Look up a Library title with many poster results. Check scrolling to the last result on a short window and the full-height poster gallery on a wide one.
 - [ ] Check memory and responsiveness during network/file jobs.
 - [ ] Confirm all CI checks pass for exact release candidate commit.
 - [ ] Follow the [distribution checklist](update-distribution.md). Review the exact main CI files and record their source, run and manifest hash in a later clearance commit on main. Only after approval, tag the original reviewed source commit.

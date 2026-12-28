@@ -45,9 +45,9 @@ With catalog metadata, a movie saves under `Title (Year)/`. Episode 3 of season 
 
 An automatic suggestion requires a single matching release for both languages, including the same cut, resolution, source and group. Movies require a year. Series require the same episode. Editing the detected identity or finding ambiguous releases leaves the choice to you. Filtering the results cannot turn an ambiguous pair into a recommendation.
 
-**Timing review.** Each result must provide one distinct SRT. The app checks the saved filenames again. When timing evidence is strong, the preview can shift the track opposite the **Timing reference** or correct gradual drift. A recognized German and Arabic pair defaults to Arabic as the reference. This aligns the two subtitle tracks with each other. Check the video separately for lip sync.
+**Timing review.** Each result must provide one distinct SRT. The app checks the saved filenames again and opens both files in **Editor**. For a recognized German and Arabic pair, German is editable and Arabic supplies the timing. When the evidence is strong and there are no manual matches, the editor can preview a shift or a gradual drift correction. Check the video separately for lip sync.
 
-Automatic corrections require at least eight timing matches covering at least 60% of the longer cue list, at least a minute of dialogue span on both tracks, an offset within 30 seconds, and a timing tolerance of 200 ms or less. Corrected overlap must reach 90% and improve by at least ten percentage points. **Undo shift** or **Undo correction** restores the baseline preview. Export to a new file only after review.
+Automatic corrections require at least eight timing matches covering at least 60% of the longer cue list, at least a minute of dialogue span on both tracks, an offset within 30 seconds, and a timing tolerance of 200 ms or less. Corrected overlap must reach 90% and improve by at least ten percentage points. Choose **Apply Sync** or **Discard**. You can undo an applied change before exporting a new copy.
 
 ## Save and preview results
 
@@ -63,70 +63,67 @@ SubLoader remembers up to 500 downloads locally in `downloads.json` beside setti
 
 1. Open **Library** with Ctrl+2. It includes subtitle files in the download folder, individual files from download history and folders you add. Press F5 after moving files. Scans stay local and stop after five directory levels or 10,000 entries.
 2. Search by title, filename, release or language. Open a movie or choose a series, season and episode. Use **Match title** to correct a name locally. **Find posters** explicitly looks up a [Cinemeta match](../POSTERS.md). Neither action renames the files.
-3. Choose **Edit** beside an SRT. When a release has a unique second-language match, the editor shows the overlapping dialogue as a read-only reference. For a timing comparison, use **Review pair**. If several editions compete, select the files in **Dual subtitles** yourself.
+3. Choose **Edit** beside an SRT. When a release has a unique second-language match, the editor shows it as a locked reference. **Review pair** also opens both tracks in the editor. If several editions compete, drop the two files you want onto the grid.
 4. In the [editor](editor-buttons.md), press Ctrl+S to open **Export**. Choose **SRT → Save a copy…** and a new filename. **Resume** remembers the file and cue on disk. Save before leaving to keep text or timing changes. Use **Locate file** if the last file moved.
 5. The Library menu offers **Manage folders**. Removing a folder stops scanning it. **Forget Library activity** clears matches, up to 500 edited copy shortcuts and the last cue. Both actions leave files on disk. Download history is managed separately.
 
 ## Combine two tracks
 
-Check two different languages for one movie or episode and choose **Dual subtitles**. Missing files download first. The app opens the timing preview when each result has one SRT. German goes above Arabic. Review timing and any proposed shift before exporting. Use manual track selection for packs or conflicting episodes.
+Open **Editor** (Ctrl+3) and drop two subtitle files onto the grid. If one file is already open, click **Dual** in the toolbar below the grid and choose the reference. Ctrl+7 opens Dual inside Editor. Ctrl+D hides or shows the second track and the matching controls.
 
-Track badges follow the files when you swap them. For local files, a suffix such as `Film.de.srt` or `Film.[ara].srt` can supply a display label. Files without a recognized language keep their **Top** or **Bottom** label. Check the dialogue in the preview.
-
-**Save 2 and review** looks for a single unambiguous release match in the filtered results. It checks filename details such as resolution, source and group. It cannot verify the translation or timing. If there are multiple possible pairs, choose the releases yourself.
+From **Search**, choose **Save 2 and review** for a unique matching release or select two releases for the same movie or episode. Enable **Settings → Downloads → Extract archives** before downloading ZIPs. If one download fails, keep the successful file and use **Save** for the missing language. For season packs use **Downloads → Episode pairs**.
 
 ```mermaid
 flowchart TD
-    Saved["Downloaded subtitles"] --> Pair{"Two suitable SRTs?"}
-    Pair -->|Yes| Open["Open in Dual subtitles"]
-    Pair -->|No| Manual["Choose files in Dual subtitles"]
-    Local["Existing files"] --> Manual
-    Open --> Check["Compare tracks"]
-    Manual --> Check
-    Check -->|Missing dialogue| Gaps["One track only"]
-    Gaps --> Check
-    Check -->|Shift suggested| Shift["Preview shift or undo"]
-    Shift --> Check
-    Check -->|Tolerance or encoding| Adjust["Options → Return to preview"]
-    Adjust --> Check
-    Check -->|Ready| Format{"Desired layout?"}
-    Format -->|Stacked lines| Stacked["SRT, WebVTT or stacked ASS"]
-    Format -->|Separate edges| Positioned["Separate or reversed ASS"]
-    Stacked --> Export["Export to a new file"]
-    Positioned --> Export
+    Local["Drop two files"] --> Dual["Editor in Dual mode"]
+    Search["Review a pair from Search or Library"] --> Dual
+    Dual --> Check{"Correct timing on the right?"}
+    Check -->|No| Swap["Swap tracks"]
+    Swap --> Check
+    Check -->|Yes| Match["Link corresponding lines"]
+    Match --> Preview["Preview Smart Sync"]
+    Preview -->|Discard and adjust| Match
+    Preview -->|Apply Sync| Export["Export a new copy"]
 ```
 
-1. For a downloaded pair, turn on **Settings → Downloads → Extract archives** before downloading ZIPs. If one download fails, keep the successful file and use **Save** for the missing language. For season packs, check that both files belong to the same episode.
-2. Choose **Open in Dual subtitles** when offered. For local files, choose **Editor → Dual subtitles** (Ctrl+7) and browse for two different SRTs. Select **Timing reference** on the track that fits the video. A German and Arabic pair normally opens with German on top and Arabic as the reference. If the filenames identify different episodes, SubLoader warns you and withholds shift suggestions. Check both files before exporting manually.
-3. Once both files load, **Compare** shows each track separately. **Playback** shows the reading order. Browse 32 intervals per page using the arrows or enter a page number. **One track only** finds intervals with dialogue on just one track across the entire file. Select it again to see all intervals.
-4. Check **timing overlap**. This is the percentage of subtitled time when both tracks are visible, after timing adjustments. Silence between lines is excluded. Even a perfect overlap cannot confirm that the lines mean the same thing.
-5. If the other track is consistently early or late, try **Preview shift** when offered. Check the beginning, middle and end. **Undo shift** restores the preview with the same tolerance. Neither action modifies the source files.
-6. Choose a format and **Export…** to an unused filename. Every page and all unmatched dialogue are included, even with the filter on. Test the result in your intended player.
+1. Check both filenames and play a few lines. The left track is editable. The right track is locked. The outer columns show start and end times. **Swap tracks** exchanges the roles. Save any edits as an SRT copy before swapping.
+2. Drag **Warte kurz.** from the German column onto **انتظر لحظة.** in the Arabic column, even if they are on different rows. Alternatively, turn on **Match** and click the two cues in turn. This records a match without changing either track’s timing.
+3. For a split sentence, hold Ctrl and click consecutive cues on each side. Release Ctrl to link the group. Keep groups in dialogue order. To correct a match, right-click a linked cue and choose **Unlink match**.
+4. Choose **Smart Sync**. A single linked cue takes the reference times. A group can stretch to fit its reference span. Check the beginning, middle and end. **Apply Sync** updates the editable track. **Discard** leaves the timing unchanged.
+5. Press Ctrl+S, check **Include the reference as bilingual subtitles**, choose SRT, VTT, ASS or SSA and select **Save a copy…**. The editable dialogue appears above the reference. Unmatched lines are included. Leave the box clear to save just the editable track.
+
+To test a timing method separately, open **Timing → Advanced timing and SRT export…**. Use automatic alignment with optional pins, manual speed and delay, line pairing or same-language comparison. **Generate preview** uses the current tracks. **Export SRT copy…** writes a separate file and leaves the grid unchanged.
 
 ### Timing and placement
 
+For more layout options or to compare saved versions, choose **More → Advanced file comparison and export…**. This dialog reads SRT files from disk. Save an SRT copy first to include current edits. **Back to Editor** returns to the grid.
+
+- **Compare** shows each track separately. **Playback** shows the reading order. Browse 32 intervals per page. **One track only** finds intervals with dialogue on just one track across the entire file. Select it again to clear the filter.
+- **Timing reference** keeps one file’s times fixed. **Timing overlap** measures the share of subtitled time when both tracks are visible. A high overlap cannot verify the translation.
 - **Options → Match recurring endings** removes short repeated differences in the end times of clearly paired lines. [See the timing rules](smart-sync.md#match-recurring-endings).
 - **Options → Timing tolerance (ms)** adjusts nearby edges of overlapping cues against the selected reference. The default is 200 ms. After changing tolerance or encoding, choose **Return to preview**. For original timing, use zero tolerance and leave any shift off.
 - **Preview shift** moves the non-reference track before applying tolerance. SubLoader looks locally for a consistent offset of 350 ms to 30 seconds across all thirds of both tracks. It requires at least eight matching cue times spanning a minute or more. The suggested change must bring overlap to at least 60% and improve it by at least 10 percentage points. Short samples, competing matches and changing delays may yield no suggestion.
 - **Swap tracks** changes the reading order. The reference stays on the same file. **SRT**, **WebVTT** and **ASS · stacked** put the top text first. In compatible players, **ASS · separate** places the tracks on opposite screen edges. **ASS · reversed** places the bottom track above the top track while keeping the timing reference fixed.
 
-For a concrete example of short flashes and missing dialogue, [try the two sample tracks](acceptance-tests.md).
+**Undo shift** restores the previous timing. **Export…** includes every page and all unmatched dialogue, even with the filter on. Test the result in your intended player.
 
+For a concrete example of short flashes and missing dialogue, [try the two sample tracks](acceptance-tests.md).
 
 ## Local models
 
 1. Install and start [Ollama for Windows](https://ollama.com/download/windows). Use a trusted installation listening on `127.0.0.1:11434`. SubLoader disables HTTP proxies and redirects for these calls, uses fixed model names and rejects remote model metadata. The local service can read submitted dialogue.
-2. Open **Editor → Translation** (Ctrl+4), then choose **Ollama → Check installed**. Choose **Download** only for the feature you need. [TranslateGemma 4B](https://ollama.com/library/translategemma:4b) is about 3.3 GB. [Qwen3 Embedding 0.6B](https://ollama.com/library/qwen3-embedding:0.6b) is about 639 MB. Review each model's terms. Ollama manages storage and integrity checks. Downloads require internet access and may leave partial data in Ollama's cache.
-3. Choose **Select SRT…** for a saved file or **More → Translate working copy** in the editor to include current edits. Set **From** and **To**, then authorize local processing and choose **Translate**. **Keep original dialogue** puts the translation below each original cue. Check the preview and choose **Save translated copy…**. Translation handles up to 5,000 cues, 4,096 bytes per cue and 4 MiB per SRT. Repeated identical cues reuse their translation within that job. Names, style and ambiguous dialogue need human review.
-4. For matching open **Dual subtitles → More tools → Local Qwen3 comparison**. Choose **Compare this pair locally** or **Rank local subtitles…** for up to eight alternative tracks. These actions submit the selected dialogue to local Ollama. **Review** reruns the chosen comparison before offering a correction. With the models installed, both features can run without internet access.
+2. Open **Editor → Translate** (Ctrl+4), then choose **Ollama → Check installed**. Choose **Download** only for the feature you need. [TranslateGemma 4B](https://ollama.com/library/translategemma:4b) is about 3.3 GB. [Qwen3 Embedding 0.6B](https://ollama.com/library/qwen3-embedding:0.6b) is about 639 MB. Review each model's terms. Ollama manages storage and integrity checks. Downloads require internet access and may leave partial data in Ollama's cache.
+3. The dialog uses the current working copy. If the editor is empty, choose **Select SRT…**. Set **From** and **To**, authorize local processing and choose **Translate**. **Keep original dialogue** puts the translation below each original cue. Check the preview and choose **Save translated copy…**. Translation handles up to 5,000 cues, 4,096 bytes per cue and 4 MiB per SRT. Repeated identical cues reuse their translation within that job. Names, style and ambiguous dialogue need human review.
+4. With one track open, **Open translation in Dual** puts the editable translation beside the locked original. With an existing reference, translate into its language and choose **Preview translation-based sync**. This aligns timing while keeping both original texts and your manual matches. Review the result before choosing **Apply Sync**.
+5. To compare saved files, open **More → Advanced file comparison and export… → More tools → Local Qwen3 comparison**. Choose **Compare this pair locally** or **Rank local subtitles…** for up to eight alternative tracks. These actions submit the selected dialogue to local Ollama. **Review** reruns the chosen comparison before offering a correction. With the models installed, both features can run without internet access.
 
-The matching model compares single lines and adjacent cue pairs in order. It excludes repeated passages and considers duration, nearby dialogue and time differences up to 60 seconds. Tracks must be sorted and contain 8–5,000 cues each. Sparse, ambiguous or inconsistent evidence can prevent a correction. An anchor count measures timing evidence, not translation quality. Check **One track only** before exporting.
+The matching model compares single lines and adjacent cue pairs in order. It excludes repeated passages and considers duration, nearby dialogue and time differences up to 60 seconds. Tracks must be sorted and contain 8–5,000 cues each. Sparse, ambiguous or inconsistent evidence can prevent a correction. Anchor counts describe timing evidence. Review translation quality separately and check **One track only** before exporting.
 
 **Cancel** is cooperative. A pending local request may finish before the interface stops. If the service is unreachable, start Ollama and check the installed list. If the models exceed available memory, use the manual comparison below or choose a compatible extension worker.
 
 ## Compare bilingual candidates
 
-- **Downloads → Episode pairs** groups extracted SRT files by saved title, year when known, season and episode. When several versions exist, choose both files. **Review pair** opens the preview. Leave incomplete episodes alone.
-- **Dual subtitles → More tools → Compare dialogue** accepts an SRT translation of the timing reference in the other language with identical timestamps. Compare the current pair or rank up to eight alternative files. Only the files you select are read. Unique normalized passages of one or two consecutive cues provide timing anchors. Paraphrases can go unmatched. The translation never replaces the original wording.
+- **Downloads → Episode pairs** groups extracted SRT files by saved title, year when known, season and episode. When several versions exist, choose both files. **Review pair** opens both files in the editor.
+- In **More → Advanced file comparison and export…**, choose **More tools → Compare dialogue**. This accepts an SRT translation of the timing reference in the other language with identical timestamps. Compare the current pair or rank up to eight alternative files. Only the files you select are read. Unique normalized passages of one or two consecutive cues provide timing anchors. Paraphrases can go unmatched. The translation never replaces the original wording.
 - Check the overlap, missing passages and drift. Preview a proposed correction before exporting. A sharp timing change can indicate an inserted scene. Keep the original timestamps if the comparison is uncertain.
-- For recognized German or English over Arabic, **Translate gaps** saves a new SRT containing only top cues with no time overlap. Check the timeline first. The Translate screen requires explicit approval before starting a worker. The result remains a separate file.
+- For recognized German or English over Arabic, **Translate gaps** saves a new SRT containing only top cues with no time overlap. Check the timeline first. The Translate dialog requires explicit approval before starting a worker. The result remains a separate file.

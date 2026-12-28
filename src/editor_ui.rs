@@ -7,12 +7,16 @@ mod anchored;
 mod dock;
 mod dual_bar;
 mod edits;
+mod empty;
 mod formatting;
 mod grid;
+mod handoff;
 mod links;
 mod media;
 mod session;
 mod timeline;
+mod translated;
+mod utility;
 mod view;
 use edits::Change;
 pub(crate) use session::Destination;
@@ -29,6 +33,7 @@ pub(crate) struct Editor {
     selected: usize,
     draft: Draft,
     dirty: bool,
+    unsaved_translation: bool,
     changes: usize,
     structural_change: bool,
     bytes: usize,
@@ -58,6 +63,7 @@ pub(crate) enum Action {
     Leave,
     Save { leave: bool },
     Navigate(Destination),
+    OpenRecent(std::path::PathBuf),
     ReferenceDownload(std::path::PathBuf),
 }
 
@@ -109,6 +115,8 @@ impl Editor {
             ..Self::default()
         };
         editor.session.dual_open = editor.reference.is_some();
+        editor.session.list_only = true;
+        editor.list_open = true;
         editor.bind_links(true);
         editor.reindex();
         editor.select(cue.min(editor.cues.len() - 1));
@@ -123,7 +131,7 @@ impl Editor {
         self.selected
     }
     pub(crate) fn has_edits(&self) -> bool {
-        self.dirty || self.changes > 0
+        self.unsaved_translation || self.dirty || self.changes > 0
     }
     pub(crate) fn reset(&mut self) {
         *self = Self::default();
@@ -139,6 +147,7 @@ impl Editor {
     }
 
     pub(crate) fn mark_saved(&mut self) {
+        self.unsaved_translation = false;
         self.baseline.clone_from(&self.cues);
         self.bind_links(false);
         self.changes = 0;

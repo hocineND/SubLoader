@@ -93,14 +93,12 @@ fn save_copy(path: &Path, cues: &[Cue], marks: bool) -> Result<(), String> {
 }
 
 fn run(
-    source: Source,
+    cues: Arc<[Cue]>,
     engine: Engine,
     bilingual: bool,
-    encoding: Encoding,
     cancel: Cancel,
     progress: Arc<std::sync::atomic::AtomicUsize>,
 ) -> Result<Vec<Cue>, String> {
-    let cues = source.cues(encoding)?;
     let (id, german) = match engine {
         Engine::Local(from, to) => {
             let translated = Local::new(cancel)?.translate(&cues, from, to, &progress)?;
@@ -131,6 +129,8 @@ fn run(
     }
     assemble(&cues, translated, bilingual)
 }
+type Completed = (Arc<[Cue]>, Vec<Cue>);
+
 #[derive(Default)]
 pub(crate) struct Translation {
     worker: bool,
@@ -145,7 +145,8 @@ pub(crate) struct Translation {
     id: String,
     bilingual: bool,
     encoding: Encoding,
-    pending: Option<Receiver<Result<Vec<Cue>, String>>>,
+    pending: Option<Receiver<Result<Completed, String>>>,
+    original: Option<Arc<[Cue]>>,
     cancel: Option<Cancel>,
     progress: Arc<std::sync::atomic::AtomicUsize>,
     output: Vec<Cue>,
@@ -155,6 +156,7 @@ pub(crate) struct Translation {
 impl Translation {
     fn set_source(&mut self, source: Source, code: Option<&str>) {
         self.source = Some(source);
+        self.original = None;
         self.from = SOURCES
             .iter()
             .position(|&s| Some(s) == code)
@@ -276,7 +278,8 @@ impl Translation {
         }
     }
     fn source_panel(&mut self, ui: &mut egui::Ui) {
-        if ui.button("Select SRT…").clicked() {
+        if !matches!(self.source, Some(Source::Editor { .. })) && ui.button("Select SRT…").clicked()
+        {
             if let Some(p) = rfd::FileDialog::new()
                 .add_filter("SubRip", &["srt"])
                 .pick_file()
@@ -313,7 +316,100 @@ impl Translation {
             c.store(true, Ordering::Release);
         }
     }
-    pub(crate) fn show(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn clear_source(&mut self) {
+        self.original = None;
+        self.source = None;
+        self.approved = false;
+        self.output.clear();
+        self.status.clear();
+    }
+    pub(crate) fn prefer_target(&mut self, lang: &str) {
+        if let Some(i) = TARGETS
+            .iter()
+            .position(|&s| Some(s) == crate::language::code(lang))
+        {
+            self.to = i;
+            if TARGETS[i] != "AR" {
+                self.worker = false;
+            }
+        }
+    }
+
+    fn send_to_editor(
+        &mut self,
+        ctx: &egui::Context,
+        tools: &mut crate::tools_ui::Tools,
+    ) -> Result<(), String> {
+        let path = self
+            .source
+            .as_ref()
+            .ok_or("Select a subtitle first.")?
+            .as_path();
+        let original = self
+            .original
+            .as_ref()
+            .ok_or("Translate the current subtitle first.")?;
+        let source = *SOURCES
+            .get(self.from)
+            .ok_or("Choose the original language.")?;
+        let target = if self.worker {
+            "AR"
+        } else {
+            *TARGETS.get(self.to).ok_or("Choose a target language.")?
+        };
+        let mut translated = self.output.clone();
+        if self.bilingual {
+            for (cue, old) in translated.iter_mut().zip(original.iter()) {
+                cue.text = cue
+                    .text
+                    .strip_prefix(&old.text)
+                    .and_then(|s| s.strip_prefix('\n'))
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or("The bilingual preview no longer matches the original.")?
+                    .to_owned();
+            }
+        }
+        tools.accept_translation(ctx, path, source, original, target, translated)?;
+        self.clear_source();
+        Ok(())
+    }
+
+    pub(crate) fn dialog(&mut self, ui: &egui::Ui, tools: &mut crate::tools_ui::Tools) -> bool {
+        let mut done = false;
+        let modal = egui::Modal::new("editor-translate".into()).show(ui.ctx(), |ui| {
+            let bounds = ui.ctx().content_rect();
+            ui.set_width((bounds.width() - 55.).clamp(210., 680.));
+            ui.horizontal_wrapped(|ui| {
+                ui.heading("Translate");
+                if ui.add_enabled(!self.active(), egui::Button::new("Back to Editor")).clicked() {
+                    ui.close();
+                }
+            });
+            ui.separator();
+            let sync = tools.editor_tracks().1.is_some();
+            egui::ScrollArea::vertical()
+                .id_salt("translator-controls")
+                .max_height((bounds.height() - 135.).clamp(125., 745.))
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let hint = if sync {
+                        "Translate into the reference language to match lines. Both original texts are kept."
+                    } else {
+                        "Open the translation in Dual beside the locked original, or save a translated copy."
+                    };
+                    ui.weak(hint);
+                    self.show(ui, tools, sync, &mut done);
+                });
+        });
+        done || modal.should_close() && !self.active()
+    }
+    fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        tools: &mut crate::tools_ui::Tools,
+        sync: bool,
+        done: &mut bool,
+    ) {
         if let Some(rx) = &self.model_job {
             match rx.try_recv() {
                 Ok(result) => {
@@ -346,7 +442,8 @@ impl Translation {
                     self.pending = None;
                     self.cancel = None;
                     match result {
-                        Ok(cues) => {
+                        Ok((original, cues)) => {
+                            self.original = Some(original);
                             self.status = format!("{} cues translated", cues.len());
                             self.output = cues;
                         }
@@ -363,7 +460,6 @@ impl Translation {
                     .request_repaint_after(std::time::Duration::from_millis(100)),
             }
         }
-        crate::theme::page_heading(ui, "Offline translation");
         let busy = self.active();
         ui.add_enabled_ui(!busy, |ui| {
             let mut changed = false;
@@ -513,7 +609,12 @@ impl Translation {
                     self.pending = Some(rx);
                     let ctx = ui.ctx().clone();
                     std::thread::spawn(move || {
-                        let _ = tx.send(run(source, engine, bilingual, encoding, cancel, progress));
+                        let result = source.cues(encoding).and_then(|original| {
+                            let output =
+                                run(original.clone(), engine, bilingual, cancel, progress)?;
+                            Ok((original, output))
+                        });
+                        let _ = tx.send(result);
                         ctx.request_repaint();
                     });
                 }
@@ -530,6 +631,25 @@ impl Translation {
         }
         crate::theme::task_status(ui, &self.status);
         if !self.output.is_empty() {
+            if ui
+                .add_enabled(
+                    !self.active(),
+                    egui::Button::new(if sync {
+                        "Preview translation-based sync"
+                    } else {
+                        "Open translation in Dual"
+                    }),
+                )
+                .clicked()
+            {
+                match self.send_to_editor(ui.ctx(), tools) {
+                    Ok(()) => {
+                        *done = true;
+                        return;
+                    }
+                    Err(e) => self.status = e,
+                }
+            }
             ui.checkbox(
                 self.rtl_marks.get_or_insert(true),
                 "Protect RTL punctuation in exports",
@@ -603,6 +723,49 @@ mod tests {
         let out = assemble(&cues, vec!["صباح الخير!".into()], true).unwrap();
         assert_eq!((out[0].start_ms, out[0].end_ms), (18_060, 20_062));
         assert_eq!(out[0].text, "<i>Guten Morgen!</i>\nصباح الخير!");
+    }
+
+    #[test]
+    fn translation_becomes_an_unsaved_editable_track_and_preserves_locked_original() {
+        let mut t = Translation::default();
+        let ctx = egui::Context::default();
+        let mut tools = crate::tools_ui::Tools::studio();
+        let path = PathBuf::from("nonexistent/Wunderkerzen.de.srt");
+        let source = vec![edited_cue()];
+        assert!(t.load_editor("DE".into(), source.clone(), path.clone()));
+        t.bilingual = true;
+        t.original = Some(source.clone().into());
+        t.output = assemble(&source, vec!["صباح الخير!".into()], true).unwrap();
+        t.send_to_editor(&ctx, &mut tools).unwrap();
+        assert!(!t.has_preview() && !t.approved);
+        assert!(tools.has_unsaved_edits() && !tools.can_load_downloads());
+        assert_eq!(tools.reference_code(), Some("DE"));
+        assert_eq!(tools.editor_tracks().1, Some(&path));
+        let (lang, cues, proposal) = tools.translation_snapshot().unwrap();
+        assert_ne!(proposal, path);
+        assert_eq!(lang, "AR");
+        assert_eq!(cues[0].text, "صباح الخير!");
+        assert_eq!((cues[0].start_ms, cues[0].end_ms), (18_060, 20_062));
+        assert!(!proposal.exists());
+    }
+    #[test]
+    fn a_stale_translation_cannot_replace_the_open_editor() {
+        let mut t = Translation::default();
+        let mut tools = crate::tools_ui::Tools::studio();
+        let path = PathBuf::from("docs/samples/spark.de.srt");
+        let other = PathBuf::from("docs/samples/spark.ar.srt");
+        let mut recent = crate::recent_tracks::RecentTracks::default();
+        recent.select_pair(1, ("DE".into(), path.clone()), ("AR".into(), other));
+        tools.open_recent_pair(&recent).unwrap();
+        let original = tools.translation_snapshot().unwrap();
+        assert!(t.load_editor("DE".into(), vec![edited_cue()], path));
+        t.original = Some(vec![edited_cue()].into());
+        t.output = assemble(&[edited_cue()], vec!["مرحبا".into()], false).unwrap();
+        assert!(t
+            .send_to_editor(&egui::Context::default(), &mut tools)
+            .is_err());
+        assert_eq!(tools.translation_snapshot().unwrap(), original);
+        assert!(t.has_preview());
     }
 
     #[test]

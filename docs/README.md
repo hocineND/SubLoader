@@ -15,7 +15,7 @@ Looking for two languages on the same video? [Follow a search from title to expo
 
 The sidebar collapses to icons when the window is narrow. Hover over an icon for its destination and shortcut.
 
-The Editor start screen also offers [Translation](interactions.md#local-files-and-translation) (Ctrl+4), [Dual subtitles](user-flows.md#combine-two-tracks) (Ctrl+7) and [File utilities](interactions.md#subtitle-tools). While editing, open **More** to translate the working copy, review two files or use file utilities.
+Drop one or two subtitles into **Editor**. The [toolbar below the grid](interactions.md#subtitle-tools) contains timing, validation, conversion and translation controls. Ctrl+7 opens [Dual mode](user-flows.md#combine-two-tracks) in Editor. Ctrl+D toggles it. Ctrl+4 opens the [Translate dialog](interactions.md#local-files-and-translation).
 
 ## Guides and project records
 

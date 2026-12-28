@@ -194,16 +194,17 @@ pub fn advance(app: &mut App, ctx: &egui::Context) {
                 d.errors.push("Check the saved filenames against the video before merging. Automatic alignment skipped.".into());
             }
             if app.page == 0 && !app.settings {
-                let opened = if auto {
-                    app.dual.load_video_pair(&app.recent)
-                } else {
-                    app.dual.load_downloads(&app.recent)
-                };
-                if opened { app.page = 6; }
+                match app.tools.open_recent_pair(&app.recent) {
+                    Ok(())=>{
+                        app.page=3;
+                        if auto { app.tools.preview_video_pair(ctx); }
+                    }
+                    Err(e)=>d.errors.push(e),
+                }
             }
         } else if d.errors.is_empty() {
             d.errors
-                .push("Choose one extracted SRT per language in Dual subtitles.".into());
+                .push("Choose one extracted SRT per language in the editor.".into());
         }
     }
     if !d.errors.is_empty() {
@@ -406,7 +407,8 @@ mod tests {
             .any(|line| line == "مرحبا"));
         app.downloads.pair = Some(PendingPair { tracks: pair, video: None });
         advance(&mut app, &ctx);
-        assert_eq!(app.page, 6);
+        assert_eq!(app.page, 3);
+        assert_eq!(app.tools.editor_tracks(),(Some(&de),Some(&ar)));
         assert_eq!(app.recent.suggestion(), (Some(de), Some(ar)));
         std::fs::remove_dir_all(folder).unwrap();
     }
@@ -563,11 +565,10 @@ pub(crate) fn page(app: &mut App, ui: &mut egui::Ui) {
         }
     });
     if let Some([a, b]) = pair {
-        if app.dual.can_load_downloads() {
-            app.recent.select_pair(app.search_generation, a, b);
-            if app.dual.load_downloads(&app.recent) {
-                app.page = 6;
-            }
+        app.recent.select_pair(app.search_generation, a, b);
+        match app.tools.open_recent_pair(&app.recent) {
+            Ok(())=>app.page=3,
+            Err(e)=>app.download_feedback=Feedback::Error(e),
         }
     }
     if let Some(id) = preview {

@@ -1,7 +1,6 @@
-//! Subtitle Studio handoff, locked reference tracks, and copy-only saves.
+//! Unified editor handoff, locked reference tracks, and copy-only saves.
 use crate::editor_ui::{Action, Destination, Editor};
 use crate::{
-    icons::{self, Icon},
     language,
     recent_tracks::RecentTracks,
     subtitle_encoding::Encoding,
@@ -15,7 +14,7 @@ use std::{
     sync::mpsc,
 };
 
-fn read_track(path: &PathBuf, encoding: Encoding) -> Result<Vec<Cue>, String> {
+pub(super) fn read_track(path: &PathBuf, encoding: Encoding) -> Result<Vec<Cue>, String> {
     let format = Format::from_path(path)?;
     if !path.is_file() {
         return Err("Choose an existing subtitle file.".into());
@@ -28,11 +27,11 @@ fn read_track(path: &PathBuf, encoding: Encoding) -> Result<Vec<Cue>, String> {
     subtitle_formats::parse(&text, format)
 }
 
-fn same_file(a: &Path, b: &Path) -> bool {
+pub(super) fn same_file(a: &Path, b: &Path) -> bool {
     a == b || matches!((a.canonicalize(),b.canonicalize()), (Ok(x),Ok(y)) if x==y)
 }
 
-fn filename(path: &Path) -> String {
+pub(super) fn filename(path: &Path) -> String {
     path.file_name()
         .unwrap_or_default()
         .to_string_lossy()
@@ -255,11 +254,12 @@ impl Tools {
         self.editor_back = self.library_edit;
         self.library_edit = false;
         self.editor_reference = None;
+        self.primary = None;
         self.clear_preview();
     }
 
-    fn can_change_track(&self) -> Result<(), String> {
-        if self.pending.is_some() {
+    pub(super) fn can_change_track(&self) -> Result<(), String> {
+        if self.pending.is_some() || self.editor.busy() {
             Err("Wait for the current file to finish opening.".into())
         } else if self.has_unsaved_edits() {
             Err("Save your edits as a copy before changing tracks.".into())
@@ -268,7 +268,7 @@ impl Tools {
         }
     }
 
-    fn open_local(&mut self, path: PathBuf, language: String) -> Result<(), String> {
+    pub(super) fn open_local(&mut self, path: PathBuf, language: String) -> Result<(), String> {
         self.can_change_track()?;
         // Do not release an existing document, its preview or its reference
         // until the new subtitle has been decoded and validated in full.
@@ -284,7 +284,11 @@ impl Tools {
         else {
             return Err("Could not open this subtitle.".into());
         };
-        self.editor = *editor;
+        let mut next = *editor;
+        if !self.editor.loaded() && self.editor.dual_open() {
+            next.set_dual(true)?;
+        }
+        self.editor = next;
         self.primary = Some(path);
         self.editor_reference = None;
         self.library_edit = false;
@@ -325,7 +329,7 @@ impl Tools {
         Ok(())
     }
 
-    fn add_reference(&mut self, path: PathBuf, language: String) -> Result<(), String> {
+    pub(super) fn add_reference(&mut self, path: PathBuf, language: String) -> Result<(), String> {
         if self.primary.as_ref().is_some_and(|p| same_file(p, &path)) {
             return Err("Choose a different file for the locked reference.".into());
         }
@@ -379,6 +383,17 @@ impl Tools {
 
     fn navigate(&mut self, target: Destination, recent: &RecentTracks) -> Result<(), String> {
         match target {
+            Destination::ImportSettings => self.open_import(),
+            Destination::Inspect => self.open_inspection()?,
+            Destination::Open if !self.editor.loaded() => {
+                if let Some(paths) = rfd::FileDialog::new()
+                    .set_title("Open one or two subtitles")
+                    .add_filter("Subtitles", &["srt", "vtt", "ass", "ssa"])
+                    .pick_files()
+                {
+                    self.drop_subtitles(paths, recent)?;
+                }
+            }
             Destination::Open | Destination::Reference | Destination::Secondary => {
                 if target != Destination::Reference {
                     self.can_change_track()?;
@@ -408,7 +423,9 @@ impl Tools {
             }
             Destination::Translate => {
                 // Refuse to leave a malformed draft behind with no usable snapshot.
-                self.editor.for_save()?;
+                if self.editor.loaded() {
+                    self.editor.for_save()?;
+                }
                 self.destination = Some(Destination::Translate);
             }
             other => self.destination = Some(other),
@@ -416,93 +433,21 @@ impl Tools {
         Ok(())
     }
 
-    fn landing(&mut self, ui: &mut egui::Ui, recent: &RecentTracks) {
-        crate::theme::page_heading(ui, "Subtitle Studio");
-        egui::ScrollArea::vertical()
-            .id_salt("studio_start")
-            .show(ui, |ui| self.opening_controls(ui, recent));
-    }
-
-    fn opening_controls(&mut self, ui: &mut egui::Ui, recent: &RecentTracks) {
-        if self.library_edit
-            && icons::action(
-                ui,
-                Icon::ChevronLeft,
-                Some("Library"),
-                "Back to Library",
-                0.,
-                true,
-            )
-            .clicked()
-        {
-            self.pending = None;
-            self.leave_editor();
-            return;
+    pub(super) fn show_editor(&mut self, ui: &mut egui::Ui, recent: &RecentTracks) {
+        self.handle_drop(ui, recent);
+        let action = if self.editor.loaded() {
+            self.editor
+                .show(ui, self.library_edit, &mut self.status, recent)
+        } else {
+            self.editor
+                .empty(ui, &mut self.status, self.pending.is_some(), recent)
+        };
+        if self.import_open {
+            self.import_dialog(ui);
         }
-        if self.pending.is_some() {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Opening subtitle…");
-            });
-            return;
+        if self.inspect_open {
+            self.inspection_dialog(ui);
         }
-        let mut selected = None;
-        crate::theme::surface(ui, |ui| {
-            ui.heading("Open a subtitle");
-            ui.label("Start with the track you want to edit. You can add a locked reference and local media next.");
-            ui.add_space(8.);
-            ui.horizontal_wrapped(|ui| {
-                if icons::primary(ui, Icon::FolderOpen, "Open subtitle…", true, 0.).clicked() {
-                    selected = pick_subtitle("Open subtitle");
-                }
-                ui.weak("SRT · VTT · ASS · SSA");
-            });
-            if recent.count() > 0 {
-                recent.picker(ui, true, &mut selected);
-            }
-            super::encoding_picker(ui, "studio_main_encoding", &mut self.encoding);
-            ui.collapsing("Reference encoding", |ui| {
-                super::named_encoding_picker(
-                    ui,
-                    "studio_ref_encoding",
-                    &mut self.secondary_encoding,
-                    "Locked track",
-                );
-            });
-            if !self.status.is_empty() {
-                ui.colored_label(ui.visuals().error_fg_color, &self.status);
-            }
-        });
-        if let Some(path) = selected {
-            let code = recent.language(&path).unwrap_or_default().to_owned();
-            if let Err(e) = self.open_local(path, code) {
-                self.status = e;
-            }
-            ui.ctx().request_repaint();
-            return;
-        }
-        ui.add_space(12.);
-        ui.horizontal_wrapped(|ui| {
-            for (title, icon, dest) in [
-                ("Translation", Icon::Translate, Destination::Translate),
-                ("Dual subtitles", Icon::Merge, Destination::Review),
-                ("File utilities", Icon::Toolbox, Destination::Files),
-            ] {
-                if ui.add(icons::button(ui, icon, title)).clicked() {
-                    self.destination = Some(dest);
-                }
-            }
-        });
-    }
-
-    pub(super) fn show_editor(&mut self, ui: &mut egui::Ui, recent: &mut RecentTracks) {
-        if !self.editor.loaded() {
-            self.landing(ui, recent);
-            return;
-        }
-        let action = self
-            .editor
-            .show(ui, self.library_edit, &mut self.status, recent);
         if !matches!(action, Action::Stay) {
             self.editor.suspend(ui.ctx());
         }
@@ -511,6 +456,11 @@ impl Tools {
             Action::Save { leave } => {
                 if self.save_editor_copy() && leave {
                     self.leave_editor();
+                }
+            }
+            Action::OpenRecent(path) => {
+                if let Err(e) = self.drop_subtitles(vec![path], recent) {
+                    self.status = e;
                 }
             }
             Action::ReferenceDownload(path) => {

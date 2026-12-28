@@ -264,7 +264,8 @@ impl Timeline {
         tracks: Tracks<'_>,
         pb: &mut Playback,
     ) -> Option<Event> {
-        let dual = !tracks.reference.is_empty();
+        let dual = !tracks.reference.is_empty()
+            || (tracks.cues.is_empty() && !tracks.reference_language.is_empty());
         let width = ui.available_width().max(1.);
         let (area, response) =
             ui.allocate_exact_size(vec2(width, self.height(dual, width)), Sense::hover());
@@ -907,7 +908,7 @@ impl Timeline {
         ui.painter().text(
             pos2(end, y),
             Align2::RIGHT_CENTER,
-            clock(duration, precise),
+            clock(if tracks.cues.is_empty() { 0 } else { duration }, precise),
             font,
             ink,
         );

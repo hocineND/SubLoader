@@ -17,7 +17,8 @@ use std::{
 pub(crate) enum Destination {
     Search,
     Translate,
-    Files,
+    Inspect,
+    ImportSettings,
     Review,
     Open,
     Secondary,
@@ -36,6 +37,8 @@ pub(super) enum Tray {
     More,
     Export,
     Manual,
+    Timing,
+    Validate,
 }
 
 #[derive(Default)]

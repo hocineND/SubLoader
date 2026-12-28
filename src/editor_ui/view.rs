@@ -10,7 +10,7 @@ use eframe::egui::{
     self, pos2, vec2, Align, Color32, Layout, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
 };
 
-fn pane(ui: &mut Ui, name: &str, r: Rect, add: impl FnOnce(&mut Ui)) {
+pub(super) fn pane(ui: &mut Ui, name: &str, r: Rect, add: impl FnOnce(&mut Ui)) {
     if r.width() < 1. || r.height() < 1. {
         return;
     }
@@ -26,7 +26,7 @@ fn pane(ui: &mut Ui, name: &str, r: Rect, add: impl FnOnce(&mut Ui)) {
     child.spacing_mut().interact_size.y = child.spacing().interact_size.y.clamp(30., 36.);
     add(&mut child);
 }
-fn card(ui: &Ui, r: Rect) {
+pub(super) fn card(ui: &Ui, r: Rect) {
     ui.painter().rect(
         r,
         6.,
@@ -138,8 +138,7 @@ impl Editor {
             *status = message;
         }
         let ctx = ui.ctx().clone();
-        let busy =
-            self.session.pending.is_some() || self.session.proposal.is_some() || self.confirm_leave;
+        let busy = self.busy();
         if busy {
             self.pause();
         }
@@ -203,12 +202,15 @@ impl Editor {
                 )
             });
             if self.session.dual_open {
-                let bar = Rect::from_min_size(body.min, vec2(body.width(), 40.));
+                let bar = Rect::from_min_size(
+                    pos2(body.left(), body.bottom() - 40.),
+                    vec2(body.width(), 40.),
+                );
                 card(ui, bar);
                 pane(ui, "dual-tools", bar.shrink2(vec2(5., 2.)), |ui| {
                     self.dual_bar(ui, status, &mut action)
                 });
-                body.min.y += 46.;
+                body.max.y -= 46.;
             }
             if !status.is_empty() {
                 let notice = Rect::from_min_size(body.min, vec2(body.width(), 28.));
@@ -378,7 +380,26 @@ impl Editor {
         let dim = theme::secondary(ui.visuals().dark_mode);
         let edge = ui.visuals().widgets.noninteractive.bg_stroke;
         let blue = theme::accent(ui.visuals().dark_mode);
-        cell(ui, time.shrink(5.), "Time", ink, true);
+        cell(
+            ui,
+            time.shrink(5.),
+            if header.width() > 450. {
+                "Start / End"
+            } else {
+                "Time"
+            },
+            ink,
+            true,
+        );
+        if a.width() > 450. && self.reference.is_none() {
+            ui.painter().text(
+                a.right_center() - vec2(12., 0.),
+                egui::Align2::RIGHT_CENTER,
+                "+  Drop a second subtitle for Dual",
+                egui::FontId::proportional(13.),
+                dim,
+            );
+        }
         heading(ui, a, &self.language);
 
         ui.painter().hline(area.x_range(), header.bottom(), edge);
@@ -472,6 +493,10 @@ impl Editor {
             self.go_to(i);
             self.cue_seek();
             self.session.media.seek();
+            if self.session.list_only {
+                self.session.hide_preview = true;
+                self.session.hide_text = false;
+            }
             self.session.list_only = false;
         }
     }

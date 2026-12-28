@@ -17,6 +17,12 @@ enum Cmd {
     Export,
     Open,
     Fetch,
+    Timing,
+    Encoding,
+    Convert,
+    Validate,
+    Translate,
+    Watch,
     Sync,
     Clean,
     Split,
@@ -25,8 +31,11 @@ enum Cmd {
     Find,
 }
 use Cmd::*;
-const HEADER: [Cmd; 6] = [Close, Find, Dual, Undo, Redo, Export];
-const TOOLS: [Cmd; 7] = [Open, Fetch, Sync, Clean, Split, Merge, More];
+const HEADER: [Cmd; 5] = [Close, Find, Undo, Redo, Export];
+const TOOLS: [Cmd; 10] = [
+    Open, Dual, Timing, Encoding, Convert, Validate, Sync, Translate, More, Watch,
+];
+const SECONDARY: [Cmd; 4] = [Fetch, Clean, Split, Merge];
 impl Cmd {
     fn label(self) -> &'static str {
         match self {
@@ -37,6 +46,12 @@ impl Cmd {
             Export => "Export",
             Open => "Open",
             Fetch => "Find subtitles",
+            Timing => "Timing",
+            Encoding => "Encoding",
+            Convert => "Format",
+            Validate => "Validate",
+            Translate => "Translate",
+            Watch => "Preview",
             Sync => "Sync",
             Clean => "Clean",
             Split => "Split",
@@ -60,6 +75,9 @@ impl Cmd {
         match self {
             Open => Tray::Open,
             Sync => Tray::Sync,
+            Timing => Tray::Timing,
+            Convert => Tray::Export,
+            Validate => Tray::Validate,
             Clean => Tray::Clean,
             More => Tray::More,
             Export => Tray::Export,
@@ -71,6 +89,12 @@ impl Cmd {
             Dual => Icon::Grid,
             Open => Icon::FolderOpen,
             Fetch => Icon::Search,
+            Timing => Icon::Clock,
+            Encoding => Icon::DocumentText,
+            Convert => Icon::TextFont,
+            Validate => Icon::ShieldCheckmark,
+            Translate => Icon::Translate,
+            Watch => Icon::MoviesAndTv,
             Sync => Icon::ArrowSync,
             Clean => Icon::Broom,
             Split => Icon::Edit,
@@ -136,6 +160,24 @@ impl Editor {
                 self.cue_seek();
             }
             Fetch => *action = Action::Navigate(Destination::Search),
+            Translate => *action = Action::Navigate(Destination::Translate),
+            Encoding => *action = Action::Navigate(Destination::ImportSettings),
+            Watch => {
+                if self.session.dual_open {
+                    if ui.available_width() >= 900. {
+                        self.session.dual_preview = !self.session.dual_preview;
+                    } else {
+                        self.session.fullscreen = true;
+                    }
+                } else if ui.available_width() < 755. {
+                    self.session.fullscreen = true;
+                } else {
+                    self.session.list_only = !self.session.list_only && !self.session.hide_preview;
+                    self.session.hide_preview = false;
+                    self.session.hide_text = false;
+                    self.list_open = self.session.list_only;
+                }
+            }
             Split | Merge => {
                 let at = egui::TextEdit::load_state(ui.ctx(), self.text_id())
                     .and_then(|s| s.cursor.char_range())
@@ -168,7 +210,7 @@ impl Editor {
         let width = ui.available_width();
         let mut clicked = None;
         if !busy && ui.ctx().memory(|m| m.top_modal_layer().is_none()) {
-            for cmd in HEADER.into_iter().chain(TOOLS) {
+            for cmd in HEADER.into_iter().chain(TOOLS).chain(SECONDARY) {
                 if let Some(key) = cmd.key() {
                     if matches!(cmd, Undo | Redo) && ui.ctx().egui_wants_keyboard_input() {
                         continue;
@@ -184,6 +226,9 @@ impl Editor {
                 ui.spacing_mut().button_padding.x = 4.;
             }
             ui.spacing_mut().item_spacing.x = if width < 515. { 3. } else { 7. };
+            if width >= 705. {
+                ui.heading(RichText::new("Editor").size(24.).strong());
+            }
             if icons::action(
                 ui,
                 Close.icon(),
@@ -218,18 +263,6 @@ impl Editor {
             }
             if icons::action(ui, Find.icon(), None, "Find in cues (Ctrl+F)", 30., true).clicked() {
                 clicked = Some(Find);
-            }
-            let dual = if width >= 480. {
-                icons::choice(ui, Dual.icon(), "Dual", self.session.dual_open)
-            } else {
-                ui.add(egui::Button::new("Dual").selected(self.session.dual_open))
-            };
-            icons::named(ui, &dual, "Dual");
-            if dual
-                .on_hover_text("Toggle the dual subtitle editor (Ctrl+D)")
-                .clicked()
-            {
-                clicked = Some(Dual);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let export = icons::primary(
@@ -296,7 +329,7 @@ impl Editor {
         self.cue_seek();
         Ok(())
     }
-    fn sync_tools(&mut self, ui: &mut Ui, status: &mut String, inline: bool) {
+    fn sync_tools(&mut self, ui: &mut Ui, status: &mut String) {
         for (d, name) in [(-100, "−100 ms"), (100, "+100 ms")] {
             if ui
                 .button(name)
@@ -311,19 +344,6 @@ impl Editor {
                 }
             }
         }
-        if inline
-            && icons::action(
-                ui,
-                Icon::Options,
-                None,
-                "Speed, delay, cuts and fallback",
-                32.,
-                true,
-            )
-            .clicked()
-        {
-            self.session.tray = Tray::Manual;
-        }
     }
     pub(super) fn dock(
         &mut self,
@@ -333,60 +353,112 @@ impl Editor {
         recent: &crate::recent_tracks::RecentTracks,
     ) {
         let w = ui.available_width();
-        let inline = w >= 1050.;
         let mut clicked = None;
+        let compact = w < 1000.;
+        let labels = w >= 745. && compact;
+        let small = w < 430.;
         ui.horizontal_centered(|ui| {
-            ui.spacing_mut().item_spacing.x = if w > 1190. {
-                19.
-            } else if w < 390. {
-                2.
+            ui.spacing_mut().item_spacing.x = if small {
+                1.
+            } else if compact {
+                6.
             } else {
-                5.
+                ((w - 965.) / 12.).clamp(3., 25.)
             };
             ui.spacing_mut().button_padding = vec2(
-                if w < 390. {
-                    4.
-                } else if w > 1190. {
-                    14.
+                if small {
+                    1.
+                } else if compact {
+                    5.
                 } else {
-                    8.
+                    7.
                 },
-                4.,
+                3.,
             );
-            for cmd in TOOLS {
-                if cmd == Sync && self.session.dual_open {
-                    continue;
+            let loaded = self.loaded();
+            let mut draw = |ui: &mut Ui, cmd: Cmd| {
+                if cmd == Open && !loaded {
+                    super::empty::open_menu(ui, compact && !labels, action);
+                    return;
                 }
-                let active = cmd.tray() != Tray::Closed && self.session.tray == cmd.tray();
-                let enabled = cmd != Merge || self.selected + 1 < self.cues.len();
-                let tip = match cmd {
-                    Merge => "Merge selected cue with the next",
-                    Split => "Split at cursor and playhead",
-                    _ => cmd.label(),
+                let enabled = loaded || matches!(cmd, Dual | Encoding | Translate);
+                let active = match cmd {
+                    Dual => self.session.dual_open,
+                    Watch => {
+                        loaded
+                            && if self.session.dual_open {
+                                self.session.dual_preview
+                            } else {
+                                !self.session.list_only && !self.session.hide_preview
+                            }
+                    }
+                    _ => cmd.tray() != Tray::Closed && self.session.tray == cmd.tray(),
                 };
-                let res = if active && w >= 745. {
-                    icons::primary(ui, cmd.icon(), cmd.label(), true, 0.)
-                } else if w >= 745. {
+                let name = if cmd == Watch && loaded && self.session.dual_open {
+                    "Preview subtitles"
+                } else {
+                    cmd.label()
+                };
+                let tip = match cmd {
+                    Dual => "Toggle the dual subtitle editor (Ctrl+D)",
+                    Timing => "Adjust delay, speed or individual cue timing",
+                    Encoding => "Choose import encodings or save a UTF-8 copy",
+                    Convert => "Convert the working copy to SRT, WebVTT, ASS or SSA",
+                    Sync => "Add a timing reference or adjust a cue",
+                    Translate => "Translate a working copy or use translation to sync tracks",
+                    Watch => "Show or hide preview",
+                    _ => name,
+                };
+                let result = if labels {
                     ui.add_enabled(
                         enabled,
-                        icons::button(ui, cmd.icon(), cmd.label())
+                        egui::Button::new(cmd.label())
                             .selected(active)
-                            .frame_when_inactive(false),
+                            .frame_when_inactive(active),
                     )
+                } else if compact {
+                    let r = icons::action(
+                        ui,
+                        cmd.icon(),
+                        None,
+                        name,
+                        ((w - 15.) / 10.).clamp(19., 40.),
+                        enabled,
+                    );
+                    if active {
+                        ui.painter().rect_stroke(
+                            r.rect,
+                            4.,
+                            egui::Stroke::new(1.5, theme::accent(ui.visuals().dark_mode)),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    r
+                } else if enabled {
+                    icons::choice(ui, cmd.icon(), cmd.label(), active)
                 } else {
-                    icons::action(ui, cmd.icon(), None, tip, (w / 7. - 4.).min(45.), enabled)
+                    ui.add_enabled(
+                        false,
+                        icons::button(ui, cmd.icon(), cmd.label()).frame_when_inactive(false),
+                    )
                 };
-                icons::named(ui, &res, cmd.label());
-                if res.on_hover_text(tip).clicked() {
+                icons::named(ui, &result, name);
+                if result
+                    .on_hover_text(tip)
+                    .on_disabled_hover_text("Open a subtitle first")
+                    .clicked()
+                {
                     clicked = Some(cmd);
                 }
-                if active && cmd == Sync && inline {
-                    ui.scope(|ui| {
-                        ui.spacing_mut().item_spacing.x = 4.;
-                        ui.visuals_mut().widgets.inactive.weak_bg_fill =
-                            ui.visuals().selection.bg_fill;
-                        self.sync_tools(ui, status, true);
-                    });
+            };
+            for cmd in TOOLS {
+                if cmd == Sync && loaded && self.session.dual_open {
+                    continue;
+                }
+                if cmd == Watch {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| draw(ui, cmd));
+                } else {
+                    draw(ui, cmd);
                 }
             }
         });
@@ -394,7 +466,7 @@ impl Editor {
             self.command(cmd, ui, action, status);
         }
         let tray = self.session.tray;
-        if tray == Tray::Closed || tray == Tray::Sync && inline {
+        if tray == Tray::Closed {
             return;
         }
         self.suspend(ui.ctx());
@@ -406,6 +478,9 @@ impl Editor {
                 Tray::Clean => "Clean subtitles",
                 Tray::Export => "Export a copy",
                 Tray::More => "More tools",
+                Tray::Validate => "Validate working copy",
+                Tray::Timing => "Timing",
+                Tray::Manual => "Smart Sync settings",
                 _ => "Sync timing",
             };
             ui.horizontal(|ui| {
@@ -443,7 +518,7 @@ impl Editor {
         tray: Tray,
         recent: &crate::recent_tracks::RecentTracks,
     ) -> Result<(), String> {
-        let mut navigate = |ui: &mut Ui, icon, label, target| {
+        let navigate = |ui: &mut Ui, icon, label, target, action: &mut Action| {
             if ui.add(icons::button(ui, icon, label)).clicked() {
                 *action = Action::Navigate(target);
             }
@@ -455,6 +530,7 @@ impl Editor {
                     Icon::DocumentText,
                     "Replace subtitle…",
                     Destination::Open,
+                    action,
                 );
                 if !self.session.dual_open {
                     navigate(
@@ -466,6 +542,7 @@ impl Editor {
                             "Add timing reference…"
                         },
                         Destination::Reference,
+                        action,
                     );
                 }
                 if self.reference.is_some() {
@@ -474,6 +551,7 @@ impl Editor {
                         Icon::Dismiss,
                         "Remove reference",
                         Destination::RemoveReference,
+                        action,
                     );
                 }
                 if recent.count() > 0 {
@@ -520,7 +598,23 @@ impl Editor {
                 }
                 ui.weak("Local video and waveform use ffmpeg and ffprobe. Audio playback uses ffplay. You can edit and play captions without media.");
             }
+            Tray::Validate => self.validation_panel(ui, status),
             Tray::More => {
+                ui.horizontal_wrapped(|ui| {
+                    for cmd in SECONDARY {
+                        let enabled = cmd != Merge || self.selected + 1 < self.cues.len();
+                        if ui
+                            .add_enabled(enabled, icons::button(ui, cmd.icon(), cmd.label()))
+                            .clicked()
+                        {
+                            self.command(cmd, ui, action, status);
+                            if cmd != Clean {
+                                ui.close();
+                            }
+                        }
+                    }
+                });
+                ui.separator();
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Insert at playhead").clicked() {
                         self.insert_at_playhead()?;
@@ -550,18 +644,12 @@ impl Editor {
                 ui.separator();
                 navigate(
                     ui,
-                    Icon::Translate,
-                    "Translate working copy",
-                    Destination::Translate,
-                );
-                navigate(
-                    ui,
                     Icon::Merge,
-                    "Bilingual export tools",
+                    "Advanced file comparison and export…",
                     Destination::Review,
+                    action,
                 );
-                navigate(ui, Icon::Toolbox, "File utilities", Destination::Files);
-                ui.weak("Bilingual export tools and File utilities use separate files. Your edits stay open here.");
+                ui.weak("Compare saved files or export a timing report. Current edits stay in the grid.");
                 if self.session.dual_open {
                     return Ok(());
                 }
@@ -602,8 +690,8 @@ impl Editor {
                     self.clean()?;
                 }
             }
-            Tray::Sync | Tray::Manual => {
-                if self.session.dual_open && self.reference.is_some() {
+            Tray::Sync | Tray::Manual | Tray::Timing => {
+                if self.session.dual_open && self.reference.is_some() && tray == Tray::Manual {
                     ui.strong("Smart Sync · locked reference");
                     let s = &mut self.session;
                     ui.checkbox(&mut s.cuts, "Allow timing changes after cuts");
@@ -634,10 +722,38 @@ impl Editor {
                     {
                         self.sync(ui.ctx(), false)?;
                     }
+                    return Ok(());
                 } else {
-                    ui.weak("Use Dual to match a timing reference.");
+                    if tray == Tray::Sync {
+                        if self.reference.is_some() {
+                            if ui.button("Show linked reference in Dual").clicked() {
+                                self.set_dual(true)?;
+                                ui.close();
+                            }
+                        } else {
+                            navigate(
+                                ui,
+                                Icon::FolderOpen,
+                                "Add timing reference…",
+                                Destination::Reference,
+                                action,
+                            );
+                        }
+                    }
                 }
-                ui.horizontal_wrapped(|ui| self.sync_tools(ui, status, false));
+                if self.reference.is_some() && self.session.dual_open {
+                    navigate(
+                        ui,
+                        Icon::DocumentSearch,
+                        "Advanced timing and SRT export…",
+                        Destination::Inspect,
+                        action,
+                    );
+                }
+                ui.horizontal_wrapped(|ui| self.sync_tools(ui, status));
+                if tray == Tray::Sync {
+                    return Ok(());
+                }
                 ui.separator();
                 ui.strong("Manual · entire working track");
                 ui.horizontal_wrapped(|ui| {
@@ -654,9 +770,24 @@ impl Editor {
                             .speed(10.),
                     );
                 });
-                ui.weak("Times are multiplied first, then shifted.");
+                ui.horizontal_wrapped(|ui| {
+                    for (n, title) in [(-500, "−500 ms"), (500, "+500 ms")] {
+                        if ui.button(title).clicked() {
+                            self.session.shift = self.session.shift.saturating_add(n);
+                        }
+                    }
+                    ui.weak("Times are multiplied first, then shifted.");
+                });
                 if ui.button("Preview manual timing").clicked() {
                     self.sync(ui.ctx(), true)?;
+                }
+                if self.session.shift < 0 {
+                    ui.weak(
+                        "Delay only. Clip starts at zero and remove cues that end before playback.",
+                    );
+                    if ui.button("Preview delay with clipping").clicked() {
+                        self.clip_shift()?;
+                    }
                 }
             }
             Tray::Export => {
@@ -772,7 +903,7 @@ impl Editor {
                                         p.cues
                                             .get(i)
                                             .map(label)
-                                            .unwrap_or_else(|| "Removed".into()),
+                                            .unwrap_or_else(|| "No row at this position".into()),
                                     )
                                     .color(theme::accent(ui.visuals().dark_mode)),
                                 )
@@ -818,7 +949,7 @@ mod tests {
     fn button_map_and_shortcuts_have_one_owner() {
         let map = include_str!("../../docs/editor-buttons.md");
         let (mut commands, mut labels, mut keys) = (HashSet::new(), HashSet::new(), HashSet::new());
-        for cmd in HEADER.into_iter().chain(TOOLS) {
+        for cmd in HEADER.into_iter().chain(TOOLS).chain(SECONDARY) {
             assert!(commands.insert(cmd), "Repeated command {cmd:?}");
             assert!(labels.insert(cmd.label()), "Repeated label {cmd:?}");
             let entry = format!("| {} |", cmd.label());
@@ -832,7 +963,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(commands.len(), 13);
+        assert_eq!(commands.len(), 19);
     }
 
     #[test]
@@ -845,9 +976,7 @@ mod tests {
             editor.set_reference(Some(("AR".into(), editor.cues.clone())));
             editor.set_dual(false).unwrap();
             editor.list_open = false;
-            if width > 1050. {
-                editor.session.tray = Tray::Sync;
-            }
+            editor.session.list_only = false;
             let out = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
@@ -1001,9 +1130,7 @@ mod tests {
             click(&mut editor, "Sync");
             click(&mut editor, "+100 ms");
             assert_eq!(editor.cues[0].start_ms, 100);
-            if width < 700. {
-                click(&mut editor, "Close panel");
-            }
+            click(&mut editor, "Close panel");
             click(&mut editor, "Undo");
             assert_eq!(editor.cues[0].start_ms, 0);
             click(&mut editor, "Export");

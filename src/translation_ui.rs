@@ -375,21 +375,36 @@ impl Translation {
     }
 
     pub(crate) fn dialog(&mut self, ui: &egui::Ui, tools: &mut crate::tools_ui::Tools) -> bool {
+        self.poll(ui);
         let mut done = false;
         let modal = egui::Modal::new("editor-translate".into()).show(ui.ctx(), |ui| {
             let bounds = ui.ctx().content_rect();
             ui.set_width((bounds.width() - 55.).clamp(210., 680.));
+            // Allocate vertical space before laying out the scroll area.
+            // Newly completed translations should not inherit the short form's height.
+            ui.set_height((bounds.height() - 60.).clamp(200., 810.));
+            let sync = tools.editor_tracks().1.is_some();
             ui.horizontal_wrapped(|ui| {
                 ui.heading("Translate");
                 if ui.add_enabled(!self.active(), egui::Button::new("Back to Editor")).clicked() {
                     ui.close();
                 }
+                if self.has_preview() {
+                    let label = if sync { "Preview translation-based sync" } else { "Open translation in Dual" };
+                    if ui.add_enabled(!self.active(),egui::Button::new(label)).clicked() {
+                        match self.send_to_editor(ui.ctx(), tools) {
+                            Ok(()) => done = true,
+                            Err(e) => self.status = e,
+                        }
+                    }
+                }
             });
+            if done {return;}
+            crate::theme::task_status(ui, &self.status);
             ui.separator();
-            let sync = tools.editor_tracks().1.is_some();
             egui::ScrollArea::vertical()
                 .id_salt("translator-controls")
-                .max_height((bounds.height() - 135.).clamp(125., 745.))
+                .max_height(ui.available_height())
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     let hint = if sync {
@@ -398,18 +413,12 @@ impl Translation {
                         "Open the translation in Dual beside the locked original, or save a translated copy."
                     };
                     ui.weak(hint);
-                    self.show(ui, tools, sync, &mut done);
+                    self.controls(ui);
                 });
         });
         done || modal.should_close() && !self.active()
     }
-    fn show(
-        &mut self,
-        ui: &mut egui::Ui,
-        tools: &mut crate::tools_ui::Tools,
-        sync: bool,
-        done: &mut bool,
-    ) {
+    fn poll(&mut self, ui: &egui::Ui) {
         if let Some(rx) = &self.model_job {
             match rx.try_recv() {
                 Ok(result) => {
@@ -460,6 +469,8 @@ impl Translation {
                     .request_repaint_after(std::time::Duration::from_millis(100)),
             }
         }
+    }
+    fn controls(&mut self, ui: &mut egui::Ui) {
         let busy = self.active();
         ui.add_enabled_ui(!busy, |ui| {
             let mut changed = false;
@@ -629,27 +640,7 @@ impl Translation {
             };
             crate::theme::task_progress(ui, &label, cancel);
         }
-        crate::theme::task_status(ui, &self.status);
         if !self.output.is_empty() {
-            if ui
-                .add_enabled(
-                    !self.active(),
-                    egui::Button::new(if sync {
-                        "Preview translation-based sync"
-                    } else {
-                        "Open translation in Dual"
-                    }),
-                )
-                .clicked()
-            {
-                match self.send_to_editor(ui.ctx(), tools) {
-                    Ok(()) => {
-                        *done = true;
-                        return;
-                    }
-                    Err(e) => self.status = e,
-                }
-            }
             ui.checkbox(
                 self.rtl_marks.get_or_insert(true),
                 "Protect RTL punctuation in exports",
@@ -723,6 +714,64 @@ mod tests {
         let out = assemble(&cues, vec!["صباح الخير!".into()], true).unwrap();
         assert_eq!((out[0].start_ms, out[0].end_ms), (18_060, 20_062));
         assert_eq!(out[0].text, "<i>Guten Morgen!</i>\nصباح الخير!");
+    }
+
+    #[test]
+    fn completed_translation_action_stays_visible_and_clickable_without_scrolling() {
+        use egui::{vec2, Event, Modifiers, PointerButton, Pos2, RawInput, Rect};
+        for (width, height) in [(420., 460.), (1400., 990.)] {
+            let mut t = Translation::default();
+            let mut tools = crate::tools_ui::Tools::studio();
+            let ctx = egui::Context::default();
+            crate::theme::apply_theme(&ctx, false, false, true);
+            ctx.enable_accesskit();
+            let path = PathBuf::from("nonexistent/demo.de.srt");
+            let input = vec![edited_cue()];
+            assert!(t.load_editor("DE".into(), input.clone(), path));
+            let (tx, rx) = mpsc::channel();
+            t.pending = Some(rx);
+            let mut done = false;
+            let mut frame = |events: Vec<Event>| {
+                let out = ctx.run_ui(
+                    RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, height))),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| done |= t.dialog(ui, &mut tools),
+                );
+                out.platform_output
+                    .accesskit_update
+                    .unwrap()
+                    .nodes
+                    .into_iter()
+                    .find(|(_, n)| n.label() == Some("Open translation in Dual"))
+                    .and_then(|(_, n)| n.bounds())
+            };
+            for _ in 0..3 {
+                assert!(frame(vec![]).is_none());
+            }
+            let output = assemble(&input, vec!["صباح الخير!".into()], false).unwrap();
+            tx.send(Ok((input.into(), output))).unwrap();
+            frame(vec![]);
+            frame(vec![]);
+            let b = frame(vec![]).unwrap();
+            assert!(b.x0 >= 0. && b.y0 >= 0. && b.x1 <= width as f64 && b.y1 <= height as f64);
+            let pos = egui::pos2((b.x0 + b.x1) as f32 * 0.5, (b.y0 + b.y1) as f32 * 0.5);
+            for pressed in [true, false] {
+                frame(vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ]);
+            }
+            assert!(done && tools.has_unsaved_edits());
+            assert_eq!(tools.reference_code(), Some("DE"));
+        }
     }
 
     #[test]

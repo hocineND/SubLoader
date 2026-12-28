@@ -106,6 +106,7 @@ pub(super) struct Timeline {
     drag: Option<Drag>,
     audible: f32,
     pub(super) compact: bool,
+    pub(super) transport_only: bool,
     main: Lanes,
     other: Lanes,
 }
@@ -334,6 +335,9 @@ impl Timeline {
         self.other = Lanes::new(reference);
     }
     pub(super) fn height(&self, dual: bool, width: f32) -> f32 {
+        if self.transport_only {
+            return if width < 740. { 82. } else { 50. };
+        }
         let lane = |l: &Lanes| {
             if self.compact {
                 35.
@@ -382,6 +386,12 @@ impl Timeline {
         let total = limit as f64;
         let mut event = None;
         let bar = Rect::from_min_max(pos2(area.left(), bar_top), area.max);
+        if self.transport_only {
+            self.drag = None;
+            self.transport(ui, bar, &tracks, pb, (duration, total), &mut event);
+            pb.position = pb.position.min(duration);
+            return event;
+        }
         let ruler = Rect::from_min_max(
             area.min + vec2(61f32.min(width * 0.23), 2.),
             pos2(area.right() - 5., bar_top - 5.),
@@ -944,22 +954,37 @@ impl Timeline {
         if btn(6, Loop, "Loop selected subtitle", pb.loop_cue) {
             pb.loop_cue = !pb.loop_cue;
         }
-        if !tracks.reference.is_empty()
-            && btn(7, Snap, "Snap edits to reference boundaries", pb.snap)
-        {
-            pb.snap = !pb.snap;
-        }
-        let pivot = ((pb.position as f64 - self.left) / self.span).clamp(0., 1.);
-        if btn(8, Minus, "Zoom out", false) {
-            self.zoom(1.6, pivot, total);
-        }
-        if btn(9, Fit, "Fit entire timeline", self.fit) {
-            self.left = 0.;
-            self.span = total;
-            self.fit = true;
-        }
-        if btn(10, Plus, "Zoom in", false) {
-            self.zoom(1. / 1.6, pivot, total);
+        if self.transport_only {
+            let label = format!(
+                "{} #{} / {n}",
+                if reference.is_some() { "B" } else { "A" },
+                selected + 1
+            );
+            ui.painter().text(
+                pos2(bar.right() - unit * 2., center),
+                Align2::CENTER_CENTER,
+                label,
+                FontId::proportional(12.),
+                ui.visuals().text_color(),
+            );
+        } else {
+            if !tracks.reference.is_empty()
+                && btn(7, Snap, "Snap edits to reference boundaries", pb.snap)
+            {
+                pb.snap = !pb.snap;
+            }
+            let pivot = ((pb.position as f64 - self.left) / self.span).clamp(0., 1.);
+            if btn(8, Minus, "Zoom out", false) {
+                self.zoom(1.6, pivot, total);
+            }
+            if btn(9, Fit, "Fit entire timeline", self.fit) {
+                self.left = 0.;
+                self.span = total;
+                self.fit = true;
+            }
+            if btn(10, Plus, "Zoom in", false) {
+                self.zoom(1. / 1.6, pivot, total);
+            }
         }
         let y = if wide { center } else { bar.bottom() - 19. };
         let left = if wide {

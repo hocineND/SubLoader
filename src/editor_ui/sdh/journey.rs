@@ -113,3 +113,48 @@ fn assign_and_position_a_speaker_on_both_preview_tracks_without_edits() {
     assert_eq!(e.cues, main);
     assert!(!e.has_edits());
 }
+
+#[test]
+fn minimum_window_keeps_sdh_tabs_preview_and_cue_navigation_reachable() {
+    for (w, h) in [(420., 460.), (390., 420.), (740., 600.), (1024., 550.)] {
+        let ctx = Context::default();
+        crate::theme::apply_theme(&ctx, false, false, true);
+        ctx.enable_accesskit();
+        let mut e = crate::editor_ui::tests_for_studio();
+        e.set_reference(Some(("AR".into(), e.cues.clone())));
+        e.sdh.open = true;
+        let frame = |e: &mut Editor| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
+                    ..Default::default()
+                },
+                |ui| {
+                    e.show(ui, false, &mut String::new(), &Default::default());
+                },
+            )
+        };
+        frame(&mut e);
+        let tree = frame(&mut e).platform_output.accesskit_update.unwrap();
+        for name in [
+            "Speakers",
+            "Detect",
+            "Cleanup",
+            "Expand preview",
+            "Previous subtitle",
+            "Next subtitle",
+            "SDH",
+        ] {
+            let bounds = tree
+                .nodes
+                .iter()
+                .find(|(_, n)| n.label() == Some(name))
+                .and_then(|(_, n)| n.bounds())
+                .unwrap_or_else(|| panic!("{w}×{h}: missing {name}"));
+            assert!(
+                bounds.y0 >= 0. && bounds.y1 <= h as f64 + 1. && bounds.x1 <= w as f64 + 1.,
+                "{w}×{h}: {name} {bounds:?}"
+            );
+        }
+    }
+}

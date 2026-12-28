@@ -151,6 +151,10 @@ impl Editor {
         let narrow = r.width() < 755.;
         let full = self.session.fullscreen;
         self.session.timeline.compact = r.height() < 730.;
+        // Reserve the inspector before laying out the ruler. Keep the
+        // transport and previous/next cue controls at the minimum window size.
+        self.session.timeline.transport_only =
+            self.sdh.open && !full && r.height() < if r.width() < 785. { 650. } else { 550. };
         let t = self.session.timeline.height(
             self.session.dual_open && self.reference.is_some(),
             r.width(),
@@ -238,7 +242,9 @@ impl Editor {
                 // cue selection and the one transport remain shared across modes.
                 let mut right = body;
                 let stacked = body.width() < 785.;
-                if stacked {
+                if stacked && body.height() < 265. {
+                    body.max.y = body.min.y;
+                } else if stacked {
                     let top = (body.height() * 0.30).clamp(78., 155.);
                     right.min.y += top + 5.;
                     body.max.y = right.top() - 5.;
@@ -621,20 +627,24 @@ impl Editor {
             s.media.status()
         };
         let bar = r.shrink(8.);
-        let status = Rect::from_min_size(bar.min, vec2(bar.width() - 44., 24.));
-        p.with_clip_rect(status).text(
-            status.left_center(),
-            egui::Align2::LEFT_CENTER,
-            msg,
-            egui::FontId::proportional(12.),
-            Color32::from_gray(202),
-        );
+        let btn = Rect::from_min_size(bar.right_top() - vec2(34., 0.), vec2(34., 32.));
         let mut captions = r.shrink(4.);
-        if r.height() > 125. {
-            captions.min.y += 32.;
+        let short = r.height() <= 125. && !lines.is_empty();
+        if short {
+            // A shallow preview has no space for a header above both languages.
+            captions.max.x = btn.left() - 4.;
+        } else {
+            let status = Rect::from_min_size(bar.min, vec2(bar.width() - 44., 24.));
+            p.with_clip_rect(status).text(
+                status.left_center(),
+                egui::Align2::LEFT_CENTER,
+                msg,
+                egui::FontId::proportional(12.),
+                Color32::from_gray(202),
+            );
+            captions.min.y = btn.bottom();
         }
         formatting::paint_captions(ui, captions, &lines);
-        let btn = Rect::from_min_size(bar.right_top() - vec2(34., 0.), vec2(34., 32.));
         let expand = ui.interact(btn, ui.id().with("expand"), Sense::click());
         let label = if self.session.fullscreen {
             "Restore editor (Esc)"
@@ -654,7 +664,12 @@ impl Editor {
                     .line_segment([corner, corner - vec2(0., y * 5.)], stroke);
             }
         }
-        if expand.on_hover_text(label).clicked() {
+        let hint = if short && s.media_path.is_some() {
+            format!("{label}\n{msg}")
+        } else {
+            label.to_owned()
+        };
+        if expand.on_hover_text(hint).clicked() {
             self.session.fullscreen = !self.session.fullscreen;
         }
     }

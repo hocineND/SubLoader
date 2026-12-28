@@ -30,7 +30,7 @@ SubLoader remembers matches locally in `cue-matches.sqlite3` beside its settings
 
 ## SDH speakers and sound descriptions
 
-Choose **SDH** in the toolbar below the table. The preview and controls open beside it. With a video attached, check that captions are easy to read and clear of faces. Without video the same preview uses a black background.
+Choose **SDH** in the toolbar below the table. The preview and controls open beside it. With a video attached, check that captions are easy to read and clear of faces. Without video the same preview uses a black background. In a small window use Previous and Next to change cues. Close SDH to bring the full grid and timeline back.
 
 ![Two simultaneous speakers in the desktop editor. Yellow German and Arabic lines are on the left and cyan lines are on the right. The door sound has no Arabic counterpart.](images/editor-sdh.png)
 

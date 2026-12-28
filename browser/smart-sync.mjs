@@ -64,7 +64,8 @@ export function preview({reference,source,options}) {
   return answer instanceof Promise ? answer.then(render) : render(answer);
 }
 
-function review(reference,source,options,{cues,note,cutIndices,factor,offset}){
+function review(reference,source,options,{cues,note,cutIndices,factor,offset,endIndices=[]}){
+  const ends=new Set(endIndices);
   let i=0;
   const rows=cues.map(([start,end,translation],j)=>{
     while (i+1<reference.length && reference[i+1][0]<=start) i++;
@@ -72,7 +73,7 @@ function review(reference,source,options,{cues,note,cutIndices,factor,offset}){
     const delta=start-reference[i][0],cut=cutIndices.includes(j);
     const ref=reference[i][2];
     return {i,j,p:1,q:1,start,end,translation,cut,ref:ref.length>1024?ref.slice(0,1024)+"…":ref,before:source[j][0],
-      referenceTime:reference[i][0],review:cut || Math.abs(delta)>500 || (j>0 && start<cues[j-1][1])};
+      beforeEnd:ends.has(j)?source[j][1]:undefined,referenceTime:reference[i][0],review:ends.has(j) || cut || Math.abs(delta)>500 || (j>0 && start<cues[j-1][1])};
   });
   return {rows,note,cues,paired:false,estimate:options.mode.startsWith("auto")?{factor,offset}:null};
 }

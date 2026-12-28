@@ -113,7 +113,7 @@ mod tests {
             manifest["permissions"],
             serde_json::json!(["activeTab", "scripting", "contextMenus", "storage"])
         );
-        assert_eq!(manifest["version"], "2.3.0");
+        assert_eq!(manifest["version"], "2.3.1");
         assert_eq!(
             manifest["content_security_policy"]["extension_pages"],
             "script-src 'self'; object-src 'none'; connect-src http://127.0.0.1:11434"

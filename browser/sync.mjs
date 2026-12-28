@@ -322,8 +322,11 @@ el("demo").onclick=()=>{
   ];
   start();
 };
-function preload(pair,anchors=[],fromPopup=false) {
-  if (fromPopup && !isArabic(pair[0]) && isArabic(pair[1])) pair.reverse();
+function preload(pair,anchors=[],fromPopup=false,reference) {
+  // A legacy popup sends only the pair. A selected timing track always
+  // takes precedence over script-based guesses.
+  if (fromPopup && (reference===1 || (reference===undefined && !isArabic(pair[0]) && isArabic(pair[1]))))
+    pair=[pair[1],pair[0]];
   files=pair.map((items,i)=>({name:i?"Original wording.srt":"Timing reference.srt",encoding:fromPopup?"SubLoader":"Desktop",cues:items}));
   start(anchors);
 }
@@ -337,7 +340,8 @@ if (el("embedded")) {
   channel.onmessage=({data})=>{
     clearTimeout(timer);
     channel.postMessage("received");channel.close();
-    preload(data,[],true);
+    if (Array.isArray(data)) preload(data,[],true);
+    else preload(data.pair,[],true,data.reference);
   };
   channel.postMessage("ready");
 }

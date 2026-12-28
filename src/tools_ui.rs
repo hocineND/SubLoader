@@ -26,7 +26,8 @@ pub(crate) struct Tools{
     review:Option<Box<crate::dual_subtitles::Review>>,
     transfer:transfer::State,
     shifted:bool,
-    stacked:bool,
+    dual_tab:dual::Tab,
+    keep_endings:bool,
     gaps_only:bool,
     preview_page:usize,
     reset_scroll:bool,
@@ -56,9 +57,12 @@ fn read(path:&PathBuf,encoding:Encoding)->Result<Vec<Cue>,String>{
     let (text,_)=read_text(path,encoding)?;parse_srt(&text)
 }
 fn encoding_picker(ui:&mut egui::Ui,id:&str,value:&mut Encoding)->bool{
+    named_encoding_picker(ui,id,value,"Source encoding")
+}
+fn named_encoding_picker(ui:&mut egui::Ui,id:&str,value:&mut Encoding,name:&str)->bool{
     let old=*value;
     ui.horizontal_wrapped(|ui|{
-        let label=ui.label("Source encoding");
+        let label=ui.label(name);
         let choices=egui::ComboBox::from_id_salt(id).selected_text(value.label()).show_ui(ui,|ui|{
             for mode in Encoding::ALL{ui.selectable_value(value,mode,mode.label());}
         });
@@ -123,6 +127,7 @@ impl Tools{
         self.output.clear();
         self.comparisons.clear();self.reference=None;self.review=None;
         self.transfer=Default::default();
+        self.dual_tab=Default::default();
         self.shifted=false;
         self.preview_page=0;
         self.reset_scroll=true;
@@ -140,7 +145,13 @@ impl Tools{
                     Ok(Preview::Timing(data))=>self.receive_sync(*data),
                     Ok(Preview::Transferred(message))=>self.transfer.saved=Some(message),
                     Ok(Preview::Semantic(path,encoding,review))=>{
-                        self.clear_preview();self.secondary=Some(path);self.secondary_encoding=encoding;
+                        self.clear_preview();
+                        self.transfer.bottom_timing=Some(review.timing.bottom_reference);
+                        if review.timing.bottom_reference {
+                            self.primary=Some(path); self.encoding=encoding;
+                        } else {
+                            self.secondary=Some(path); self.secondary_encoding=encoding;
+                        }
                         self.review=Some(review);
                     }
                     Ok(Preview::Compared(reference,results))=>{self.reference=reference;self.comparisons=results;self.status.clear();}

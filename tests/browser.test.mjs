@@ -719,6 +719,41 @@ test("popup asks once, discovers delayed playback, reopens on the active session
   assert.deepEqual(added.scope,{documentId:"film"});
   assert.equal(added.msg.options.videoId,51);
   assert.equal(controls.session.hidden,false);
+  const file=(name,ms)=>{
+    const data=new TextEncoder().encode([1,2].map(n=>n+"\n00:00:0"+(3*n)+",000 --> 00:00:0"+(3*n+1)+","+ms+"\ntext").join("\n\n"));
+    return {name,size:data.length,arrayBuffer:async()=>data.buffer};
+  };
+  const loadPair=()=>{
+    controls.first.files=[file("show.de.srt","400")];
+    controls.second.files=[file("show.ar.srt","100")];
+    controls.first.onchange();
+    controls.second.onchange();
+  };
+  function loadedEnds(){
+    const latest=calls.filter(c=>c.msg.command==="apply").at(-1);
+    return latest.msg.options.sources.map(track=>track.map(c=>c[1]));
+  }
+  loadPair();
+  assert.equal(controls.keepBottom.checked,true);
+  controls.quickMode.value="auto";
+  controls.quickEndings.checked=true;
+  await controls.apply.onclick();
+  assert.deepEqual(loadedEnds(),[[4100,7100],[4100,7100]]);
+  assert.match(controls.status.textContent,/2 recurring endings matched/);
+  loadPair();
+  controls.keepBottom.checked=false;
+  controls.keepTop.checked=true;
+  controls.keepTop.onchange();
+  await controls.apply.onclick();
+  assert.deepEqual(loadedEnds(),[[4400,7400],[4400,7400]]);
+  for(const manual of [true,false]){
+    loadPair();
+    controls.quickMode.value=manual?"combined":"auto";
+    controls.quickEndings.checked=manual;
+    await controls.apply.onclick();
+    assert.deepEqual(loadedEnds(),[[4400,7400],[4100,7100]]);
+  }
+  controls.second.files=[];
   controls.first.files=[];
   await import("../browser/popup.mjs?second-open");
   await waitUntil(()=>controls.automatic.disabled===false);
@@ -847,7 +882,8 @@ test("the popup passes only the selected lines to the matching tab and keeps SRT
     },update:async(id,options)=>{activated=[id,options]}}
   };
   const {initControls}=await import("../browser/controls.mjs");
-  const tools=initControls({stopPolling(){},ready(){},run(){}});
+  let reference;
+  const tools=initControls({stopPolling(){},ready(){},run(){},getReference:()=>reference});
   await tools.configured;
   await controls.sync.onclick();
   assert.equal(url,"chrome-extension://abc/sync.html");
@@ -863,4 +899,9 @@ test("the popup passes only the selected lines to the matching tab and keeps SRT
   assert.match(url,/^chrome-extension:\/\/abc\/sync\.html#[\da-f-]{36}$/);
   assert.deepEqual(activated,[27,{active:true}]);
   assert.equal((await tools.tracks())[0].cues[0][2],"Schön!");
+  const pair=posted;
+  for(reference of [0,1]){
+    await controls.sync.onclick();
+    assert.deepEqual(posted,{pair,reference});
+  }
 });

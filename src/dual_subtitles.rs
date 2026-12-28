@@ -17,7 +17,13 @@ pub(crate) enum Export {
 }
 
 impl Export {
-    pub const ALL: [Self; 5] = [Self::Srt, Self::Vtt, Self::Ass, Self::Separate, Self::Reversed];
+    pub const ALL: [Self; 5] = [
+        Self::Srt,
+        Self::Vtt,
+        Self::Ass,
+        Self::Separate,
+        Self::Reversed,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -38,8 +44,27 @@ impl Export {
     }
 }
 
+/// Calculate in reference-first order, then restore display order for every output.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Timing {
+    pub bottom_reference: bool,
+    pub tolerance: u64,
+    pub match_endings: bool,
+}
+
+impl Timing {
+    pub fn order<T>(self, a: T, b: T) -> [T; 2] {
+        if self.bottom_reference {
+            [b, a]
+        } else {
+            [a, b]
+        }
+    }
+}
+
 pub(crate) struct Review {
-    pub top: Vec<Cue>,
+    fixed: Vec<Cue>,
+    pub timing: Timing,
     pub baseline: Variant,
     pub timing_note: String,
     pub drift: bool,
@@ -47,7 +72,8 @@ pub(crate) struct Review {
 }
 
 pub(crate) struct Variant {
-    pub bottom: Vec<Cue>,
+    moving: Vec<Cue>,
+    pub matched_endings: usize,
     pub merged: Merged,
     pub adjusted: usize,
     /// Indices into merged.cues (including intervals after the initial preview page).
@@ -57,10 +83,10 @@ pub(crate) struct Variant {
 }
 
 impl Variant {
-    fn build(top: &[Cue], input: &[Cue], tolerance: u64, shift: i64) -> Result<Self, String> {
+    fn build(fixed: &[Cue], input: &[Cue], timing: Timing, shift: i64) -> Result<Self, String> {
         // Never clip or drop an opening line to make a suggestion work.
-        let mut bottom = input.to_vec();
-        for cue in &mut bottom {
+        let mut moving = input.to_vec();
+        for cue in &mut moving {
             cue.start_ms = cue
                 .start_ms
                 .checked_add_signed(shift)
@@ -70,8 +96,14 @@ impl Variant {
                 .checked_add_signed(shift)
                 .ok_or("Shift outside timeline")?;
         }
-        subtitle_ops::align_bottom(top, &mut bottom, tolerance)?;
-        let adjusted = bottom
+        subtitle_ops::align_bottom(fixed, &mut moving, timing.tolerance)?;
+        // Zero tolerance is an explicit request to preserve exact boundaries.
+        let matched_endings = if timing.match_endings && timing.tolerance != 0 {
+            crate::endings::adjust(fixed, &mut moving)
+        } else {
+            0
+        };
+        let adjusted = moving
             .iter()
             .zip(input)
             .filter(|(new, old)| {
@@ -79,7 +111,8 @@ impl Variant {
                     || Some(new.end_ms) != old.end_ms.checked_add_signed(shift)
             })
             .count();
-        let merged = subtitle_ops::merge_tracks(top, &bottom)?;
+        let [top, bottom] = timing.order(fixed, moving.as_slice());
+        let merged = subtitle_ops::merge_tracks(top, bottom)?;
         let mut gaps = Vec::new();
         // Sweep output is disjoint. A split line or a second speaker never double counts time.
         let (mut shared_ms, mut active_ms) = (0, 0);
@@ -94,9 +127,10 @@ impl Variant {
             }
         }
         Ok(Self {
-            bottom,
+            moving,
             merged,
             adjusted,
+            matched_endings,
             gaps,
             shared_ms,
             active_ms,
@@ -125,33 +159,39 @@ impl Variant {
 }
 
 impl Review {
+    #[cfg(test)]
     pub fn build(top: Vec<Cue>, bottom: Vec<Cue>, tolerance: u64) -> Result<Self, String> {
-        Self::compare(top, bottom, tolerance, None)
+        Self::evaluate(
+            top,
+            bottom,
+            Timing {
+                bottom_reference: false,
+                tolerance,
+                match_endings: true,
+            },
+            None,
+            None,
+        )
     }
-    pub fn compare(
-        top: Vec<Cue>,
-        bottom: Vec<Cue>,
-        tolerance: u64,
-        reference: Option<&[Cue]>,
-    ) -> Result<Self, String> {
-        Self::evaluate(top, bottom, tolerance, reference, None)
-    }
+
+    /// The first track always provides the clock, irrespective of placement.
     pub fn evaluate(
-        top: Vec<Cue>,
-        bottom: Vec<Cue>,
-        tolerance: u64,
-        reference: Option<&[Cue]>,
+        fixed: Vec<Cue>,
+        moving: Vec<Cue>,
+        timing: Timing,
+        translation: Option<&[Cue]>,
         semantic: Option<crate::matching::Fit>,
     ) -> Result<Self, String> {
         let multilingual = semantic.is_some();
-        if top.is_empty() || bottom.is_empty() {
+        if fixed.is_empty() || moving.is_empty() {
             return Err("Both SRT files must contain dialogue.".into());
         }
-        let baseline = Variant::build(&top, &bottom, tolerance, 0)?;
+        let baseline = Variant::build(&fixed, &moving, timing, 0)?;
         // A weak or unexportable alternative must never invalidate the working baseline.
-        let mut alternative = if !multilingual && reference.is_none() && baseline.overlap() <= 90. {
-            offset_hint::suggest(&top, &bottom).and_then(|hint| {
-                let shifted = Variant::build(&top, &bottom, tolerance, hint.shift_ms).ok()?;
+        let mut alternative = if !multilingual && translation.is_none() && baseline.overlap() <= 90.
+        {
+            offset_hint::suggest(&fixed, &moving).and_then(|hint| {
+                let shifted = Variant::build(&fixed, &moving, timing, hint.shift_ms).ok()?;
                 (shifted.overlap() >= 60. && shifted.overlap() >= baseline.overlap() + 10.)
                     .then_some((hint, shifted))
             })
@@ -160,22 +200,22 @@ impl Review {
         };
         let mut timing_note = String::new();
         let mut drift = false;
-        if multilingual || reference.is_some() || baseline.overlap() < 90. {
+        if multilingual || translation.is_some() || baseline.overlap() < 90. {
             match semantic
                 .map(Ok)
-                .unwrap_or_else(|| crate::matching::estimate(&top, &bottom, reference))
+                .unwrap_or_else(|| crate::matching::estimate(&fixed, &moving, translation))
             {
                 Ok(fit) => {
                     let e = fit.estimate;
-                    let adjusted = Variant::build(&top, &fit.corrected, tolerance, 0)?;
+                    let adjusted = Variant::build(&fixed, &fit.corrected, timing, 0)?;
                     let kind = if multilingual {
                         "Multilingual model"
-                    } else if reference.is_some() {
+                    } else if translation.is_some() {
                         "Translated dialogue"
                     } else {
                         "Timing"
                     };
-                    timing_note=format!("{kind} · {} anchors across {} top cues · {:.1} ms residual · {:+.2}% drift · {:+.0} ms offset",e.anchors,top.len(),e.residual_ms,(e.scale-1.)*100.,e.offset_ms);
+                    timing_note=format!("{kind} · {} anchors across {} reference cues · {:.1} ms residual · {:+.2}% drift · {:+.0} ms offset",e.anchors,fixed.len(),e.residual_ms,(e.scale-1.)*100.,e.offset_ms);
                     if adjusted.overlap() >= 60. && adjusted.overlap() >= baseline.overlap() + 5. {
                         drift = true;
                         alternative = Some((
@@ -189,7 +229,7 @@ impl Review {
                         timing_note.push_str(" · No substantial improvement");
                     }
                 }
-                Err(e) if reference.is_some() || e.starts_with("Abrupt") => {
+                Err(e) if translation.is_some() || e.starts_with("Abrupt") => {
                     timing_note = e;
                     alternative = None;
                 }
@@ -199,7 +239,8 @@ impl Review {
         Ok(Self {
             drift,
             timing_note,
-            top,
+            fixed,
+            timing,
             baseline,
             alternative,
         })
@@ -208,15 +249,17 @@ impl Review {
     // A suggested correction is useful for manual review even when the evidence
     // is too weak to choose it as the initial preview of a video-matched pair.
     pub fn strong_correction(&self) -> bool {
-        let Some((hint, corrected)) = &self.alternative else { return false };
-        let bottom = &self.baseline.bottom;
+        let Some((hint, corrected)) = &self.alternative else {
+            return false;
+        };
+        let moving = &self.baseline.moving;
         let span = |track: &[Cue]| match (track.first(), track.last()) {
             (Some(first), Some(last)) => last.start_ms.saturating_sub(first.start_ms),
             _ => 0,
         };
         hint.anchors >= 8
-            && hint.anchors * 5 >= self.top.len().max(bottom.len()) * 3
-            && span(&self.top).min(span(bottom)) >= 60_000
+            && hint.anchors * 5 >= self.fixed.len().max(moving.len()) * 3
+            && span(&self.fixed).min(span(moving)) >= 60_000
             && hint.shift_ms.unsigned_abs() <= 30_000
             && corrected.overlap() >= 90.
             && corrected.overlap() >= self.baseline.overlap() + 10.
@@ -229,21 +272,20 @@ impl Review {
         }
     }
 
+    pub fn tracks(&self, shifted: bool) -> [&[Cue]; 2] {
+        self.timing
+            .order(&self.fixed, &self.current(shifted).moving)
+    }
+
     pub fn untranslated(&self, shifted: bool) -> Vec<Cue> {
-        let mut spans: Vec<_> = self
-            .current(shifted)
-            .bottom
-            .iter()
-            .map(|c| (c.start_ms, c.end_ms))
-            .collect();
-        spans.sort_unstable();
+        let [top, bottom] = self.tracks(shifted);
+        let mut spans: Vec<_> = bottom.iter().map(|c| (c.start_ms, c.end_ms)).collect();
         let mut end = 0;
         for span in &mut spans {
             end = end.max(span.1);
             span.1 = end;
         }
-        self.top
-            .iter()
+        top.iter()
             .filter(|c| {
                 let i = spans.partition_point(|s| s.0 < c.end_ms);
                 i == 0 || spans[i - 1].1 <= c.start_ms
@@ -255,11 +297,17 @@ impl Review {
     pub fn export(&self, kind: Export, shifted: bool) -> Result<String, String> {
         self.player_export(kind, shifted, false)
     }
-    pub fn player_export(&self, kind: Export, shifted: bool, marks: bool) -> Result<String, String> {
+    pub fn player_export(
+        &self,
+        kind: Export,
+        shifted: bool,
+        marks: bool,
+    ) -> Result<String, String> {
         let view = self.current(shifted);
         if matches!(kind, Export::Separate | Export::Reversed) {
-            let top = crate::rtl::protect(&self.top, marks)?;
-            let bottom = crate::rtl::protect(&view.bottom, marks)?;
+            let [top, bottom] = self.tracks(shifted);
+            let top = crate::rtl::protect(top, marks)?;
+            let bottom = crate::rtl::protect(bottom, marks)?;
             return if kind == Export::Separate {
                 subtitle_formats::positioned_ass(&top, &bottom)
             } else {
@@ -288,7 +336,11 @@ mod tests {
     #[test]
     fn gaps_exclude_partially_covered_dialogue() {
         let r = Review::build(
-            vec![cue(0, 1000, "a"), cue(1000, 2000, "b"), cue(2000, 3000, "c")],
+            vec![
+                cue(0, 1000, "a"),
+                cue(1000, 2000, "b"),
+                cue(2000, 3000, "c"),
+            ],
             vec![cue(500, 1200, "ab")],
             0,
         )
@@ -340,7 +392,9 @@ mod tests {
     #[test]
     fn combined_srt_can_exceed_the_single_file_cue_limit() {
         let top = (0..25_001).map(|i| cue(i * 10, i * 10 + 4, "A")).collect();
-        let bottom = (0..25_001).map(|i| cue(i * 10 + 5, i * 10 + 9, "B")).collect();
+        let bottom = (0..25_001)
+            .map(|i| cue(i * 10 + 5, i * 10 + 9, "B"))
+            .collect();
         let review = Review::build(top, bottom, 0).unwrap();
         let output = review.export(Export::Srt, false).unwrap();
         assert_eq!(output.matches(" --> ").count(), 50_002);
@@ -424,9 +478,67 @@ mod tests {
     }
 
     #[test]
+    fn bottom_clock_keeps_placement_and_fixes_only_repeated_tails() {
+        let arabic = vec![
+            cue(18060, 20062, "أ"),
+            cue(20229, 21813, "ب"),
+            cue(22856, 24650, "ج"),
+            cue(24816, 26652, "د"),
+        ];
+        let german = vec![
+            cue(18060, 20062, "A"),
+            cue(20229, 22147, "B"),
+            cue(22856, 24650, "C"),
+            cue(24816, 26985, "D"),
+            cue(30000, 31000, "E"),
+        ];
+        let run = |tolerance, match_endings| {
+            Review::evaluate(
+                arabic.clone(),
+                german.clone(),
+                Timing {
+                    bottom_reference: true,
+                    tolerance,
+                    match_endings,
+                },
+                None,
+                None,
+            )
+            .unwrap()
+        };
+        let r = run(200, true);
+        let v = r.current(false);
+        assert_eq!(
+            (v.count(false), v.count(true), v.matched_endings, v.adjusted),
+            (5, 1, 2, 2)
+        );
+        assert_eq!(r.tracks(false)[1], arabic);
+        assert_eq!(v.merged.lines(1), ("B", "ب"));
+        assert_eq!(r.untranslated(false), vec![german[4].clone()]);
+        let srt = crate::subtitle_text::parse_srt(&r.export(Export::Srt, false).unwrap()).unwrap();
+        assert_eq!(srt[1], cue(20229, 21813, "B\nب"));
+        assert_eq!(srt[3], cue(24816, 26652, "D\nد"));
+        let ass = r.export(Export::Separate, false).unwrap();
+        assert!(ass.contains("0:00:21.82,Top,,0,0,0,,B"));
+        assert!(ass.contains("0:00:21.82,Bottom,,0,0,0,,ب"));
+        for exact in [run(0, true), run(200, false)] {
+            assert_eq!(exact.tracks(false)[0], german);
+            assert_eq!(exact.baseline.count(true), 3);
+        }
+        let other = Review::build(german.clone(), arabic, 200).unwrap();
+        assert_eq!(other.tracks(false)[0], german);
+        assert_eq!(other.tracks(false)[1][1].end_ms, 22147);
+    }
+
+    #[test]
     fn no_shift_may_discard_a_cue_or_wrap_a_timestamp() {
-        assert!(Variant::build(&[], &[cue(1, 2, "A")], 0, -2).is_err());
-        assert!(Variant::build(&[], &[cue(u64::MAX - 2, u64::MAX, "B")], 0, 1).is_err());
+        let exact = Timing {
+            bottom_reference: false,
+            tolerance: 0,
+            match_endings: true,
+        };
+        assert!(Variant::build(&[], &[cue(1, 2, "A")], exact, -2).is_err());
+        assert!(Variant::build(&[], &[cue(u64::MAX - 2, u64::MAX, "B")], exact, 1).is_err());
         assert!(Review::build(vec![], vec![cue(1, 2, "B")], 0).is_err());
     }
 }

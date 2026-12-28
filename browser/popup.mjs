@@ -1,4 +1,4 @@
-import {grantLocal} from './fallback.mjs';
+import {grantLocal,recurringEnds} from './fallback.mjs';
 import {quickSync} from "./quick-sync.mjs";
 import {initControls} from "./controls.mjs";
 import {call,changeAccess,inspectPage,inspectSite,readSelection} from "./frames.mjs";
@@ -16,7 +16,8 @@ function status(text, error = false) {
   el("status").classList.toggle("error",error);
   el("status").textContent = text;
 }
-let staged;
+let staged, explicitReference=false;
+const getReference=()=>el("keepTop").checked?0:1;
 function resetSync(){
   if(staged && el("status").textContent==="Check the preview, then apply the synced tracks."){
     status("Preview cleared. Review timing again before applying a correction.");
@@ -24,13 +25,18 @@ function resetSync(){
   staged=undefined;
   el("quickNote").textContent="";
   el("quickClear").hidden=true;
-  el("quickFallback").hidden=el("quickMode").value==="combined";
+  el("endingOption").hidden=el("quickFallback").hidden=el("quickMode").value==="combined";
   el("quickNumbers").hidden=el("quickMode").value!=="combined";
   el("apply").textContent=selected && selected.index===selected.doc.info.active && selected.doc.info.count ? "Replace subtitles" : "Add subtitles";
 }
 function ready() {
-  el("quick").hidden=!(tools.has(0)&&tools.has(1));
+  el("timingOptions").hidden=el("quick").hidden=!(tools.has(0)&&tools.has(1));
+  if(!tools.has(0) && !tools.has(1)) explicitReference=false;
   if(el("quick").hidden){el("quickAI").checked=false;resetSync();}
+  else if(!explicitReference){
+    el("keepBottom").checked=tools.bottomReference();
+    el("keepTop").checked=!el("keepBottom").checked;
+  }
   if(staged)el("apply").textContent="Apply synced tracks";
   el("apply").disabled = !tools.has(0) || !selected || selected.index < 0;
 }
@@ -246,8 +252,8 @@ async function run(command,value) {
       const imports=await tools.tracks();
       const ai=el("quickAI").checked && !el("quickFallback").hidden;
       el("quickNote").textContent=ai?"Checking tracks. Local Qwen3 may take a few minutes if needed.":"Checking tracks…";
-      staged=await quickSync(imports,el("keepTop").checked?0:1,{
-        ai,mode:el("quickMode").value,offset:el("quickOffset").value,factor:el("quickFactor").value
+      staged=await quickSync(imports,getReference(),{
+        ai,matchEndings:el("quickEndings").checked,mode:el("quickMode").value,offset:el("quickOffset").value,factor:el("quickFactor").value
       });
       el("quickNote").textContent=staged.summary;
       el("quickClear").hidden=false;
@@ -257,6 +263,15 @@ async function run(command,value) {
     if (command === "apply") {
       const imports = staged?.tracks ?? await tools.tracks();
       const sources = imports.map(item=>item.cues);
+      let matched=0;
+      // Plain playback keeps every start. Never invoke a model or apply a
+      // second pass to a preview the user has already approved.
+      if(!staged && sources.length===2 && el("quickEndings").checked && el("quickMode").value!=="combined"){
+        const ref=getReference();
+        const {cues,endIndices}=recurringEnds(sources[ref],sources[1-ref]);
+        sources[1-ref]=cues;
+        matched=endIndices.length;
+      }
       // Load UI code only into the selected document. A restricted frame
       // can still accept native captions through its existing listener.
       try {
@@ -267,6 +282,7 @@ async function run(command,value) {
       } catch { /* The player falls back to native TextTrack rendering. */ }
       const result = await send("apply",{index,sources,delay:0,settings:tools.settings()});
       message = result.message+" "+imports.map(f=>f.format+" · "+f.encoding).join(" / ");
+      if(matched) message+=" · "+matched+" recurring endings matched";
       clearFiles();
       tools.pane("play");
     } else if (command === "settings") {
@@ -307,14 +323,18 @@ el("video").onpointerdown = stopPolling;
 el("site").onchange = () => run("site");
 el("video").onchange = () => { stopPolling(); clearFiles(); selectVideo(); };
 globalThis.addEventListener?.("pagehide",stopPolling);
-const tools = initControls({stopPolling,run,ready});
-for(const id of ["keepTop","keepBottom","quickMode","encoding0","encoding1","fps","quickFactor","quickOffset"]){
+const tools = initControls({stopPolling,run,ready,getReference});
+for(const id of ["keepTop","keepBottom"]){
+  el(id).onclick=()=>{explicitReference=true;};
+  el(id).onchange=()=>{explicitReference=true;resetSync();};
+}
+for(const id of ["quickEndings","quickMode","encoding0","encoding1","fps","quickFactor","quickOffset"]){
   el(id).oninput=resetSync;
   el(id).onchange=resetSync;
 }
 el("quickAI").checked=false;
 el("quickAI").onchange=()=>{resetSync();return grantLocal(el("quickAI"),el("quickNote"));};
-el("quickClear").onclick=()=>{resetSync();status("Original timings restored.");};
+el("quickClear").onclick=()=>{resetSync();status("Preview discarded. Add uses the selected playback options.");};
 el("tracksPane").onchange=event=>{
   if(["first","second","suggest0","suggest1"].includes(event.target.id)){el("quickAI").checked=false;resetSync();}
 };

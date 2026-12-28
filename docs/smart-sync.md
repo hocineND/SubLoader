@@ -2,6 +2,21 @@
 
 For the common Arabic/German case, choose the Arabic subtitles as the **timing reference** and let SubLoader move the German lines. The reference stays fixed. All timing work happens locally. The tool uses the words already in the files. It keeps the existing wording. Automatic matches are estimates, so check the preview before exporting.
 
+## Match recurring endings
+
+Keep the track that fits the video selected as **Timing reference**. A German line can start at the correct time and remain visible for a fraction of a second after the Arabic line disappears. That brief extra interval can look like missing dialogue in the comparison. The automatic end correction changes only the other track’s end time. It preserves all text and requires no model.
+
+For example, the original German line at 00:20.229 ends at 00:22.147. Its Arabic counterpart ends at 00:21.813. When a nearby pair repeats the same difference, the German line can end 334 ms earlier. [Try both files](acceptance-tests.md#recurring-end-times).
+
+- Both starts must be within 120 ms. The two lines must share at least 600 ms and 70% of the longer duration. The pair must be unambiguous and isolated from adjacent lines.
+- The difference must be at most 500 ms and recur in the same direction within 30 lines, allowing 40 ms variation. Each pair takes its own reference ending. A single unexplained difference stays as it was.
+- On desktop, **Dual subtitles → Options** controls the additional end correction. The existing 200 ms tolerance still applies separately to starts and ends. A tolerance of zero disables both adjustments. **Swap tracks** changes placement without changing which file supplies the timing.
+- The extension applies the end correction when adding both tracks. Automatic Smart Sync on desktop and in the extension also checks endings after fitting the timeline. Manual timings and explicit pins keep their own rules. Uncheck **Match recurring endings** to opt out.
+
+The desktop preview below uses the example files. Two matched endings leave just one genuinely unpaired German line.
+
+![Dual subtitles preview with the Arabic timing reference selected, two matched endings, and one German-only line](images/dual-subtitles.png)
+
 ## Try a two-second correction
 
 Load [Arabic-reference.srt](samples/smart-sync/Arabic-reference.srt) as the timing reference and [German-original.srt](samples/smart-sync/German-original.srt) as the track to correct. Select Automatic with offset and speed detection enabled, leave the pairs field empty and leave Qwen3 unchecked. Preview the result. Four lines are too few for the usual five-start timing pattern. Dictionary matching should find a +2,000 ms delay and a factor of 1. The first German line moves from 00:00:10 to 00:00:12. Compare a German-only export with [German-expected.srt](samples/smart-sync/German-expected.srt).

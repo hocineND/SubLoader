@@ -2,7 +2,7 @@
 
 Use this optional extension to play local subtitles on an HTML video. It runs independently of the desktop app. Only add captions on a page you trust. **The page can read the entire caption track**, even when hidden. The extension passes no file paths to the page. Timing and dictionary matching work offline. If you explicitly enable the Qwen3 fallback, Smart Sync can send selected lines to Ollama on this computer.
 
-## Install SubLoader Browser 2.3 from dev
+## Install SubLoader Browser 2.3.1 from dev
 
 1. Choose **Extensions → Save browser extension ZIP…** in SubLoader. Extract it to a permanent folder. With a source checkout, use the [browser folder](../browser) directly.
 2. Open `edge://extensions` or `chrome://extensions`. Enable **Developer mode**, choose **Load unpacked** and select the folder containing manifest.json.
@@ -45,20 +45,22 @@ The extension reads names from linked folders, including new downloads, each tim
 
 ## Sync two tracks
 
+With two files selected, choose **Top** or **Bottom** as the timing reference. When only the second filename is recognized as Arabic, SubLoader initially selects the second track. Check the choice before playing. **Add subtitles** automatically fixes [recurring end differences](smart-sync.md#match-recurring-endings) on clear pairs. Uncheck **Match recurring endings** to leave them alone. This playback step runs locally without a model.
+
 Use **Sync before playback** to preview a correction for two selected files and **Apply synced tracks** to play it. To adjust the timing by hand, pin matching lines, or save an SRT, open **Sync two tracks**. For the desktop workflow, a two-second example and optional local model setup, see [Smart Sync](smart-sync.md).
 
 Keep using **Match timing** when you want to move words between individual lines and edit groups.
 
 ## Match subtitle timing
 
-Use this when the Arabic file fits the film and you want to keep an existing German translation. Click **Match timing** in the toolbar popup. If you have already selected both tracks, the popup reads them and passes their dialogue and timings directly to the new extension tab. It puts the Arabic track first when it recognizes the script. Otherwise choose the two files in the new tab.
+Use this when the Arabic file fits the film and you want to keep an existing German translation. Click **Match timing** in the toolbar popup. If you have already selected both tracks, the popup reads them and passes their dialogue and timings directly to the new extension tab. The selected timing reference is shown first. Otherwise choose the two files in the new tab.
 
 1. Put the correctly timed file under **Timing reference** and the existing translation under **Original wording**. Use **⇄** to reverse the roles. The matcher compares the pattern of pauses and durations, allowing for offsets, drift, extra dialogue, split lines and cuts. It does not translate or verify meaning.
 2. Check the opening, middle and ending. **Review** highlights uncertain matches. Select a row to move wording between neighboring rows, join or separate groups, or accept a match. When a whole section is off, use **Match two lines** to link the same sentence in both languages and recalculate. Recalculation replaces manual group edits. **Undo** restores the last review.
 3. **Download matched SRT** writes only the wording track, with the timing taken from the reference. A German sentence spanning two Arabic cues uses the entire interval. Two German cues for one Arabic cue are joined with a line break. Unmatched reference cues stay empty. **Unplaced** lists German lines without reference timestamps. Attach them to a nearby match or save them separately with their original times before exporting. Changes are held only in this tab.
 4. Use the resulting SRT in the player with your unchanged Arabic file. For two independently styled languages, select the German result as the top track and the original Arabic file as the bottom track.
 
-In the desktop app, **Dual subtitles → Match subtitle timing → Save review…** creates a self-contained HTML file containing both original SRT tracks. Keep the file private. The optional **Save with Qwen3…** action uses an installed local Ollama model to suggest removable sentence links. The normal workflow runs without a model. Review files support up to 12,000 sorted cues per track. Local model matching requires 8–5,000 cues and at least eight usable unique passages on each side.
+In the desktop app, **Dual subtitles → More tools → Save review…** creates a self-contained HTML file containing both original SRT tracks. Keep the file private. The optional **Save with Qwen3…** action uses an installed local Ollama model to suggest removable sentence links. The normal workflow runs without a model. Review files support up to 12,000 sorted cues per track. Local model matching requires 8–5,000 cues and at least eight usable unique passages on each side.
 
 ## Play subtitles
 

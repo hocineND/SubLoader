@@ -75,6 +75,79 @@ async function qwenPins(reference,source){
   return vectorPins(a,b,...indices);
 }
 
+// A pair is isolated only when neither track contains a different cue
+// anywhere in its combined interval. Prefix maxima catch long earlier cues
+// even when the immediately preceding line has already disappeared.
+function previousEnds(track) {
+  const prior = new Float64Array(track.length);
+  for (let i=1;i<track.length;i++) prior[i]=Math.max(prior[i-1],track[i-1][1]);
+  return prior;
+}
+
+// Linear on ordered input. Determine all eligible pairs before changing any
+// end, so one edit cannot become evidence for the next. No text is examined.
+export function recurringEnds(reference,source) {
+  const unchanged={cues:source,endIndices:[]};
+  if ([reference,source].some(t=>t.length<2 || t.some(([l],i)=>i && l<t[i-1][0]))) return unchanged;
+  const priorRef=previousEnds(reference), priorSrc=previousEnds(source);
+  const delta=new Int16Array(source.length);
+  let j=0;
+  for(let i=0;i<source.length;i++){
+    const [l,r]=source[i];
+    while(j<reference.length && reference[j][0]<l-120) j++;
+    if(j===reference.length) break;
+    const [a,b]=reference[j];
+    if(a>l+120 || reference[j+1]?.[0]<=l+120 ||
+       source[i-1]?.[0]>=a-120 || source[i+1]?.[0]<=a+120) continue;
+    const diff=b-r;
+    if(!diff || Math.abs(diff)>500) continue;
+    const overlap=Math.min(r,b)-Math.max(l,a);
+    if(overlap<600 || 10*overlap<7*Math.max(r-l,b-a)) continue;
+    const start=Math.min(l,a),end=Math.max(r,b);
+    if(priorRef[j]>start || priorSrc[i]>start ||
+       reference[j+1]?.[0]<end || source[i+1]?.[0]<end) continue;
+    delta[i]=diff;
+  }
+  const endIndices=[];
+  for(let i=0;i<source.length;i++){
+    if(!delta[i]) continue;
+    for(let k=Math.max(0,i-30);k<=Math.min(source.length-1,i+30);k++){
+      if(k!==i && delta[i]*delta[k]>0 && Math.abs(delta[i]-delta[k])<=40) {
+        endIndices.push(i);
+        break;
+      }
+    }
+  }
+  if(!endIndices.length) return unchanged;
+  const cues=source.slice();
+  for(const i of endIndices){
+    const [start,end,text]=source[i];
+    cues[i]=[start,end+delta[i],text];
+  }
+  return {cues,endIndices};
+}
+
+function finish(reference,result,options) {
+  if(options.matchEndings===false) return result;
+  const {cues,endIndices}=recurringEnds(reference,result.cues);
+  if(!endIndices.length) return result;
+  return {...result,cues,endIndices,note:result.note+' · '+endIndices.length+' recurring endings matched'};
+}
+
+// When one edition has extra captions, an exact ordered subsequence is
+// evidence for keeping the current clock. Each start may be used only once.
+function exactStarts(reference,source) {
+  const [short,long]=reference.length<=source.length?[reference,source]:[source,reference];
+  if(short.length!==long.length && (short.length<3 || short.length*4<long.length*3)) return false;
+  let j=0;
+  for(const [start] of short){
+    while(j<long.length && long[j][0]<start) j++;
+    if(long[j]?.[0]!==start) return false;
+    j++;
+  }
+  return true;
+}
+
 // Only auto modes without hand-picked anchors may try additional evidence.
 // Timing still has final say, even for model-generated correspondences.
 export function cascade(reference,source,options){
@@ -90,14 +163,23 @@ export function cascade(reference,source,options){
   try{
     const answer=fit(reference,source,options);
     answer.note='Timing · '+answer.note;
-    return answer;
+    return finish(reference,answer,options);
   }catch(e){error=e;}
   if(Math.min(reference.length,source.length)<2)throw error;
+  // Short or rhythmically uniform files may not support a global fit. If
+  // starts already agree, correct recurring ends before any text fallback.
+  const exact=exactStarts(reference,source);
+  if(exact || (reference.length===source.length && source.every(([l],i)=>Math.abs(l-reference[i][0])<=120))){
+    const identity=fit(reference,source,{mode:'combined'});
+    identity.note='Timing · starts unchanged';
+    const result=finish(reference,identity,options);
+    if(exact || result.endIndices?.length) return result;
+  }
   function verify(pins,method){
     if(!pins)throw error;
     const out=fit(reference,source,{...options,pins,inferred:true});
     out.note=method+' · '+out.note;
-    return out;
+    return finish(reference,out,options);
   }
   try{return verify(lexicalPins(reference,source),'Dictionary');}catch{
     if(options.ai!==true)throw Error(error.message+' Dictionary matches were inconclusive. Pin lines or opt into local Qwen3.');

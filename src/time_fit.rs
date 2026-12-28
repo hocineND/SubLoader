@@ -423,6 +423,25 @@ fn count_near(reference: &[Cue], out: &[Cue]) -> usize {
     matched
 }
 
+// Compare ordered starts, consuming each match once even when several
+// captions begin at the same instant. Allow a few genuine extra lines.
+fn matching_starts(reference: &[Cue], source: &[Cue]) -> bool {
+    let (short, long) = if reference.len() <= source.len() {
+        (reference, source)
+    } else {
+        (source, reference)
+    };
+    if short.len() < 2
+        || (short.len() != long.len() && (short.len() < 3 || short.len() * 4 < long.len() * 3))
+    {
+        return false;
+    }
+    let mut remaining = long.iter();
+    short
+        .iter()
+        .all(|c| remaining.any(|other| other.start_ms == c.start_ms))
+}
+
 fn validate(reference: &[Cue], source: &[Cue]) -> Result<(), String> {
     for track in [reference, source] {
         if track.is_empty() {
@@ -457,6 +476,7 @@ pub fn correct(
 /// Never contact a model for user-entered timings, manual anchors, or a
 /// reliable result. All automatically inferred anchors pass the same timing
 /// safety checks as the initial timing-only estimate.
+#[allow(clippy::too_many_arguments)]
 pub fn cascade(
     reference: &[Cue],
     source: &[Cue],
@@ -465,6 +485,7 @@ pub fn cascade(
     factor: &str,
     offset: &str,
     ai: bool,
+    match_endings: bool,
 ) -> Result<Correction, String> {
     route(
         reference,
@@ -474,6 +495,7 @@ pub fn cascade(
         factor,
         offset,
         ai,
+        match_endings,
         crate::local_qwen::qwen_pins,
     )
 }
@@ -487,6 +509,7 @@ fn route(
     factor: &str,
     offset: &str,
     ai: bool,
+    match_endings: bool,
     model: impl FnOnce(&[Cue], &[Cue]) -> Result<String, String>,
 ) -> Result<Correction, String> {
     if !matches!(mode, "auto" | "auto_offset" | "auto_speed" | "adaptive")
@@ -505,9 +528,20 @@ fn route(
         c.note = "Timing · identical intervals. No correction needed.".into();
         return Ok(c);
     }
+    let fix_endings = |c: &mut Correction| {
+        if !match_endings {
+            return 0;
+        }
+        let changed = crate::endings::adjust(reference, &mut c.cues);
+        if changed != 0 {
+            c.note += &format!(" · {changed} recurring end times corrected");
+        }
+        changed
+    };
     let first = match compute(reference, source, mode, "", "", "", false) {
         Ok(mut c) => {
             c.note = format!("Timing · {}", c.note);
+            fix_endings(&mut c);
             return Ok(c);
         }
         Err(e) => e,
@@ -515,12 +549,31 @@ fn route(
     if reference.len().min(source.len()) < 2 {
         return Err(first);
     }
+    // Short or rhythmically repetitive tracks may lack enough distinct
+    // windows for a global fit. Exact starts need no retiming. For starts
+    // that are merely close, require supporting evidence from repeated ends.
+    let exact = matching_starts(reference, source);
+    if exact
+        || (match_endings
+            && reference.len() == source.len()
+            && source
+                .iter()
+                .zip(reference)
+                .all(|(s, r)| s.start_ms.abs_diff(r.start_ms) <= 120))
+    {
+        let mut c = compute(reference, source, "combined", "", "1", "0", false)?;
+        c.note = "Timing · matching starts".into();
+        if fix_endings(&mut c) > 0 || exact {
+            return Ok(c);
+        }
+    }
     let verify = |anchors: &str, label: &str| -> Result<Correction, String> {
         if anchors.is_empty() {
             return Err("No anchors.".into());
         }
         let mut c = compute(reference, source, mode, anchors, "", "", true)?;
         c.note = format!("{label} · {}", c.note);
+        fix_endings(&mut c);
         Ok(c)
     };
     if let Ok(c) = verify(
@@ -901,7 +954,7 @@ mod routing_tests {
             &["Berlin 500", "Paris 327", "Flughafen 933", "London 740"],
             0,
         );
-        let c = route(&a, &b, "auto", "", "", "", true, forbidden).unwrap();
+        let c = route(&a, &b, "auto", "", "", "", true, true, forbidden).unwrap();
         assert!(c.note.starts_with("Dictionary"));
         for i in 0..b.len() {
             assert_eq!(c.cues[i].start_ms, a[i].start_ms);
@@ -912,35 +965,106 @@ mod routing_tests {
     fn opt_in_only_and_explicit_controls_win() {
         let a = track(&["نعم", "نعم", "نعم"], 2000);
         let b = track(&["Ja", "Ja", "Ja"], 0);
-        assert!(route(&a, &b, "auto", "", "", "", false, forbidden).is_err());
-        assert!(route(&a, &b, "auto", "1=1", "", "", true, forbidden).is_ok());
-        assert!(route(&a, &b, "auto", "9=1", "", "", true, forbidden).is_err());
-        assert!(route(&a, &b, "combined", "", "1", "350", true, forbidden).is_ok());
-        let c = route(
-            &a,
-            &b,
-            "auto",
-            "",
-            "",
-            "",
-            true,
-            |_, _| Ok("1=1,3=3".into()),
-        )
+        assert!(route(&a, &b, "auto", "", "", "", false, true, forbidden).is_err());
+        assert!(route(&a, &b, "auto", "1=1", "", "", true, true, forbidden).is_ok());
+        assert!(route(&a, &b, "auto", "9=1", "", "", true, true, forbidden).is_err());
+        assert!(route(&a, &b, "combined", "", "1", "350", true, true, forbidden).is_ok());
+        let c = route(&a, &b, "auto", "", "", "", true, true, |_, _| {
+            Ok("1=1,3=3".into())
+        })
         .unwrap();
         assert!(c.note.starts_with("Local Qwen3"));
         assert_eq!(c.cues[1].start_ms, 6000);
-        assert!(route(
-            &a,
-            &b,
-            "auto",
-            "",
-            "",
-            "",
-            true,
-            |_, _| Ok("1=1,2=3".into())
-        )
+        assert!(route(&a, &b, "auto", "", "", "", true, true, |_, _| Ok(
+            "1=1,2=3".into()
+        ))
         .is_err());
     }
+    #[test]
+    fn short_matching_starts_fix_only_repeated_endings() {
+        let a = track(&["نعم"; 4], 0);
+        let mut b = track(&["Ja"; 4], 0);
+        b[1].end_ms += 334;
+        b[3].end_ms += 333;
+        let c = route(&a, &b, "auto", "", "", "", true, true, forbidden).unwrap();
+        assert!(c.note.contains("2 recurring end times"));
+        assert_eq!((c.factor, c.offset), (1., 0.));
+        assert_eq!(c.cues, track(&["Ja"; 4], 0));
+        for (mode, pins) in [("combined", ""), ("auto", "1=1,4=4")] {
+            let literal = route(&a, &b, mode, pins, "1", "0", true, true, forbidden).unwrap();
+            assert_eq!(literal.cues, b);
+        }
+        let disabled = route(&a, &b, "auto", "", "", "", true, false, forbidden).unwrap();
+        assert_eq!(disabled.cues, b);
+        b[3].end_ms -= 333;
+        let single = route(&a, &b, "auto", "", "", "", true, true, forbidden).unwrap();
+        assert_eq!(single.cues, b);
+        b[0].start_ms += 25;
+        assert!(route(&a, &b, "auto", "", "", "", false, true, forbidden).is_err());
+    }
+
+    #[test]
+    fn extra_subtitle_preserved_in_both_directions() {
+        use crate::subtitle_text::parse_srt;
+        let ar = parse_srt(include_str!("../docs/samples/endings.ar.srt")).unwrap();
+        let de = parse_srt(include_str!("../docs/samples/endings.de.srt")).unwrap();
+        for (reference, source) in [(&ar, &de), (&de, &ar)] {
+            let c = route(reference, source, "auto", "", "", "", true, true, forbidden).unwrap();
+            assert!(c.note.contains("2 recurring end times"));
+            let mut expected = source.clone();
+            for (s, r) in expected.iter_mut().zip(reference) {
+                s.end_ms = r.end_ms;
+            }
+            assert_eq!(c.cues, expected);
+            let disabled = route(
+                reference, source, "auto", "", "", "", true, false, forbidden,
+            )
+            .unwrap();
+            assert_eq!(&disabled.cues, source);
+        }
+    }
+
+    #[test]
+    fn unequal_lengths_require_exact_ordered_coverage() {
+        let long = track(&["x"; 5], 0);
+        let mut short = long[..4].to_vec();
+        short.remove(1);
+        assert!(matching_starts(&short, &long[..4]));
+        assert!(!matching_starts(&short, &long));
+        assert!(!matching_starts(&long[..2], &long[..3]));
+        short[1].start_ms += 1;
+        assert!(!matching_starts(&short, &long[..4]));
+        short[1] = short[0].clone();
+        assert!(!matching_starts(&short, &long[..4]));
+    }
+
+    #[test]
+    fn endings_follow_dictionary_and_local_timing_maps() {
+        let a = track(&["برلين ٥٠٠", "باريس ٣٢٧", "المطار ٩٣٣", "لندن ٧٤٠"], 2000);
+        for use_model in [false, true] {
+            let words = if use_model {
+                ["Ja"; 4]
+            } else {
+                ["Berlin 500", "Paris 327", "Flughafen 933", "London 740"]
+            };
+            let mut b = track(&words, 0);
+            b[0].end_ms += 250;
+            b[2].end_ms += 260;
+            let c = route(&a, &b, "auto", "", "", "", true, true, |_, _| {
+                assert!(use_model);
+                Ok("1=1,4=4".into())
+            })
+            .unwrap();
+            assert!(c.note.starts_with(if use_model {
+                "Local Qwen3"
+            } else {
+                "Dictionary"
+            }));
+            assert!(c.note.contains("2 recurring end times"));
+            assert_eq!(c.cues, track(&words, 2000));
+        }
+    }
+
     #[test]
     fn math_preempts_fallback() {
         let mut b = track(&["?"; 20], 0);
@@ -948,7 +1072,29 @@ mod routing_tests {
             c.start_ms += (i * i * 127 % 1900) as u64;
             c.end_ms = c.start_ms + 900;
         }
-        let c = route(&b, &b, "auto", "", "", "", true, forbidden).unwrap();
+        let c = route(&b, &b, "auto", "", "", "", true, true, forbidden).unwrap();
         assert!(c.note.starts_with("Timing"));
+        let mut rng = 43_u64;
+        let mut t = 5000;
+        for cue in &mut b {
+            rng = rng * 48271 % 2147483647;
+            t += 1300 + rng % 5800;
+            cue.start_ms = t;
+            cue.end_ms = t + 900;
+        }
+        let mut shifted = b.clone();
+        for cue in &mut shifted {
+            cue.start_ms += 650;
+            cue.end_ms += 650;
+        }
+        shifted[2].end_ms += 175;
+        shifted[4].end_ms += 190;
+        let c = route(&b, &shifted, "auto", "", "", "", true, true, forbidden).unwrap();
+        assert!(c.note.starts_with("Timing"));
+        assert!(c.note.contains("2 recurring end times"));
+        assert_eq!(c.cues, b);
+        let literal = route(&b, &shifted, "auto", "", "", "", true, false, forbidden).unwrap();
+        assert_eq!(literal.cues[2].start_ms, b[2].start_ms);
+        assert_eq!(literal.cues[2].end_ms, b[2].end_ms + 175);
     }
 }

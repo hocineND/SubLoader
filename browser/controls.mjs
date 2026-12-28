@@ -1,6 +1,6 @@
 import "./preferences.js";
 import {readSubtitle} from "./formats.mjs";
-import {findLibrary} from "./library.mjs";
+import {findLibrary,preferSecond} from "./library.mjs";
 
 const prefs = globalThis.__subloaderPreferences;
 const el = id => document.getElementById(id);
@@ -13,7 +13,7 @@ const encodings = {"auto":"Auto","utf-8":"UTF-8","windows-1256":"Arabic 1256",
 const styleKeys = ["font","size","color","bg"];
 const ms = v => (v>0?"+":"")+v+" ms";
 
-export function initControls({stopPolling,run,ready}) {
+export function initControls({stopPolling,run,ready,getReference}) {
   let tab, searchId = 0, items = [], picked = [], panel, started = false, delays, count;
   let saved = prefs.clean();
   const configured = prefs.load().then(value=>{saved=value;}).catch(()=>{});
@@ -68,6 +68,10 @@ export function initControls({stopPolling,run,ready}) {
     if (event.key==="Enter") { event.preventDefault(); el("find").onclick(); }
   };
   function has(i) { return !!(fileInput(i).files.length || picked[i]); }
+  function bottomReference(){
+    const names=lanes.map(i=>fileInput(i).files[0]?.name || picked[i]?.name || "");
+    return preferSecond(...names);
+  }
   async function tracks(preserveSrt=false) {
     if (!has(0)) throw Error("Choose a top track first.");
     return Promise.all(lanes.filter(has).map(async i=>{
@@ -100,13 +104,15 @@ export function initControls({stopPolling,run,ready}) {
     el("sync").disabled = true;
     let channel, timer;
     try {
-      const pair = await tracks(true);
+      const reference = getReference?.();
+      const pair = (await tracks(true)).map(file=>file.cues);
+      const payload = reference===0 || reference===1 ? {pair,reference} : pair;
       const token = crypto.randomUUID();
       channel = new BroadcastChannel("subloader-sync-"+token);
       const received = new Promise((resolve,reject)=>{
         timer = setTimeout(()=>reject(Error("Could not transfer files. Open Match timing again.")),8000);
         channel.onmessage = ({data})=>{
-          if (data==="ready") channel.postMessage(pair.map(file=>file.cues));
+          if (data==="ready") channel.postMessage(payload);
           if (data==="received") resolve();
         };
       });
@@ -181,6 +187,6 @@ export function initControls({stopPolling,run,ready}) {
     saved = prefs.clean(settings);
     await prefs.save(saved);
   }
-  return {configured,has,tracks,pane,clearFiles,discover,update,adjustments,save,
+  return {configured,has,tracks,pane,bottomReference,clearFiles,discover,update,adjustments,save,
     settings:()=>({...saved}),active:()=>count>0};
 }

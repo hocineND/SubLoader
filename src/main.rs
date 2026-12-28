@@ -6,6 +6,7 @@ mod semantic;
 mod lexical;
 mod local_qwen;
 mod time_fit;
+mod endings;
 mod bilingual;
 mod offline;
 mod catalog;

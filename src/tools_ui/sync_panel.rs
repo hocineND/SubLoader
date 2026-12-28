@@ -20,6 +20,7 @@ pub(super) struct Settings {
     shift: bool,
     speed: bool,
     cuts: bool,
+    match_endings: bool,
     ai: bool,
     factor: String,
     offset: String,
@@ -34,6 +35,7 @@ impl Default for Settings {
             shift: true,
             speed: true,
             cuts: false,
+            match_endings: true,
             ai: false,
             factor: "1".into(),
             offset: "0".into(),
@@ -85,6 +87,7 @@ impl Settings {
             &self.factor,
             &self.offset,
             self.ai,
+            self.match_endings,
         )?;
         let mut rows = Vec::with_capacity(source.len());
         let mut review = 0;
@@ -219,6 +222,8 @@ impl Panel {
                 ui.weak(if s.cuts{"Leave pairs blank to detect jumps, or pin lines on both sides of edits. Timing changes gradually between pins."}
                     else{"Leave pairs blank for automatic matching. With both options, one pair sets the offset and two also set speed."});
                 if s.pins.trim().is_empty() {
+                    ui.checkbox(&mut s.match_endings, "Match recurring endings")
+                        .on_hover_text("Adjust repeated small end-time differences on isolated lines with matching starts.");
                     ui.weak("If timing fails, check names, numbers and Arabic, German and English words.");
                     ui.checkbox(&mut s.ai, "Try local Qwen3 only if both checks fail");
                     if s.ai {
@@ -455,6 +460,20 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn automatic_endings_are_optional() {
+        let (reference, mut source) = tracks();
+        for (c, r) in source.iter_mut().zip(&reference) {
+            c.start_ms = r.start_ms;
+            c.end_ms = r.end_ms + 300;
+        }
+        let mut options = Settings::default();
+        let adjusted = options.preview(&reference, &source).unwrap();
+        assert_eq!(adjusted.output[0].end_ms, reference[0].end_ms);
+        options.match_endings = false;
+        assert_eq!(options.preview(&reference, &source).unwrap().output, source);
+    }
+
     #[test]
     fn manual_export_uses_exact_intervals_and_preserves_every_line() {
         let (a, b) = tracks();

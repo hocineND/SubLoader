@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "minimum_chrome_version": "106",
   "name": "SubLoader",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "description": "Find videos, match local subtitles and watch with two styled, independently timed tracks.",
   "permissions": ["activeTab", "scripting", "contextMenus", "storage"],
   "optional_host_permissions": ["http://*/*", "https://*/*"],

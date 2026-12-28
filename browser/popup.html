@@ -63,10 +63,15 @@
       <label class="file"><input id="second" type="file" accept=".srt,.vtt,.ass,.ssa,.sub,.txt"><span id="file1">Choose file</span></label>
     </div>
   </div>
+  <div id="timingOptions" hidden>
+    <div class="row"><span>Timing reference</span><label><input name="quickRef" id="keepTop" type="radio" checked style="width:auto"> Top</label>
+      <label><input name="quickRef" id="keepBottom" type="radio" style="width:auto"> Bottom</label></div>
+    <label id="endingOption"><input type="checkbox" id="quickEndings" checked style="width:auto"> Match recurring endings
+      <small style="display:block">Applies when adding both tracks. Keeps start times unchanged.</small>
+    </label>
+  </div>
   <details id="quick" hidden>
     <summary>Sync before playback</summary>
-    <div class="row"><span>Timing reference</span><label><input name="quickRef" id="keepTop" type="radio" checked> Top</label>
-      <label><input name="quickRef" id="keepBottom" type="radio"> Bottom</label></div>
     <select aria-label="Timing correction" id="quickMode">
       <option value="auto">Auto · offset and speed</option><option value="auto_offset">Auto · offset only</option>
       <option value="auto_speed">Auto · speed only</option><option value="adaptive">Auto · different cuts</option>

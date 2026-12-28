@@ -12,10 +12,17 @@ export function quickSync(imports,referenceIndex,options){
   return answer instanceof Promise ? answer.then(render) : render(answer);
 }
 
-function stage(imports,other,source,{cues,note,cutIndices}){
+function stage(imports,other,source,{cues,note,cutIndices,endIndices=[]}){
   const tracks=imports.slice();
   tracks[other]={...imports[other],cues};
-  const examples=[...new Set([0,...cutIndices.slice(0,3),Math.floor(cues.length/2),cues.length-1])].sort((a,b)=>a-b).map(i=>
-    (cutIndices.includes(i)?"Cut? ":"")+'#'+(i+1)+'   '+stamp(source[i][0])+' → '+stamp(cues[i][0]));
+  const examples=[...new Set([0,...cutIndices.slice(0,3),...endIndices.slice(0,2),
+    Math.floor(cues.length/2),cues.length-1])].sort((a,b)=>a-b).map(i=>{
+    const end=endIndices.includes(i);
+    const start=source[i][0]!==cues[i][0] || !end;
+    const changes=[];
+    if(start)changes.push(stamp(source[i][0])+' → '+stamp(cues[i][0]));
+    if(end)changes.push('End '+stamp(source[i][1])+' → '+stamp(cues[i][1]));
+    return (cutIndices.includes(i)?'Cut? ':'')+'#'+(i+1)+'   '+changes.join(' · ');
+  });
   return {tracks,summary:(other?'Bottom':'Top')+' track · '+note+'\n'+examples.join('\n')};
 }

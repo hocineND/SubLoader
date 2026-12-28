@@ -39,6 +39,8 @@
   <label><input id="cuts" type="checkbox">Different cuts</label>
  </div>
  <div id="fallback">
+  <label><input id="matchEndings" type="checkbox" checked>Match recurring endings</label>
+  <small>Align repeated small differences in end times on isolated lines.</small>
   <small>If timing fails, SubLoader checks names, numbers and Arabic, German and English words.</small>
   <label><input id="ai" type="checkbox" autocomplete="off">Try local Qwen3 only if both checks fail</label>
   <small>Optional · sends up to 96 lines per track to Ollama on this computer. Requires qwen3-embedding:0.6b.</small>

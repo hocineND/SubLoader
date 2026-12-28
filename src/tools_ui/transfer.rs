@@ -1,6 +1,6 @@
 //! Build a local review from both original tracks, independent of preview shifts.
 use super::{read, save_new, Encoding, Preview, Tools};
-use crate::{extension_worker::Cancel, neural::Progress, recent_tracks::RecentTracks};
+use crate::{extension_worker::Cancel, neural::Progress};
 use eframe::egui;
 use std::{
     path::{Path, PathBuf},
@@ -9,11 +9,11 @@ use std::{
 
 #[derive(Default)]
 pub(super) struct State {
-    bottom_timing: Option<bool>,
+    pub(super) bottom_timing: Option<bool>,
     pub(super) saved: Option<String>,
 }
 
-fn prefer_bottom(top: Option<&str>, bottom: Option<&str>) -> bool {
+pub(super) fn prefer_bottom(top: Option<&str>, bottom: Option<&str>) -> bool {
     let arabic = |tag: &str| crate::language::code(tag) == Some("AR");
     bottom.is_some_and(arabic) && !top.is_some_and(arabic)
 }
@@ -61,75 +61,46 @@ fn save(
 }
 
 impl Tools {
-    pub(super) fn timing_transfer(
-        &mut self,
-        ui: &mut egui::Ui,
-        recent: &RecentTracks,
-        top: &PathBuf,
-        bottom: &PathBuf,
-    ) {
-        ui.collapsing("Match subtitle timing", |ui| {
-            let languages = [recent.language(top), recent.language(bottom)];
-            let from_bottom = self.transfer.bottom_timing.get_or_insert_with(|| {
-                prefer_bottom(languages[0], languages[1])
-            });
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Use timing from");
-                for (i, label) in ["Top", "Bottom"].iter().enumerate() {
-                    let label = languages[i].map_or_else(
-                        || label.to_string(),
-                        |code| format!("{label} · {}", crate::language::name(code)),
-                    );
-                    if ui.radio_value(from_bottom, i == 1, label).changed() {
-                        self.transfer.saved = None;
-                    }
-                }
-            });
-            let mut tracks = [(top, self.encoding), (bottom, self.secondary_encoding)];
-            if *from_bottom {
-                tracks.swap(0, 1);
-            }
-            for (role, (path, _)) in ["Timing", "Text"].into_iter().zip(tracks) {
-                ui.horizontal(|ui| {
-                    ui.strong(role);
-                    let name = path.file_name().unwrap_or_default().to_string_lossy();
-                    ui.add(egui::Label::new(name.as_ref()).truncate()).on_hover_text(path.display().to_string());
-                });
-            }
-            ui.label("Save a local HTML review containing both original tracks. Open it in your browser to match lines and export a new SRT. Preview shifts do not affect this file.");
-            let simple = ui.button("Save review…").clicked();
-            let with_model = ui.collapsing("Optional dialogue matching", |ui| {
+    pub(super) fn timing_transfer(&mut self, ui: &mut egui::Ui, top: &PathBuf, bottom: &PathBuf) {
+        let tracks = self
+            .timing()
+            .order((top, self.encoding), (bottom, self.secondary_encoding));
+        ui.strong("Review in browser");
+        ui.weak("Save a private HTML copy to move dialogue between lines. Uses both original files and your timing reference.");
+        let simple = ui.button("Save review…").clicked();
+        let with_model = ui.collapsing("Use local Qwen3 for this review", |ui| {
                 ui.label("Send both tracks to local Ollama on this PC. Qwen3 suggests matching lines without rewriting them. Install the matching model in Translate first.");
                 ui.button("Save with Qwen3…").clicked()
             }).body_returned == Some(true);
-            if simple || with_model {
-                let Some(output) = rfd::FileDialog::new()
-                    .add_filter("HTML review", &["html"])
-                    .set_file_name("subtitle-timing.html")
-                    .save_file()
-                else { return };
-                let [timing, wording] = tracks.map(|(path, encoding)| (path.clone(), encoding));
-                let model = with_model.then(|| {
-                    let cancel = Cancel::default();
-                    self.model_progress = Progress::default();
-                    self.model_cancel = Some(cancel.clone());
-                    (self.model_progress.clone(), cancel)
-                });
-                self.transfer.saved = None;
-                self.status.clear();
-                let (tx, rx) = mpsc::channel();
-                self.pending = Some(rx);
-                let wake = ui.ctx().clone();
-                std::thread::spawn(move || {
-                    let result = save(&output, &timing, &wording, model).map(Preview::Transferred);
-                    let _ = tx.send(result);
-                    wake.request_repaint();
-                });
-            }
-            if let Some(message) = &self.transfer.saved {
-                ui.add(egui::Label::new(message).wrap());
-            }
-        });
+        if simple || with_model {
+            let Some(output) = rfd::FileDialog::new()
+                .add_filter("HTML review", &["html"])
+                .set_file_name("subtitle-timing.html")
+                .save_file()
+            else {
+                return;
+            };
+            let [timing, wording] = tracks.map(|(path, encoding)| (path.clone(), encoding));
+            let model = with_model.then(|| {
+                let cancel = Cancel::default();
+                self.model_progress = Progress::default();
+                self.model_cancel = Some(cancel.clone());
+                (self.model_progress.clone(), cancel)
+            });
+            self.transfer.saved = None;
+            self.status.clear();
+            let (tx, rx) = mpsc::channel();
+            self.pending = Some(rx);
+            let wake = ui.ctx().clone();
+            std::thread::spawn(move || {
+                let result = save(&output, &timing, &wording, model).map(Preview::Transferred);
+                let _ = tx.send(result);
+                wake.request_repaint();
+            });
+        }
+        if let Some(message) = &self.transfer.saved {
+            ui.add(egui::Label::new(message).wrap());
+        }
     }
 }
 

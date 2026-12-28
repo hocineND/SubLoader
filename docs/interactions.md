@@ -26,9 +26,11 @@ Open [Dual subtitles](user-flows.md#combine-two-tracks) with Ctrl+7. Once both S
 | Action | What changes | How to recover |
 | --- | --- | --- |
 | One track only | Shows every interval with just one track, 32 per page. Exports still include both tracks in full. | Select the filter again. |
-| Preview shift | Applies the suggested delay or advance to the bottom track in the preview and subsequent exports. | Choose **Undo shift** before exporting to restore the previous timing. |
-| Swap tracks | Changes the timing reference and regenerates the preview. | Swap again. To change only the screen positions, choose **ASS · reversed**. |
-| Options | Changes tolerance or encoding. | Choose **Generate preview** to apply the new settings. Use zero tolerance and leave shifts off for original timing. |
+| Timing reference | Keeps the selected file fixed for playback, export and browser review. | Choose the other file to recalculate. |
+| More tools | Opens browser review, dialogue comparison and translation actions. | Return to **Compare** for the main preview. |
+| Preview shift | Applies the suggested delay or advance to the other track in the preview and subsequent exports. | Choose **Undo shift** before exporting to restore the previous timing. |
+| Swap tracks | Reverses display order while keeping the same reference file. | Swap again. To change only the screen positions, choose **ASS · reversed**. |
+| Options | Changes tolerance or encoding. | Choose **Return to preview** to apply the new settings. Use zero tolerance and leave shifts off for original timing. |
 
 ## Subtitle tools
 

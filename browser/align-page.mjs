@@ -1,3 +1,4 @@
+import {preferSecond} from './library.mjs';
 import {grantLocal} from './fallback.mjs';
 import {stamp} from './smart-align.mjs';
 import {readSubtitle} from './formats.mjs';
@@ -35,8 +36,17 @@ function invalidate(reset=false){
   controls();
   if(reset && $('choose').open) void showLines();
 }
-for(const id of ['a','b','ea','eb','ra','rb','method','detectOffset','detectSpeed','cuts']){
-  $(id).onchange=()=>invalidate(['a','b','ea','eb','ra','rb'].includes(id));
+let explicitReference=false;
+for(const id of ['ra','rb']) $(id).onclick=()=>{explicitReference=true;};
+for(const id of ['a','b','ea','eb','ra','rb','method','detectOffset','detectSpeed','cuts','matchEndings']){
+  $(id).onchange=()=>{
+    if(id==='ra'||id==='rb')explicitReference=true;
+    if((id==='a'||id==='b')&&!explicitReference&&$('a').files.length&&$('b').files.length){
+      $('rb').checked=preferSecond($('a').files[0].name,$('b').files[0].name);
+      $('ra').checked=!$('rb').checked;
+    }
+    invalidate(['a','b','ea','eb','ra','rb'].includes(id));
+  };
 }
 for(const id of ['offset','factor','pins']) $(id).oninput=()=>{
   if(id==='factor') $('fpsPreset').value='';
@@ -110,7 +120,7 @@ $('run').onclick=async()=>{
   $('run').disabled=true;
   try{
     const mode=modeFor($('method').value,$('detectOffset').checked,$('detectSpeed').checked,$('cuts').checked);
-    const options={mode,ai:$('ai').checked&&!$('fallback').hidden,pins:$('pins').value,offset:$('offset').value,factor:$('factor').value};
+    const options={mode,matchEndings:$('matchEndings').checked,ai:$('ai').checked&&!$('fallback').hidden,pins:$('pins').value,offset:$('offset').value,factor:$('factor').value};
     $('cancel').hidden=false;$('status').textContent=options.ai?'Checking timing, then dictionary. Local Qwen3 may take a few minutes if needed.':'Checking timing…';
     if(!await load()||token!==revision)return;
     const ready=await compute({reference,source,options});
@@ -119,7 +129,7 @@ $('run').onclick=async()=>{
     $('tune').hidden=!result.estimate;
     $('status').textContent=result.note+'\n'+result.rows.filter(r=>r.review).length+' rows to review.';
     $('note').textContent=result.paired?'Confirm the line pairs. The reference supplies the timing.':
-      'Each corrected line appears beside the nearest reference start. Review possible cuts, gaps over 500 ms and overlapping lines. Timing alone cannot verify meaning.';
+      'Each corrected line appears beside the nearest reference start. Review matched endings, possible cuts, gaps over 500 ms and overlapping lines. Timing alone cannot verify meaning.';
     page=0;$('filter').checked=false;$('results').hidden=false;render();
   }catch(e){if(token===revision)$('status').textContent=e.message;}
   finally{if(token===revision){$('run').disabled=false;$('cancel').hidden=true;}}
@@ -143,8 +153,10 @@ function render(){
       small.textContent=label;span.dir='auto';span.textContent=text||'—';el.append(small,span);row.append(el);
     }
     const range=(i,n)=>n?'#'+(i+1)+(n>1?'–'+(i+n):''):'Missing';
-    cell(r.cut?'Possible cut':r.pinned?'Pinned':r.review?'Review':result.paired?'Paired':'Corrected',
-      result.paired?(r.p?stamp(r.start):'Excluded'):stamp(r.before)+' →\n'+stamp(r.start));
+    const ending=r.beforeEnd!==undefined;
+    const time=result.paired?(r.p?stamp(r.start):'Excluded'):stamp(r.before)+' →\n'+stamp(r.start);
+    cell(r.cut?'Possible cut':r.pinned?'Pinned':ending?'Matched end':r.review?'Review':result.paired?'Paired':'Corrected',
+      ending?time+'\nEnd '+stamp(r.beforeEnd)+' →\n'+stamp(r.end):time);
     cell('Reference · '+range(r.i,r.p)+(result.paired?'':' · '+stamp(r.referenceTime)),r.ref);
     cell('Other · '+range(r.j,r.q),r.translation);
     $('list').append(row);

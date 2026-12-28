@@ -84,6 +84,15 @@ function language(name) {
   return tags.length>1 && !(tags.length>2 && aliases[tags.at(-2)]) ? aliases[tags.at(-1)] || "" : "";
 }
 
+// Prefer Arabic only for an unambiguous single-language filename. The
+// radio selection remains visible and always takes priority once touched.
+export function preferSecond(first,second) {
+  function arabic(name="") {
+    return language(name)==="AR" || /^(ar|ara|arabic|arabisch|arabe|العربية)$/i.test(name.replace(formats,""));
+  }
+  return !arabic(first) && arabic(second);
+}
+
 function match(parts, target) {
   const name = parts.at(-1), lang = language(name);
   const local = parts.join(" / ");

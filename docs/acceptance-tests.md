@@ -5,8 +5,8 @@
 Use the two synthetic UTF-8 samples below. The Arabic greeting starts 84 ms early and ends 82 ms late. A second Arabic line has no German counterpart. That line should survive both modes.
 
 1. Save [morning.de.srt](samples/morning.de.srt) and [morning.ar.srt](samples/morning.ar.srt) locally. On GitHub, use **Download raw file** on each sample.
-2. In **Dual subtitles** choose German as the top track and Arabic as the bottom track. Open **Options**.
-3. Try each **Timing tolerance (ms)** below and choose **Generate preview** after changing the value. Compare the times with the table. Use different output filenames for the two runs.
+2. In **Dual subtitles** choose German as the top track and Arabic as the bottom track. Select German as **Timing reference** for the table below. Open **Options**.
+3. Try each **Timing tolerance (ms)** below and choose **Return to preview** after changing the value. Compare the times with the table. Use different output filenames for the two runs.
 
 | Tolerance | Expected merged intervals, in seconds | One track only | Timing overlap |
 | --- | --- | --- | --- |
@@ -44,3 +44,11 @@ Guten Morgen!
 Record the commit, Windows version, scaling, player and version, file format, expected result and actual result. Use synthetic text and exclude credentials and personal paths. Keep unsupported formats separate from playback failures.
 
 See the [historical Bazarr+ audit](audits/bazarr-plus.md) for additional timing cases, including split lines, an inserted scene and sparse dialogue.
+
+## Recurring end times
+
+Use [the German track](samples/endings.de.srt) on top and [the Arabic track](samples/endings.ar.srt) below it. Keep Arabic as the timing reference. In **Dual subtitles**, leave the default 200 ms tolerance. Use **Compare** or the extension’s **Sync before playback** to check the pair.
+
+- The second and fourth German lines end 334 and 333 ms later. With **Match recurring endings** enabled, the four pairs share the reference intervals. All starts and words stay unchanged. The genuinely unpaired fifth German line remains visible.
+- Disable the option. The two short German-only intervals reappear alongside the single unmatched line. No lines should disappear.
+- Set German as the reference and re-enable the option. Now the two Arabic ends move later. German stays on top. Check the exported SRT and both placement options in ASS.

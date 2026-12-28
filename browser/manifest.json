@@ -2,11 +2,12 @@
   "manifest_version": 3,
   "minimum_chrome_version": "106",
   "name": "SubLoader",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "Play one or two local SRT or WebVTT subtitles on the video you choose.",
-  "permissions": ["activeTab", "scripting"],
+  "permissions": ["activeTab", "scripting", "contextMenus"],
   "optional_host_permissions": ["https://*/*"],
   "icons": {"128": "icon.png"},
+  "background": {"service_worker": "context.mjs", "type": "module"},
   "action": {
     "default_title": "SubLoader subtitles",
     "default_popup": "popup.html"

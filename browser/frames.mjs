@@ -34,50 +34,107 @@ function checked(reply, expectedId) {
   return reply.result;
 }
 
-export async function inspectPage(tabId) {
+// The context menu supplies the *clicked* frame, not the iframe src or media URL.
+// Reject stale hints before offering to grant access to a player host.
+export function readSelection(search) {
+  if (!search) return null;
+  const query = new URLSearchParams(search);
+  const top = query.get("top"), origin = query.get("origin");
+  const frameId = Number(query.get("frame"));
+  if (!top || !query.has("frame") || !Number.isSafeInteger(frameId) || frameId < 0 ||
+      (frameId ? !hostPattern(origin) : origin !== "")) {
+    throw Error("That frame is unavailable. Use the menu inside an HTTPS player.");
+  }
+  return {top,frameId,origin};
+}
+
+async function addSites(page, origins) {
+  const unique = [...new Set(origins)].filter(origin => hostPattern(origin) &&
+    origin !== page.main.info.origin && !page.sites.some(s => s.origin === origin));
+  const sites = await Promise.all(unique.slice(0,32).map(async origin => ({
+    origin, allowed:await chrome.permissions.contains(permission(origin))
+  })));
+  page.sites.push(...sites);
+}
+
+export async function inspectPage(tabId, pick = null) {
   const [reply] = await chrome.scripting.executeScript({
     target:{tabId}, func:player, args:["inspect"]
   });
-  const info = checked(reply);
+  const info = checked(reply, pick?.top);
   const main = {tabId, documentId:reply.documentId, origin:"", info};
-  const sites = await Promise.all(info.embeds.filter(hostPattern).map(async origin => ({
-    origin, allowed:await chrome.permissions.contains(permission(origin))
-  })));
-  return {main, sites};
-}
-
-// This is the ONLY function run with allFrames. It never receives files,
-// captions or commands. Validate the real document, not the iframe's src.
-function isPlayerSite(origin) {
-  if (window === window.top || location.origin !== origin || self.origin !== origin) return false;
-  // Same-origin descendants are already covered by the parent's recursive scan.
-  try { return window.parent.location.origin !== origin; }
-  catch { return true; }
+  const page = {main, pick, sites:[], docs:[], opaque:new Set()};
+  if (pick) {
+    // A right-click bypasses allFrames entirely, even for nested frames.
+    if (pick.frameId && pick.origin === info.origin) {
+      page.sites.push({origin:pick.origin, allowed:true, sameSite:true});
+    } else if (pick.frameId) {
+      await addSites(page,[pick.origin]);
+    }
+    return page;
+  }
+  await addSites(page,info.embeds);
+  // An approved host can be absent from every iframe src after a redirect.
+  // Never send the list of grants, file data or session commands to all frames.
+  if (!page.sites.some(s => s.allowed)) {
+    const grants = await chrome.permissions.getAll();
+    if (!grants.origins?.some(p => p.startsWith("https://") && p !== info.origin+"/*")) return page;
+  }
+  let results;
+  try {
+    results = await chrome.scripting.executeScript({
+      target:{tabId,allFrames:true}, func:player, args:["discover"]
+    });
+  } catch {
+    page.discoveryFailed = true;
+    return page; // The main document and the right-click route still work.
+  }
+  if (!results.some(r => r.frameId === 0 && r.documentId === main.documentId)) {
+    throw Error("The page changed. Refresh and choose a player again.");
+  }
+  const embedded = results.filter(r => r.frameId > 0 && r.documentId &&
+    hostPattern(r.result?.origin) && r.result.origin !== info.origin)
+    .sort((a,b) => a.frameId-b.frameId).slice(0,48);
+  await addSites(page,embedded.map(r => r.result.origin));
+  const nested = [];
+  for (const {result,documentId,frameId} of embedded) {
+    const {origin} = result;
+    if (!page.sites.some(s => s.origin === origin && s.allowed)) continue;
+    if (result.opaque) { page.opaque.add(origin); continue; }
+    if (!Array.isArray(result.videos)) continue;
+    page.docs.push({tabId, documentId, frameId, origin, info:result});
+    nested.push(...result.embeds);
+  }
+  await addSites(page,nested);
+  return page;
 }
 
 export async function inspectSite(page, origin) {
   if (!origin) return [page.main];
-  if (!page.sites.some(s => s.origin === origin && s.allowed) ||
-      !await chrome.permissions.contains(permission(origin))) {
+  const site = page.sites.find(s => s.origin === origin);
+  if (!site?.allowed || (!site.sameSite && !await chrome.permissions.contains(permission(origin)))) {
     throw Error("Allow this player site first.");
   }
-  const {tabId, documentId} = page.main;
-  const probes = await chrome.scripting.executeScript({
-    target:{tabId, allFrames:true}, func:isPlayerSite, args:[origin]
-  });
-  if (!probes.some(p => p.frameId === 0 && p.documentId === documentId)) {
-    throw Error("Page changed. Refresh and choose the player again.");
+  if (page.pick) {
+    const {frameId} = page.pick;
+    if (origin !== page.pick.origin || !frameId) throw Error("Select the player again.");
+    const {tabId} = page.main;
+    // frameId is only used for read-only inspection. Pin every subsequent
+    // operation to the document that actually answered this inspection.
+    const [reply] = await chrome.scripting.executeScript({
+      target:{tabId,frameIds:[frameId]},func:player,args:["inspect",{origin}]
+    });
+    const info = checked(reply);
+    if (reply.frameId !== frameId || info.origin !== origin) {
+      throw Error("The player changed. Right-click the video again.");
+    }
+    return [{tabId,frameId,documentId:reply.documentId,origin,info}];
   }
-  const frames = probes.filter(p => p.frameId > 0 && p.documentId && p.result === true)
-    .sort((a,b) => a.frameId - b.frameId).slice(0,12);
-  const results = await Promise.allSettled(frames.map(async frame => {
-    const doc = {tabId, documentId:frame.documentId, origin};
-    return {...doc, info:await call(doc,"inspect")};
-  }));
-  // A sibling ad or player can navigate while the popup is opening.
-  const docs = results.filter(r => r.status === "fulfilled").map(r => r.value);
-  if (!docs.length) throw Error("No matching player frame. Start playback and refresh, or open the player in its own tab.");
-  return docs;
+  const docs = page.docs.filter(d => d.origin === origin);
+  if (docs.length) return docs;
+  if (page.opaque.has(origin)) throw Error("This player is in an isolated frame. Try its own tab.");
+  if (page.discoveryFailed) throw Error("Edge could not scan these frames. Select the player directly.");
+  throw Error("The embedded link may have redirected. Select the player directly.");
 }
 
 // Keep each session on its selected document, even across a frame navigation.

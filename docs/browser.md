@@ -12,14 +12,16 @@ Keep the folder in place. To update, replace the extracted files with the new ve
 
 ## Embedded players
 
-If a site loads its player from another domain, SubLoader 1.2.1 or later can request access to that player.
+If the video is playing but the toolbar cannot find it, right-click inside the video and choose **Use this player** in Edge or Chrome. This is available from version 1.2.2. If the popup stays closed, click the SubLoader toolbar icon in the same tab.
 
-1. Start playback and open SubLoader. Select the expected hostname under **Player site**. **This page** switches back to videos on the main page. The list comes from visible HTTPS frames and can include unrelated embeds.
-2. Check the hostname, then click **Allow player** and confirm the browser prompt only if you trust that site. If the popup closes, reopen it. The browser remembers the grant for that HTTPS host across tabs. Declining keeps access off.
-3. Choose the video under **Player**, then select the subtitle files. If a player loads late, click **Refresh**. Refreshing or switching sites clears the file pickers.
-4. To stop sharing, choose **Remove** to clear the captions, then **Revoke access** for that site. Revoking permission alone cannot recall text already shared. Reload any other tabs where captions were added. Browser extension settings also allow site access changes.
+1. Check the hostname shown under **Player site**. Redirected and nested players may have a different host from the page. A site may replace the browser’s right-click menu. If that happens, try the toolbar or open the player in its own tab where available.
+2. Choose **Allow player** only if you trust that host. Edge or Chrome remembers access for that HTTPS host across tabs. If the popup closes, reopen it. Declining keeps access off.
+3. Choose the video under **Player**, then select your subtitle files. If loading takes a moment, use **Refresh**. If the frame changes, right-click it again. **Scan page** clears the right-click selection and restores automatic discovery. Changing the selection clears the file pickers.
+4. Choose **Remove** to clear captions, then **Revoke access** for that site. Revoking permission cannot recall text already shared. Reload other tabs where captions were added. Browser extension settings also allow site access changes.
 
-Only the selected document receives caption data. Discovery checks the frame's actual origin. A redirect to a different host, a nested third-party player or a nonstandard port can prevent a match. Try opening the player in a separate tab if the site allows it.
+**How discovery works.** The toolbar checks the page, its readable frames and the actual documents on approved player hosts. It lists visible HTTPS embeds, including frames inside approved players. A listed host can be unrelated to the video. A right-click targets the browser’s frame ID directly. Only the inspected document receives captions. If navigation replaces it, the operation stops.
+
+The shortcut keeps a tab-specific selection containing the top document ID, frame ID and player origin. It stores no media URL or file path and requires no browsing-history permission. Opaque sandboxed frames and third-party players without a standard HTTPS origin may be unavailable.
 
 ## Play subtitles
 
@@ -36,4 +38,4 @@ Run `node --test tests/browser.test.mjs` from the repository root. Rust tests ve
 
 On Windows, load the extracted ZIP in both browsers. Use a trusted video longer than six seconds with [German](samples/morning.de.srt) above [Arabic](samples/morning.ar.srt). At two seconds check line order and punctuation in normal and fullscreen playback. Seek to 5.5 seconds and confirm Arabic alone. Close and reopen the popup, swap, change timing, reset and remove. Confirm the original player tracks remain available. Try a second player and an unsupported page.
 
-For embedded playback, try a page with two HTTPS players and an unrelated frame. Deny the prompt first. Then approve only the selected host, add a track to the second video and confirm that the first stays unchanged. Navigate the chosen frame before adding a replacement. Confirm that a refresh is needed. Remove captions, revoke access and reopen the popup to verify that the host requires approval again.
+For embedded playback, try a page with two HTTPS players and an unrelated frame. Have one player redirect to another host. Right-click that player and check that the popup identifies its final host. Verify **Scan page** returns to the general player list. Deny the prompt first. Then approve only the selected host, add a track to the second video and confirm that the first stays unchanged. Navigate the chosen frame before adding a replacement. Confirm that a refresh is needed. Remove captions, revoke access and reopen the popup to verify that the host requires approval again.

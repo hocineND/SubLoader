@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {runInNewContext} from "node:vm";
 import {parse,player} from "../browser/captions.mjs";
-import {hostPattern} from "../browser/frames.mjs";
+import {hostPattern,inspectPage,inspectSite,readSelection} from "../browser/frames.mjs";
 
 const sample = lang => parse(readFileSync(new URL("../docs/samples/morning." + lang + ".srt",import.meta.url),"utf8"));
 test("parse WebVTT identifiers, metadata, multiline text and timing settings",()=>{
@@ -124,7 +124,7 @@ test("host permissions accept a bare HTTPS origin and never broaden to wildcard 
   }
 });
 
-test("popup asks only on click, sends captions to one selected document and supports revocation", async t => {
+function popupElements(t) {
   const prior = globalThis.document;
   t.after(() => {
     globalThis.document = prior;
@@ -147,6 +147,11 @@ test("popup asks only on click, sends captions to one selected document and supp
     getElementById: id => controls[id],
     querySelectorAll: tag => Object.values(controls).filter(c => c.tag === tag)
   };
+  return controls;
+}
+
+test("popup asks only on click, sends captions to one selected document and supports revocation", async t => {
+  const controls = popupElements(t);
   const host = "https://stream.example";
   const v1 = video(), v2 = video(), unrelated = video();
   const top = {location:{origin:"https://watch.example"}};
@@ -159,6 +164,7 @@ test("popup asks only on click, sends captions to one selected document and supp
   ];
   for (const d of docs) {
     const win = d.window || {top,parent:top,location:{origin:d.origin}};
+    win.location.protocol = "https:";
     d.context = {window:win,self:win,origin:d.origin,location:win.location,document:d.document,URL};
     win.origin = win.location.origin;
   }
@@ -167,7 +173,8 @@ test("popup asks only on click, sends captions to one selected document and supp
   globalThis.chrome = {
     tabs:{query: async () => [{id:8}]},
     permissions:{
-      contains: async () => granted,
+      contains: async spec => granted && spec.origins[0]===host+"/*",
+      getAll: async () => ({origins:granted?[host+"/*"]:[]}),
       request: async spec => { requests.push(spec); return granted = allow; },
       remove: async spec => { requests.push(spec); granted=false; return true; }
     },
@@ -207,7 +214,7 @@ test("popup asks only on click, sends captions to one selected document and supp
   assert.equal(controls.reset.textContent,"+250 ms");
   assert.ok(injections.some(r=>r.target.allFrames));
   for (const {target,args} of injections) {
-    if (target.allFrames) assert.deepEqual(args,[host]);
+    if (target.allFrames) assert.deepEqual(args,["discover"]);
     if (args[0]==="apply" || args[0]==="timing") {
       assert.deepEqual(target,{tabId:8,documentIds:["two"]});
     }
@@ -221,4 +228,203 @@ test("popup asks only on click, sends captions to one selected document and supp
   assert.equal(granted,false);
   assert.equal(controls.request.hidden,false);
   assert.deepEqual(requests,Array(3).fill({origins:[host+"/*"]}));
+});
+
+test("right-click reaches the actual nested site after a redirect without scanning unrelated frames", async t => {
+  const controls = popupElements(t);
+  const alias = "https://embed.example", actual = "https://actual.example";
+  const top = {location:new URL("https://watch.example/title")};
+  top.top = top;
+  const targetVideo=video(), siblingVideo=video();
+  const topDoc=page([], [frame(alias+"/redirect")]);
+  const frames = [
+    {id:0, docId:"parent", win:top, doc:topDoc},
+    {id:11, docId:"sibling", win:{location:new URL(actual)}, doc:page([siblingVideo])},
+    {id:21, docId:"chosen", win:{location:new URL(actual)}, doc:page([targetVideo])}
+  ];
+  for (const f of frames) {
+    const {win,doc}=f;
+    win.top = top;
+    win.parent = f.id ? {get location(){throw new Error("Different origin");}} : top;
+    f.ctx = {window:win,location:win.location,origin:win.location.origin,document:doc,URL};
+  }
+  const grants = new Set([alias+"/*"]);
+  const calls = [], requested = [], popups = [];
+  globalThis.chrome = {
+    tabs:{query: async () => [{id:12}]},
+    action:{setPopup: async spec => popups.push(spec)},
+    permissions:{
+      getAll:async()=>({origins:[...grants]}),
+      contains:async spec=>grants.has(spec.origins[0]),
+      request:async spec=>{requested.push(spec);grants.add(spec.origins[0]);return true;}
+    },
+    scripting:{executeScript:async ({target,func,args})=>{
+      calls.push({target,args});
+      const eligible = frames.filter(f=>!f.id || grants.has(f.ctx.location.origin+"/*"));
+      const list = target.allFrames ? eligible : target.frameIds ?
+        eligible.filter(f=>target.frameIds.includes(f.id)) : target.documentIds ?
+        eligible.filter(f=>target.documentIds.includes(f.docId)) : [frames[0]];
+      return list.map(f=>({frameId:f.id,documentId:f.docId,
+        result:runInNewContext("("+func.toString()+")",f.ctx)(...args)}));
+    }}
+  };
+  // The host visible on the outer page was approved, but no live frame uses it.
+  const before=await inspectPage(12);
+  await assert.rejects(inspectSite(before,alias),/redirected/);
+  assert.deepEqual(requested,[]);
+  calls.length=0;
+  globalThis.location={search:"?top=parent&frame=21&origin="+encodeURIComponent(actual)};
+  t.after(()=>{delete globalThis.location;});
+  await import("../browser/popup.mjs?clicked");
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(controls.hostname.textContent,"actual.example");
+  assert.equal(controls.controls.hidden,true);
+  assert.equal(requested.length,0);
+  assert.equal(calls.length,1);
+  await controls.grant.onclick();
+  assert.deepEqual(requested,[{origins:[actual+"/*"]}]);
+  assert.equal(controls.video.options.length,1,controls.status.textContent);
+  assert.deepEqual(calls.at(-1).target,{tabId:12,frameIds:[21]});
+  const bytes = readFileSync(new URL("../docs/samples/morning.ar.srt",import.meta.url));
+  controls.first.files=[{size:bytes.length,arrayBuffer:async()=>bytes}];
+  controls.first.onchange();
+  await controls.apply.onclick();
+  assert.equal(targetVideo.track.cues.length,2,controls.status.textContent);
+  assert.equal(siblingVideo.track.cues.length,0);
+  assert.ok(calls.every(c=>!c.target.allFrames));
+  assert.deepEqual(calls.find(c=>c.args[0]==="apply").target,{tabId:12,documentIds:["chosen"]});
+  await controls.unpick.onclick();
+  assert.deepEqual(popups,[{tabId:12,popup:"popup.html"}]);
+  assert.equal(controls.site.value,actual);
+  assert.equal(controls.video.options.length,2);
+  assert.equal(controls.video.selectedIndex,1);
+
+  // The hint must stop working if a tab is replaced, even if a frame ID is reused.
+  const picked=readSelection(globalThis.location.search);
+  frames[0].docId="new-parent";
+  await assert.rejects(inspectPage(12,picked),/changed/);
+  frames[0].docId="parent";
+  frames[2].ctx.origin="null";
+  await assert.rejects(inspectSite(await inspectPage(12,picked),actual),/isolated/);
+  assert.throws(()=>readSelection("?unavailable=1"),/unavailable/);
+  assert.throws(()=>readSelection("?top=parent&frame=21&origin=https://*.example"),/unavailable/);
+});
+
+test("approved wrappers surface nested HTTPS sites without asking for access", async t => {
+  const prev = globalThis.chrome;
+  t.after(()=>{if (prev) globalThis.chrome=prev; else delete globalThis.chrome;});
+  const outer = "https://embed.example";
+  const inner = "https://inner.example";
+  const top = {location:new URL("https://watch.example")};
+  top.top=top;
+  const wrapper = {top,parent:top,location:new URL(outer)};
+  const contexts = [
+    {window:top,location:top.location,document:page([], [frame(outer)]),URL},
+    {window:wrapper,location:wrapper.location,origin:outer,document:page([], [frame(inner+"/opaque?token=redacted")]),URL}
+  ];
+  globalThis.chrome = {
+    permissions:{contains:async spec=>spec.origins[0]===outer+"/*"},
+    scripting:{executeScript:async ({target,func,args})=>
+      contexts.slice(0,target.allFrames?2:1).map((ctx,i)=>({
+        frameId:i,documentId:"doc"+i,result:runInNewContext("("+func.toString()+")",ctx)(...args)
+      }))}
+  };
+  const pageInfo=await inspectPage(12);
+  assert.deepEqual(pageInfo.sites,[{origin:outer,allowed:true},{origin:inner,allowed:false}]);
+  await assert.rejects(inspectSite(pageInfo,inner),/Allow/);
+  assert.equal((await inspectSite(pageInfo,outer))[0].info.videos.length,0);
+});
+const pageUrl = "https://watch.example/title/1?ticket=private#play";
+const tab = {id:18,windowId:3};
+const unavailable = "popup.html?unavailable=1";
+
+test("Use this player passes a tab-specific selection to the popup", async t => {
+  const previous = globalThis.chrome;
+  t.after(() => {
+    if (previous === undefined) delete globalThis.chrome;
+    else globalThis.chrome = previous;
+  });
+  let install, click, menu;
+  const calls = [];
+  globalThis.chrome = {
+    runtime:{onInstalled:{addListener:fn => { install = fn; }}},
+    contextMenus:{
+      create:spec => { menu = spec; },
+      onClicked:{addListener:fn => { click = fn; }}
+    },
+    scripting:{executeScript:async ({target,func,args}) => {
+      calls.push({target});
+      const result = runInNewContext("("+func.toString()+")",{location:new URL(pageUrl)})(...args);
+      return [{frameId:0,documentId:"top-document",result}];
+    }},
+    action:{
+      setPopup:async spec => { calls.push(spec); },
+      openPopup:async spec => { calls.push(spec); }
+    }
+  };
+  await import("../browser/context.mjs");
+  assert.equal(menu,undefined);
+  install();
+  assert.equal(menu.title,"Use this player");
+  assert.deepEqual(menu.contexts,["video","frame"]);
+  const info = {
+    menuItemId:menu.id, pageUrl, frameId:37,
+    frameUrl:"https://Player.example:443/embed/123?token=private#chapter",
+    srcUrl:"https://cdn.example/movie.mp4?signature=private"
+  };
+  const choose = async overrides => {
+    calls.length = 0;
+    await click({...info,...overrides},tab);
+  };
+  const embedded = "popup.html?top=top-document&frame=37&origin=https%3A%2F%2Fplayer.example";
+
+  await t.test("only probes the top page and omits paths, tokens and media URLs",async () => {
+    await choose({});
+    assert.deepEqual(calls,[
+      {target:{tabId:18}}, {tabId:18,popup:embedded}, {windowId:3}
+    ]);
+    await choose({frameId:0,frameUrl:undefined});
+    assert.deepEqual(calls[1],{tabId:18,popup:"popup.html?top=top-document&frame=0&origin="});
+  });
+
+  await t.test("invalid or missing frame data never falls back to the media URL",async () => {
+    for (const frameUrl of [undefined,"about:blank","data:text/plain,test","blob:https://player.example/uuid",
+      "http://player.example","https://player.example:444","https://user:pass@player.example","https://*.example"]) {
+      await choose({frameUrl});
+      assert.deepEqual(calls,[{tabId:18,popup:unavailable},{windowId:3}],String(frameUrl));
+    }
+    for (const frameId of [undefined,-1,1.5,"37"]) {
+      await choose({frameId});
+      assert.deepEqual(calls,[{tabId:18,popup:unavailable},{windowId:3}]);
+    }
+    await choose({menuItemId:"other"});
+    await click(info,undefined);
+    assert.deepEqual(calls,[]);
+  });
+
+  await t.test("replaces a stale hint after navigation or a failed top lookup",async () => {
+    await choose({pageUrl:"https://watch.example/old"});
+    assert.deepEqual(calls[1],{tabId:18,popup:unavailable});
+    const probe = chrome.scripting.executeScript;
+    for (const reply of [[],[{frameId:0,result:true}],[{frameId:1,documentId:"other",result:true}],null]) {
+      chrome.scripting.executeScript = async () => {
+        if (!reply) throw Error("Page inaccessible");
+        return reply;
+      };
+      await choose({});
+      assert.deepEqual(calls,[{tabId:18,popup:unavailable},{windowId:3}]);
+    }
+    chrome.scripting.executeScript = probe;
+  });
+
+  await t.test("toolbar fallback works if opening the popup is unsupported or denied",async () => {
+    calls.length = 0;
+    await click(info,{id:18});
+    assert.deepEqual(calls,[{target:{tabId:18}},{tabId:18,popup:embedded}]);
+    for (const openPopup of [undefined,async () => { throw Error("Not permitted"); }]) {
+      chrome.action.openPopup = openPopup;
+      await choose({});
+      assert.deepEqual(calls,[{target:{tabId:18}},{tabId:18,popup:embedded}]);
+    }
+  });
 });

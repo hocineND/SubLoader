@@ -3,12 +3,13 @@ use std::{
     io::{Cursor, Write},
     path::Path,
 };
-const FILES: [(&str, &[u8]); 7] = [
+const FILES: [(&str, &[u8]); 8] = [
     ("manifest.json", include_bytes!("../browser/manifest.json")),
     ("icon.png", include_bytes!("../browser/icon.png")),
     ("popup.html", include_bytes!("../browser/popup.html")),
     ("popup.css", include_bytes!("../browser/popup.css")),
     ("popup.mjs", include_bytes!("../browser/popup.mjs")),
+    ("context.mjs", include_bytes!("../browser/context.mjs")),
     ("frames.mjs", include_bytes!("../browser/frames.mjs")),
     ("captions.mjs", include_bytes!("../browser/captions.mjs")),
 ];
@@ -57,8 +58,11 @@ mod tests {
         let manifest: serde_json::Value = serde_json::from_slice(FILES[0].1).unwrap();
         assert_eq!(
             manifest["permissions"],
-            serde_json::json!(["activeTab", "scripting"])
+            serde_json::json!(["activeTab", "scripting", "contextMenus"])
         );
+        assert_eq!(manifest["background"]["service_worker"], "context.mjs");
+        assert_eq!(manifest["background"]["type"], "module");
+        assert!(manifest.get("optional_permissions").is_none());
         assert!(manifest.get("host_permissions").is_none());
         assert_eq!(
             manifest["optional_host_permissions"],

@@ -39,9 +39,20 @@ export function parse(text) {
 
 // This function is serialized into Chrome's isolated execution world. Keep it self-contained.
 export function player(command, options = {}) {
-  if (options.origin && (location.origin !== options.origin ||
+  const origin = globalThis.location?.origin;
+  // Only an inspection can run across permitted frames. Report the origin
+  // actually loaded inside each one, even when the parent src is obsolete.
+  if (command === "discover") {
+    if (window === window.top || location.protocol !== "https:") return null;
+    if (globalThis.origin && globalThis.origin !== origin) return {origin, opaque:true};
+    // A readable same-site parent already walks its children.
+    try { if (window.parent.location.origin === origin) return null; }
+    catch { /* Cross-origin parents cannot inspect this document. */ }
+    command = "inspect";
+  }
+  if (options.origin && (origin !== options.origin ||
       (globalThis.origin && globalThis.origin !== options.origin))) {
-    return {error: "Player site changed. Refresh and choose the player again."};
+    return {error: "The player moved or is isolated. Right-click the video and choose Use this player again."};
   }
   const key = "__subloaderPlayer12";
   const state = globalThis[key] ??= { videos: [], session: null, tracks: new WeakMap() };
@@ -63,7 +74,6 @@ export function player(command, options = {}) {
           continue;
         }
       } catch { /* The frame may belong to a different origin. */ }
-      if (options.origin) continue;
       // The src is only a hint for the permission UI. Never use a page-provided
       // URL to authorize access or to decide where to send caption text.
       try {
@@ -87,6 +97,7 @@ export function player(command, options = {}) {
     accessible.sort((a,b) => Number(a.video.paused) - Number(b.video.paused) || b.area - a.area);
     state.videos = accessible.map(x => x.video);
     return {
+      origin, playing:accessible.some(item => !item.video.paused),
       embeds: [...embeds].sort((a,b) => b[1] - a[1]).slice(0,12).map(([origin]) => origin),
       videos: state.videos.map((v,i) => {
         const size = v.videoWidth ? " · " + v.videoWidth + " × " + v.videoHeight : "";

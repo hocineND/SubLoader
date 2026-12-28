@@ -1,8 +1,9 @@
 import {maxBytes,parse} from "./captions.mjs";
-import {call,changeAccess,inspectPage,inspectSite} from "./frames.mjs";
+import {call,changeAccess,inspectPage,inspectSite,readSelection} from "./frames.mjs";
 
 const el = id => document.getElementById(id);
 let page, choices = [], selected;
+let selection = globalThis.location?.search || "";
 function status(text, error = false) {
   el("status").classList.toggle("error",error);
   el("status").textContent = text;
@@ -26,6 +27,7 @@ function selectVideo() {
   const info = selected?.doc.info;
   const count = info?.count || 0;
   el("controls").hidden = !selected;
+  el("tip").hidden = !!selected;
   el("session").hidden = !count;
   el("active").textContent = count === 2 ? "Two tracks" : "One track";
   el("swap").hidden = count !== 2;
@@ -52,6 +54,23 @@ function renderVideos(docs, preferredId) {
   selectVideo();
 }
 
+async function clearPick() {
+  selection = "";
+  const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
+  if (tab?.id) await chrome.action.setPopup({tabId:tab.id,popup:"popup.html"});
+}
+
+function preferredSite(page) {
+  const {main,sites,docs,pick} = page;
+  if (pick) return pick.origin;
+  const live = docs.find(d => d.info.count) || docs.find(d => d.info.playing);
+  if (main.info.count) return "";
+  if (live) return live.origin;
+  if (main.info.videos.length) return "";
+  return docs.find(d => d.info.videos.length)?.origin ||
+    sites.find(s => s.allowed)?.origin || sites[0]?.origin || "";
+}
+
 async function scan(preferred) {
   clearFiles();
   renderVideos([]);
@@ -60,42 +79,49 @@ async function scan(preferred) {
   page = undefined;
   const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
   if (!tab?.id) throw Error("No active tab.");
-  page = await inspectPage(tab.id);
-  const {main,sites} = page;
+  el("picked").hidden = !selection;
+  page = await inspectPage(tab.id,readSelection(selection));
+  const {sites,pick} = page;
   const options = sites.map(s => new Option(new URL(s.origin).hostname, s.origin));
-  el("site").replaceChildren(new Option("This page",""), ...options);
+  el("site").replaceChildren(...(pick ? [] : [new Option("This page","")]), ...options);
+  el("site").disabled = !!pick;
   el("sites").hidden = !sites.length;
-  // Never switch a user's explicit choice to a different site after a reload.
-  const site = preferred !== undefined ? sites.find(s => s.origin === preferred)
-    : (main.info.videos.length || main.info.count) ? null : sites.find(s => s.allowed) || sites[0];
-  const origin = site?.origin || "";
+  // Never substitute a different player for an explicit choice.
+  const origin = preferred ?? preferredSite(page);
+  const site = sites.find(s => s.origin === origin);
   el("site").value = origin;
-  el("access").hidden = !site;
+  el("access").hidden = !site || !!site.sameSite;
   el("request").hidden = !!site?.allowed;
   el("granted").hidden = !site?.allowed;
   if (site && !site.allowed) {
     el("hostname").textContent = new URL(origin).hostname;
-    status("Check the embedded site before allowing access.");
+    el("tip").hidden = !!pick;
+    status(pick ? "Confirm the player site you selected." : "Check the embedded site before allowing access.");
     return;
   }
-  if (preferred && !site) {
+  if (origin && !site) {
     status("The player site changed. Choose a site again.",true);
     return;
   }
   const docs = await inspectSite(page,origin);
   renderVideos(docs);
   status(selected ? "Local subtitles for the selected player" :
-    sites.length && !site ? "Choose an embedded player site or start a video and refresh." :
-    "No video yet. Start playback and refresh.");
+    docs.some(d => d.info.embeds.length) ? "This frame contains another site. Choose the player inside it." :
+    "No visible video in this frame. Start playback or select it directly.");
 }
 
 async function run(command) {
-  el("controls").disabled = el("sites").disabled = el("refresh").disabled = true;
+  el("controls").disabled = el("sites").disabled = el("refresh").disabled = el("unpick").disabled = true;
   try {
+    if (command === "unpick") {
+      await clearPick();
+      await scan();
+      return;
+    }
     if (command === "grant" || command === "revoke") {
       const site = page?.sites.find(s => s.origin === el("site").value);
       const grant = command === "grant";
-      if (!site || site.allowed === grant) throw Error("Refresh and choose a player site.");
+      if (!site || site.sameSite || site.allowed === grant) throw Error("Refresh and choose a player site.");
       const changed = await changeAccess(site.origin,grant);
       if (!changed) {
         status(grant ? "Access declined. No subtitles were shared." : "Check site access in your browser’s extension settings.",true);
@@ -130,12 +156,12 @@ async function run(command) {
     if (/cannot access|permission|no frame|no document|chrome:|edge:/i.test(e.message)) {
       clearFiles();
       renderVideos([]);
-      status("Player access changed. Refresh or reopen SubLoader on the video tab.",true);
+      status("Player access changed. Choose the video again.",true);
     } else {
       status(e.message,true);
     }
   } finally {
-    el("controls").disabled = el("sites").disabled = el("refresh").disabled = false;
+    el("controls").disabled = el("sites").disabled = el("refresh").disabled = el("unpick").disabled = false;
     ready();
   }
 }

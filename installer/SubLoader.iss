@@ -1,5 +1,7 @@
 #define AppName "SubLoader"
-#define AppVersion "1.0.0"
+#ifndef AppVersion
+  #error AppVersion must be supplied by installer/build.ps1
+#endif
 #define AppPublisher "SubLoader contributors"
 #define AppURL "https://github.com/hocineND/SubLoader"
 [Setup]
@@ -21,14 +23,15 @@ OutputBaseFilename=SubLoader-v{#AppVersion}-Setup-x64
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=..\assets\app\SubLoader.ico
 UninstallDisplayIcon={app}\subloader.exe
 CloseApplications=yes
 RestartApplications=no
 LicenseFile=..\LICENSE
-VersionInfoVersion=1.0.0.0
+VersionInfoVersion={#AppVersion}.0
 VersionInfoDescription=SubLoader Windows Setup
 VersionInfoProductName=SubLoader
-VersionInfoProductVersion=1.0.0.0
+VersionInfoProductVersion={#AppVersion}.0
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]

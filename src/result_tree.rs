@@ -48,7 +48,11 @@ fn parse_name(name:&str)->Option<(u32,Group)>{
     None
 }
 pub(crate) fn classify(sub:&Subtitle)->Option<(u32,Group)>{
+    if sub.media == crate::model::Media::Movie { return None; }
     let parsed=parse_name(&sub.release_name).or_else(||parse_name(&sub.name));
+    if sub.season == Some(0) && sub.episode.unwrap_or(0) == 0 {
+        return parsed;
+    }
     if let Some(s)=sub.season{
         if let Some(e)=sub.episode.filter(|e|*e>0){
             if parsed==Some((s,Group::MultiEpisode)){return parsed;}
@@ -73,9 +77,34 @@ pub(crate) fn classify(sub:&Subtitle)->Option<(u32,Group)>{
     #[test]fn metadata_precedes_name(){
         let sub:Subtitle=serde_json::from_str(r#"{"release_name":"Show.S01E02","season":3,"episode":5}"#).unwrap();
         assert_eq!(classify(&sub),Some((3,Group::Episode(5))));
+        assert_eq!(conflict(&sub),Some((1,2)));
     }
     #[test]fn metadata_without_episode_is_not_pack(){
         let sub:Subtitle=serde_json::from_str(r#"{"release_name":"Show","season":2}"#).unwrap();
         assert_eq!(classify(&sub),Some((2,Group::SeasonUnspecified)));
     }
+}
+
+#[cfg(test)]
+mod movie_tests {
+    use super::*;
+    #[test]
+    fn zero_is_not_a_season_without_episode_evidence() {
+        let mut row:Subtitle=serde_json::from_str(r#"{"release_name":"Film","season":0,"episode":0}"#).unwrap();
+        assert_eq!(classify(&row),None);
+        row.episode=Some(2);
+        assert_eq!(classify(&row),Some((0,Group::Episode(2))));
+        row.media=crate::model::Media::Movie;
+        assert_eq!(classify(&row),None);
+    }
+}
+
+pub(crate) fn conflict(sub:&Subtitle) -> Option<(u32,u32)> {
+    let (season, Group::Episode(episode)) = classify(sub)? else {return None};
+    for text in [&sub.release_name, &sub.name] {
+        if let Some((s,Group::Episode(e))) = parse_name(text) {
+            if (s,e) != (season,episode) {return Some((s,e));}
+        }
+    }
+    None
 }

@@ -8,6 +8,7 @@ repository = "https://github.com/hocineND/SubLoader"
 readme = "README.md"
 
 [dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 encoding_rs = "0.8"
 sha2 = "0.10"
 fluent-egui = { version = "=0.1.1", default-features = false }

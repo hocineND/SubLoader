@@ -14,6 +14,7 @@ mod coming_soon;
 mod workers;
 mod feedback;
 mod search_ui;
+mod posters;
 mod result_tree;
 mod results_ui;
 mod subtitle_text;

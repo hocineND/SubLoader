@@ -47,13 +47,20 @@ fn start_search(app:&mut App,ui:&egui::Ui){
         app.download_feedback = crate::feedback::Feedback::Idle;
     }
     let job=SearchJob{
+        imdb:app.posters.chosen.as_ref().map(|t|t.imdb.clone()),
         media:app.media,
         subdl:if app.prefs.online&&provider.includes(Provider::SubDL){app.key.clone()}else{String::new()},
         os:if app.prefs.online&&provider.includes(Provider::OpenSubtitles){app.os_key.clone()}else{String::new()},
         index:if provider.includes(Provider::Offline){app.index.clone()}else{None},
         title:app.title.clone(),language:app.lang.clone(),season:app.season.clone(),episode:app.episode.clone(),
     };
-    app.result_title=job.title.trim().to_owned();app.result_language=job.language.clone();
+    app.result_title=job.title.trim().to_owned();
+    if let Some(t)=&app.posters.chosen {
+        if t.media==Media::Movie && !t.year.is_empty() {
+            app.result_title=format!("{} ({})",app.result_title,t.year);
+        }
+    }
+    app.result_language=job.language.clone();
     app.result_season=job.season.clone();app.result_episode=job.episode.clone();app.result_provider=provider;
     app.results.clear();app.results_view.reset(&[]);app.search_generation=app.search_generation.wrapping_add(1);app.result_filter.clear();app.result_language_filter.clear();app.searched=true;app.search_running=true;app.search_feedback=crate::feedback::Feedback::Running("Searching subtitle sources…".into());
     let wake=ui.ctx().clone();app.search_pending=Some(workers::search(job,move||wake.request_repaint()));
@@ -105,6 +112,9 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,providers:usize){
                 ui.label("Languages");
                 language_picker(ui,&mut app.lang,ui.available_width().min(180.0).max(80.0));
                 if ui.button(if app.search_expanded{"Hide search options"}else{"Search options…"}).clicked(){app.search_expanded=!app.search_expanded;}
+                if app.prefs.online && app.search_provider!=Provider::Offline {
+                    app.posters.button(ui,&app.title,app.media);
+                }
             });
             if app.search_expanded{
                 let width=ui.available_width();
@@ -143,6 +153,27 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,providers:usize){
             });
          } else if offline && app.media == Media::Movie {
             ui.weak("Offline movies are inferred from the absence of episode information.");
+        }
+        let catalog_enabled = app.prefs.online && app.search_provider!=Provider::Offline;
+        app.posters.reset_if_changed(&app.title,app.media,catalog_enabled);
+        if catalog_enabled {
+            ui.add_enabled_ui(!busy,|ui|{
+                if let Some(title)=app.posters.show(ui) {
+                    if title.media!=app.media {
+                        app.season.clear();
+                        app.episode.clear();
+                    }
+                    app.title=title.name.clone();
+                    app.media=title.media;
+                    app.search_expanded=title.media==Media::Series;
+                    app.posters.select(title);
+                    app.results.clear();
+                    app.results_view.reset(&[]);
+                    app.search_feedback=crate::feedback::Feedback::Idle;
+                    app.searched=false;
+                    requested=false;
+                }
+            });
         }
         if requested&&!busy&&app.search_provider.available(subdl,os,offline)&&!app.title.trim().is_empty()&&valid_number(&app.season,100)&&valid_number(&app.episode,1000){start_search(app,ui);}
     });

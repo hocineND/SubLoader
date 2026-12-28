@@ -7,6 +7,7 @@ mod settings_ui;
 mod icons;
 mod model;
 mod storage;
+mod downloads;
 mod providers;
 mod app;
 mod theme;

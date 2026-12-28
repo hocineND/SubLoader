@@ -69,6 +69,7 @@ class DistributionTests(unittest.TestCase):
             Path("dist/SubLoader-v1.0.0-Setup-x64.exe").write_bytes(b"installer fixture")
             with patch.object(d, "output", side_effect=["host: x86_64-pc-windows-msvc", "cargo"]):
                 d.package()
+            self.assertFalse((d.OUT / "subloader.exe").exists())
             d.OUT.rename("original")
             digest = d.checksum(Path("original") / d.CHECKSUMS)
             Path("docs").mkdir()

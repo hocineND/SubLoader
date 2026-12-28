@@ -10,9 +10,8 @@ import sys
 import tomllib
 
 OUT = Path("dist/review")
-PORTABLE = "subloader.exe"
 SETUP = "SubLoader-Setup-x64.exe"
-FILES = (PORTABLE, SETUP, "Cargo.lock", "BUILD.txt")
+FILES = (SETUP, "Cargo.lock", "BUILD.txt")
 CHECKSUMS = "SHA256SUMS.txt"
 MAX_EXE = 128 * 1024 * 1024
 NUMBER = r"(?:0|[1-9][0-9]*)"
@@ -39,7 +38,7 @@ def manifest(folder):
         path = folder / name
         require(path.is_file() and not path.is_symlink() and path.stat().st_size,
                 f"Missing or invalid {name}")
-        if name in (PORTABLE, SETUP):
+        if name == SETUP:
             require(path.stat().st_size <= MAX_EXE, f"{name} exceeds the update limit")
     return "".join(f"{checksum(folder / name)}  {name}\n" for name in FILES).encode("ascii")
 
@@ -48,7 +47,6 @@ def package():
     version = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
     require(re.fullmatch(VERSION, version), "Invalid package version")
     OUT.mkdir(parents=True, exist_ok=False)
-    shutil.copyfile(Path("target/release") / PORTABLE, OUT / PORTABLE)
     shutil.copyfile(f"dist/SubLoader-v{version}-Setup-x64.exe", OUT / SETUP)
     shutil.copyfile("Cargo.lock", OUT / "Cargo.lock")
     build = (f"Commit: {os.environ['GITHUB_SHA']}\nRun: {os.environ['GITHUB_RUN_ID']}\n"

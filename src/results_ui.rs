@@ -10,7 +10,10 @@ use eframe::egui;
 
 pub(crate) enum Selection {
     One(usize),
-    Pair([usize; 2]),
+    Save(Vec<usize>),
+    Dual([usize; 2]),
+    Preview(usize),
+    Translate(usize),
 }
 use std::collections::{BTreeMap, HashMap};
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -26,6 +29,7 @@ enum Row {
     Subtitle(usize, usize),
 }
 struct Entry {
+    id: String,
     key: String,
     classification: Option<(u32, Group)>,
 }
@@ -46,6 +50,7 @@ fn season_label(season: u32) -> String {
 #[derive(Default)]
 pub(crate) struct ResultsView {
     entries: Vec<Entry>,
+    checked: Vec<usize>,
     rows: Vec<Row>,
     expanded: HashMap<Node, bool>,
     filter: String,
@@ -72,11 +77,15 @@ fn provider(sub: &Subtitle) -> &'static str {
     Provider::for_subtitle(sub).label()
 }
 impl ResultsView {
+    pub fn has_selection(&self) -> bool {
+        !self.checked.is_empty()
+    }
     pub(crate) fn reset(&mut self, subs: &[Subtitle]) {
         *self = Self::default();
         self.entries = subs
             .iter()
             .map(|s| Entry {
+                id: crate::downloads::key(s),
                 key: format!(
                     "{} {} {} {} {}",
                     name(s),
@@ -314,6 +323,7 @@ impl ResultsView {
         compact: bool,
         season: &str,
         episode: &str,
+        downloads: &crate::downloads::Downloads,
         download_ready: impl Fn(&Subtitle) -> bool,
     ) -> Option<Selection> {
         if self.entries.len() != subs.len() {
@@ -330,42 +340,58 @@ impl ResultsView {
             self.dirty = false;
         }
         let mut selected = None;
-        if let Some([a, b]) = self.suggested {
-            let first = &subs[a];
-            let second = &subs[b];
-            let ready = download_ready(first) && download_ready(second);
-            let description = format!(
-                "{} · {} · {}\n{} · {} · {}\nCheck timing in Dual subtitles.",
-                language_name(&first.language),
-                provider(first),
-                name(first),
-                language_name(&second.language),
-                provider(second),
-                name(second)
-            );
+        let saved = |i: usize| downloads.files(&self.entries[i].id);
+        let busy = !downloads.pending.is_empty();
+        if !self.checked.is_empty() {
             ui.horizontal_wrapped(|ui| {
-                let save =
-                    crate::icons::primary(ui, crate::icons::Icon::ArrowDownload, "Save both", ready, 0.);
-                crate::icons::named(
-                    ui,
-                    &save,
-                    &format!(
-                        "Save both · {} and {}",
-                        language_name(&first.language),
-                        language_name(&second.language)
-                    ),
-                );
-                if save.on_hover_text(&description).clicked() {
-                    selected = Some(Selection::Pair([a, b]));
+                ui.strong(format!("{} selected",self.checked.len()));
+                for &i in self.checked.iter().take(2){
+                    language_ui::badge(ui,&subs[i].language,26.);
                 }
-                language_ui::badge(ui, &first.language, 28.);
-                language_ui::badge(ui, &second.language, 28.);
-                ui.add(
-                    egui::Label::new(egui::RichText::new("Release match · Timing unchecked").weak())
-                        .extend(),
-                )
-                .on_hover_text(description);
+                let missing:Vec<_> = self.checked.iter().copied().filter(|&i|saved(i).is_none()).collect();
+                let ready = !busy && missing.iter().all(|&i|download_ready(&subs[i]));
+                if !missing.is_empty() && ui.add_enabled(ready,egui::Button::new(format!("Save ({})",missing.len()))).clicked(){
+                    selected=Some(Selection::Save(missing));
+                }
+                match self.checked.as_slice(){
+                    &[i] if saved(i).is_some()=>{
+                        if ui.button("Preview").clicked(){selected=Some(Selection::Preview(i));}
+                        let srt=matches!(saved(i),Some([p]) if p.extension().is_some_and(|x|x.eq_ignore_ascii_case("srt")));
+                        if srt && matches!(subs[i].language.as_str(),"DE"|"EN") && ui.button("Translate").clicked(){
+                            selected=Some(Selection::Translate(i));
+                        }
+                    }
+                    &[a,b]=>{
+                        let valid=crate::downloads::compatible(&subs[a],&subs[b]);
+                        if crate::icons::primary(ui,crate::icons::Icon::Merge,"Dual subtitles",valid&&ready,0.).on_disabled_hover_text("Choose two languages for the same movie or episode.").clicked(){selected=Some(Selection::Dual([a,b]));}
+                    }
+                    _=>{}
+                }
+                if ui.button("Clear").clicked(){self.checked.clear();}
             });
+        } else if let Some([a, b]) = self.suggested {
+            if saved(a).is_none() && saved(b).is_none() {
+                ui.horizontal_wrapped(|ui| {
+                    language_ui::badge(ui, &subs[a].language, 28.);
+                    language_ui::badge(ui, &subs[b].language, 28.);
+                    if crate::icons::primary(
+                        ui,
+                        crate::icons::Icon::ArrowDownload,
+                        "Save both",
+                        download_ready(&subs[a]) && download_ready(&subs[b]),
+                        0.,
+                    )
+                    .on_hover_text(format!("{}\n{}", name(&subs[a]), name(&subs[b])))
+                    .clicked()
+                    {
+                        selected = Some(Selection::Save(vec![a, b]));
+                    }
+                    ui.add(
+                        egui::Label::new(egui::RichText::new("Release match · Timing unchecked").weak())
+                            .extend(),
+                    );
+                });
+            }
         }
         if self.visible == subs.len() {
             ui.label(if self.visible == 1 {
@@ -378,7 +404,7 @@ impl ResultsView {
         }
         if self.visible == 0 {
             ui.label("No subtitles match these filters.");
-            return None;
+            return selected;
         }
         let row_height = if crate::theme::height(ui) >= 44.0 {
             56.0
@@ -414,16 +440,31 @@ impl ResultsView {
                             Row::Subtitle(i, depth) => {
                                 let sub = &subs[*i];
                                 ui.add_space(*depth as f32 * 12.0);
-                                language_ui::badge(ui, &sub.language, if compact { 28. } else { 32. });
+                                let mut checked = self.checked.contains(i);
+                                let check = ui.checkbox(&mut checked, "");
+                                crate::icons::named(
+                                    ui,
+                                    &check,
+                                    &format!("Select {} · {}", language_name(&sub.language), name(sub)),
+                                );
+                                if check.changed() {
+                                    if checked {
+                                        self.checked.push(*i);
+                                    } else {
+                                        self.checked.retain(|v| v != i);
+                                    }
+                                }
+                                let side = if compact { 28. } else { 32. };
                                 let wide = ui.available_width() >= 520.0;
                                 let action_width = if wide {
-                                    96.0
+                                    106.0
                                 } else {
                                     crate::theme::height(ui).max(38.)
                                 };
                                 let text_width = (ui.available_width()
                                     - action_width
-                                    - 2. * ui.spacing().item_spacing.x)
+                                    - side
+                                    - 3. * ui.spacing().item_spacing.x)
                                     .max(24.0);
                                 let media = match sub.media {
                                     crate::model::Media::Movie => "Movie",
@@ -453,18 +494,36 @@ impl ResultsView {
                                         .on_hover_text(&hint);
                                     },
                                 );
-                                let ready = download_ready(sub);
-                                let description = format!("Download {language} · {} · {meta}", name(sub));
-                                let response = crate::icons::action(
+                                language_ui::badge(ui, &sub.language, side);
+                                let id = &self.entries[*i].id;
+                                let local = saved(*i).is_some();
+                                let waiting = downloads.pending.iter().any(|(k, _)| k == id);
+                                use crate::icons::Icon;
+                                let (icon, label) = if local {
+                                    (Icon::DocumentSearch, "Preview")
+                                } else if waiting {
+                                    (Icon::Clock, "Saving…")
+                                } else if downloads.failed.contains(id) {
+                                    (Icon::ArrowSync, "Retry")
+                                } else {
+                                    (Icon::ArrowDownload, "Save")
+                                };
+                                let description = format!("{label} {language} · {} · {meta}", name(sub));
+                                if crate::icons::action(
                                     ui,
-                                    crate::icons::Icon::ArrowDownload,
-                                    if wide { Some("Save") } else { None },
+                                    icon,
+                                    wide.then_some(label),
                                     &description,
                                     action_width,
-                                    ready,
-                                );
-                                if response.clicked() {
-                                    selected = Some(Selection::One(*i));
+                                    local || download_ready(sub),
+                                )
+                                .clicked()
+                                {
+                                    selected = Some(if local {
+                                        Selection::Preview(*i)
+                                    } else {
+                                        Selection::One(*i)
+                                    });
                                 }
                             }
                         },

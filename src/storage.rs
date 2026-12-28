@@ -5,6 +5,7 @@ use std::path::PathBuf;
 pub(crate) struct Saved {
     pub message: String,
     pub tracks: Vec<PathBuf>,
+    pub files: Vec<PathBuf>,
 }
 
 pub(crate) fn download_folder(base:&std::path::Path,title:&str,season:&str,episode:&str)->std::path::PathBuf{
@@ -67,7 +68,7 @@ pub(crate) fn handle_archive(bytes: &[u8], folder: &std::path::Path, name: &str,
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&path){
             Ok(mut file)=>{
                 if let Err(e)=file.write_all(bytes){drop(file);let _=std::fs::remove_file(&path);return Err(e.to_string());}
-                return Ok(Saved {message:format!("Saved ZIP to {}",path.display()),tracks:Vec::new()});
+                return Ok(Saved {message:format!("Saved ZIP to {}",path.display()),files:vec![path],tracks:Vec::new()});
             }
             Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>continue,
             Err(e)=>return Err(e.to_string()),
@@ -106,6 +107,7 @@ fn extract_subtitles(bytes: &[u8], folder: &std::path::Path) -> Result<Saved,Str
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
     if archive.len() > 2000 { return Err("Too many archive entries".into()); }
     let mut tracks = Vec::new();
+    let mut files = Vec::new();
     let mut count = 0;
     let mut total = 0usize;
     for i in 0..archive.len() {
@@ -144,6 +146,7 @@ fn extract_subtitles(bytes: &[u8], folder: &std::path::Path) -> Result<Saved,Str
                         let _=std::fs::remove_file(&path);
                         return Err(e.to_string());
                     }
+                    files.push(path.clone());
                     if extension=="srt" { tracks.push(path); }
                     count += 1;
                     saved = true;
@@ -156,6 +159,6 @@ fn extract_subtitles(bytes: &[u8], folder: &std::path::Path) -> Result<Saved,Str
         if !saved { return Err("Could not allocate a unique filename".into()); }
     }
     if count == 0 { return Err("No supported subtitle files in archive".into()); }
-    Ok(Saved { message: format!("Saved {count} subtitle(s) to {}", folder.display()), tracks })
+    Ok(Saved { message: format!("Saved {count} subtitle(s) to {}", folder.display()), tracks, files })
 }
 

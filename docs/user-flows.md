@@ -34,7 +34,17 @@ flowchart TD
 
 With catalog metadata, a movie saves under `Title (Year)/`. Episode 3 of season 2 saves under `Title (Year)/Season 02/S02E03/`. Without a known year the year is omitted. When a listing conflicts with the filename, review the episode before accepting a destination.
 
+## Save and preview results
+
+Use the square language badge beside **Save** to check the language. A successful download changes **Save** to **Preview**. Preview shows up to 400 lines, 512 characters per line, with a file picker for packs. A ZIP saved without extraction shows its path. Missing files bring back **Save**. **Retry** repeats a failed download.
+
+Check rows to reveal actions. Selection survives filtering within one search. **Save** skips existing downloads and saves the rest in sequence. **Clear** deselects rows. Select one saved German or English SRT to send it to **Translate**. Translation still requires explicit approval.
+
+SubLoader remembers up to 500 downloads locally in `downloads.json` beside settings. **Settings → Downloads → Clear history** forgets paths without deleting files. Older downloads made before tracking was added are not indexed.
+
 ## Combine two tracks
+
+Check two different languages for one movie or episode and choose **Dual subtitles**. Missing files download first. The app opens the timing preview when each result has one SRT. German goes above Arabic. Review timing and any proposed shift before exporting. Use manual track selection for packs or conflicting episodes.
 
 Track badges follow the files when you swap them. For local files, a suffix such as `Film.de.srt` or `Film.[ara].srt` can supply a display label. Files without a recognized language keep their **Top** or **Bottom** label. Check the dialogue in the preview.
 

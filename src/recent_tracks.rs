@@ -49,6 +49,7 @@ impl RecentTracks {
         if files.is_empty() {
             return;
         }
+        self.batches.retain(|b| b.files != files);
         self.batches.insert(
             0,
             Batch {
@@ -58,6 +59,18 @@ impl RecentTracks {
             },
         );
         self.batches.truncate(6);
+    }
+
+    // A user-picked pair can span download folders. Inferred pairs still require a shared folder.
+    pub fn select_pair(
+        &mut self,
+        generation: u64,
+        (a, top): (String, PathBuf),
+        (b, bottom): (String, PathBuf),
+    ) {
+        self.remember(generation, a, vec![top.clone()]);
+        self.remember(generation, b, vec![bottom.clone()]);
+        self.choice = PairChoice::Selected(top, bottom);
     }
 
     pub fn count(&self) -> usize {

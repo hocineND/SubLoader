@@ -1,5 +1,5 @@
 //! Save verified release assets without launching anything or overwriting a file.
-use super::{dev_tag, version, Asset, Progress, API, MAX_BYTES, PORTABLE, SETUP, USER_AGENT};
+use super::{dev_tag, version, Asset, Progress, API, MAX_BYTES, SETUP, USER_AGENT};
 use reqwest::{blocking::Client, redirect::Policy, Url};
 use sha2::{Digest, Sha256};
 use std::{
@@ -32,7 +32,6 @@ pub(super) fn fetch(asset: &Asset, tag: &str, folder: &Path, progress: &Progress
         return Err("Invalid release tag.".into());
     }
     let filename = match asset.name.as_str() {
-        PORTABLE => format!("SubLoader-{tag}-Portable-x64.exe"),
         SETUP => format!("SubLoader-{tag}-Setup-x64.exe"),
         _ => return Err("Unsupported update file.".into()),
     };

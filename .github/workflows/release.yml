@@ -69,5 +69,5 @@ jobs:
             false) flags=(--latest) ;;
             *) exit 1 ;;
           esac
-          gh release create "$TAG" subloader.exe SubLoader-Setup-x64.exe SHA256SUMS.txt Cargo.lock BUILD.txt \
+          gh release create "$TAG" SubLoader-Setup-x64.exe SHA256SUMS.txt Cargo.lock BUILD.txt \
             --verify-tag --title "SubLoader $TAG" --notes-file notes.md "${flags[@]}"

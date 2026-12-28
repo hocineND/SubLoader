@@ -21,7 +21,6 @@ use std::{
 const PROJECT: &str = "https://github.com/hocineND/SubLoader";
 const API: &str = "https://api.github.com/repos/hocineND/SubLoader/releases";
 const USER_AGENT: &str = concat!("SubLoader/", env!("CARGO_PKG_VERSION"));
-const PORTABLE: &str = "subloader.exe";
 const SETUP: &str = "SubLoader-Setup-x64.exe";
 const MAX_BYTES: u64 = 128 * 1024 * 1024;
 
@@ -62,7 +61,6 @@ impl Asset {
 struct Candidate {
     tag: String,
     installer: Asset,
-    portable: Asset,
 }
 
 impl Release {
@@ -77,11 +75,9 @@ impl Release {
             Some(a.clone())
         };
         let installer = find(SETUP)?;
-        let portable = find(PORTABLE)?;
-        (installer.id != portable.id).then(|| Candidate {
+        Some(Candidate {
             tag: self.tag_name.clone(),
             installer,
-            portable,
         })
     }
 }
@@ -468,17 +464,15 @@ impl Updater {
             ui.label("Choose a folder for the download. SubLoader never runs or installs the file.");
             let mut choice = None;
             ui.horizontal_wrapped(|ui| {
-                for (name, asset) in [("Installer", &release.installer), ("Portable", &release.portable)] {
-                    let label = format!(
-                        "Download {} · {:.1} MiB",
-                        name.to_lowercase(),
-                        asset.size as f64 / 1048576.
-                    );
-                    let button = icons::button(ui, Icon::ArrowDownload, &label);
-                    let response = ui.add_enabled(self.pending.is_none(), button);
-                    if response.clicked() {
-                        choice = Some(asset.clone());
-                    }
+                let asset = &release.installer;
+                let label = format!(
+                    "Download installer · {:.1} MiB",
+                    asset.size as f64 / 1048576.
+                );
+                let button = icons::button(ui, Icon::ArrowDownload, &label);
+                let response = ui.add_enabled(self.pending.is_none(), button);
+                if response.clicked() {
+                    choice = Some(asset.clone());
                 }
             });
             if let Some(asset) = choice {

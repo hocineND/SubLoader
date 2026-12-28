@@ -68,7 +68,7 @@ fn signature(name: &str, lang: &str) -> Option<String> {
     Some(format!("{}-{group}", tokens.join(".")))
 }
 
-fn download_id(sub: &Subtitle) -> Option<String> {
+pub(crate) fn download_id(sub: &Subtitle) -> Option<String> {
     match (sub.offline_id, sub.os_id) {
         (Some(id), None) => Some(format!("offline:{id}")),
         (None, Some(id)) => Some(format!("os:{id}")),

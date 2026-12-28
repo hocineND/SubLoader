@@ -203,7 +203,7 @@ fn download_os(key: &str, id: u64, folder: &std::path::Path, extract_archives: b
                     let _=std::fs::remove_file(&path);
                     return Err(e.to_string());
                 }
-                return Ok(crate::storage::Saved{message:format!("Saved {name}"),tracks:vec![path]});
+                return Ok(crate::storage::Saved{message:format!("Saved {name}"),files:vec![path.clone()],tracks:vec![path]});
             }
             Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e.to_string()),

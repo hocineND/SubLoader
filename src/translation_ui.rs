@@ -36,6 +36,10 @@ pub(crate) struct Translation{
     output:Vec<Cue>,status:String,approved:bool,
 }
 impl Translation{
+    pub(crate) fn load_download(&mut self,path:PathBuf,german:bool)->bool{
+        if self.active()||!self.output.is_empty(){return false;}
+        self.source=Some(path); self.german=german; self.approved=false; self.status.clear(); self.encoding=Encoding::Auto; true
+    }
     pub(crate) fn active(&self)->bool{self.pending.is_some()}
     pub(crate) fn cancel(&self){if let Some(c)=&self.cancel{c.store(true,Ordering::Release);}}
     pub(crate) fn show(&mut self,ui:&mut egui::Ui){

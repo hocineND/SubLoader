@@ -2,7 +2,7 @@
 
 Record the executable commit, Windows version, display scaling and results. Do not mark tests passed without observing them. Use a disposable destination and trusted sample databases/packages. Never paste credentials into screenshots or logs.
 
-- [ ] At 100%, 150% and 200% scaling, check the blue arrow and two subtitle lines in Explorer, the title bar, Alt+Tab, the taskbar and Settings → About. Launch the portable EXE alone from an empty folder to check that no separate icon files are needed.
+- [ ] At 100%, 150% and 200% scaling, check the blue arrow and two subtitle lines in Explorer, the title bar, Alt+Tab, the taskbar and Settings → About. Launch the installed app to check that no separate icon files are needed.
 - [ ] Verify the same icon on the setup executable, Start menu entry, optional desktop shortcut and Installed apps entry.
 - [ ] Launch standalone executable on Windows; close and reopen.
 - [ ] Install as a standard user without administrator access; verify Start menu and optional desktop shortcuts, launch and version.

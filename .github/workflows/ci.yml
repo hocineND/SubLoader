@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       executable:
-        description: Include a portable executable and installer
+        description: Include the Windows installer
         type: boolean
         default: true
 permissions:

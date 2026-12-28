@@ -7,7 +7,7 @@ const DATA: &[u8] = b"offline update test, no executable";
 fn release(tag: &str, prerelease: bool) -> Release {
     Release {
         tag_name: tag.into(), prerelease, draft: false,
-        assets: [PORTABLE, SETUP].iter().enumerate().map(|(i, name)| Asset {
+        assets: [SETUP].iter().enumerate().map(|(i, name)| Asset {
             id: i as u64 + 1, name: (*name).into(), size: DATA.len() as u64,
             digest: Some(format!("sha256:{:x}", Sha256::digest(DATA))),
         }).collect(),
@@ -41,8 +41,9 @@ fn development_requires_a_newer_run_and_different_commit() {
 }
 
 #[test]
-fn require_both_unique_assets_with_trusted_metadata() {
+fn require_unique_installer_with_trusted_metadata() {
     let mut r = release("v1.0.1", false);
+    assert!(r.candidate().is_some());
     let extra = r.assets[0].clone();
     r.assets.push(extra);
     assert!(r.candidate().is_none());
@@ -53,9 +54,9 @@ fn require_both_unique_assets_with_trusted_metadata() {
     r.assets[0].size = MAX_BYTES + 1;
     assert!(r.candidate().is_none());
     r.assets[0].size = 1;
-    r.assets[1].digest = None;
+    r.assets[0].digest = None;
     assert!(r.candidate().is_none());
-    r.assets[1].digest = Some("sha256:bad".into());
+    r.assets[0].digest = Some("sha256:bad".into());
     assert!(r.candidate().is_none());
     r.assets.pop();
     assert!(r.candidate().is_none());

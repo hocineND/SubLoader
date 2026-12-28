@@ -26,7 +26,7 @@ fn save_new(path:&std::path::Path,bytes:&[u8])->std::io::Result<()>{
     result
 }
 enum Preview{Merged(Box<crate::dual_subtitles::Review>),Synced(Vec<Cue>,crate::subtitle_sync::Estimate),Validated(crate::subtitle_validate::Report),Cues(Vec<Cue>),Cleaned(Vec<Cue>,crate::subtitle_clean::Stats),Converted{original:String,encoding:Encoding,cues:Vec<Cue>}}
-fn read_text(path:&PathBuf,encoding:Encoding)->Result<(String,Encoding),String>{
+pub(crate) fn read_text(path:&PathBuf,encoding:Encoding)->Result<(String,Encoding),String>{
     let mut bytes=Vec::new();
     std::fs::File::open(path).map_err(|e|e.to_string())?.take(4*1024*1024+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
     if bytes.len()>4*1024*1024{return Err("Subtitle exceeds 4 MiB".into());}

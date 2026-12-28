@@ -2,7 +2,7 @@
 
 **Lightweight. Native. Local-first.**
 
-A portable Windows subtitle downloader and toolbox written in Rust, with a Fluent-inspired native interface. Formerly SubHunter-RS.
+A Windows subtitle downloader and toolbox written in Rust, with a Fluent-inspired native interface. Formerly SubHunter-RS.
 
 [Handbook](docs/README.md) · [Releases](https://github.com/hocineND/SubLoader/releases) · [Issues](https://github.com/hocineND/SubLoader/issues) · [Windows builds](https://github.com/hocineND/SubLoader/actions)
 
@@ -10,7 +10,7 @@ A portable Windows subtitle downloader and toolbox written in Rust, with a Fluen
 
 SubLoader v1.0.0 is the first stable-core release candidate. Feature development is frozen pending acceptance and security review. The published v0.7.0 prerelease retains the former name. Authorized repository users can download current Windows test builds from Actions.
 
-Two Windows x64 distribution formats are prepared: a standalone portable executable and an optional per-user Inno Setup installer. The installer provides Start menu and optional desktop shortcuts plus standard Windows uninstall support. Uninstall preserves user configuration, credentials, databases, extensions and downloads. No Python, Electron or WebView2 is required by the core application. Publication remains on hold pending resolution of the reported Defender detection and manual acceptance tests. Builds are unsigned; do not bypass operating-system security warnings.
+Windows x64 builds use a per-user Inno Setup installer. The installer provides Start menu and optional desktop shortcuts plus standard Windows uninstall support. Uninstall preserves user configuration, credentials, databases, extensions and downloads. No Python, Electron or WebView2 is required by the core application. Publication remains on hold pending resolution of the reported Defender detection and manual acceptance tests. Builds are unsigned; do not bypass operating-system security warnings.
 
 ## Features
 
@@ -105,7 +105,7 @@ Windows visual behavior, live provider downloads, credential persistence and dat
 
 ## Build from source
 
-Install stable Rust, the Windows MSVC build tools and the Windows SDK. The SDK resource compiler embeds the [multi-size application icon](assets/app/SubLoader.ico) in the executable. The portable app needs no separate icon files.
+Install stable Rust, the Windows MSVC build tools and the Windows SDK. The SDK resource compiler embeds the [multi-size application icon](assets/app/SubLoader.ico) in the executable. The installed app needs no separate icon files.
 
 ```sh
 cargo check --all-targets

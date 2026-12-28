@@ -8,7 +8,8 @@ pub(crate) struct App {
     pub(crate) dual:crate::tools_ui::Tools,
     pub(crate) tools:crate::tools_ui::Tools,
     extensions:crate::extensions_ui::Extensions,
-    translation:crate::translation_ui::Translation,
+    pub(crate) downloads:crate::downloads::Downloads,
+    pub(crate) translation:crate::translation_ui::Translation,
     library:crate::library_ui::Library,
     close_confirm:bool,
     pub(crate) mica_active:bool,backdrop_state:Option<(bool,bool)>,
@@ -27,7 +28,7 @@ impl Default for App {
         let prefs=preferences::load();
         let key=preferences::load_key("SubDL");
         let os_key=preferences::load_key("OpenSubtitles");
-        Self {recent:Default::default(),posters:Default::default(),dual:crate::tools_ui::Tools::dual(),tools:crate::tools_ui::Tools::default(),extensions:crate::extensions_ui::Extensions::default(),translation:crate::translation_ui::Translation::default(),library:crate::library_ui::Library::default(),close_confirm:false,mica_active:false,backdrop_state:None,media:Default::default(),result_media:Default::default(),search_generation:0,focus_search:true,search_running:false,search_provider:crate::search_ui::Provider::All,result_language:String::new(),settings:false,sidebar_collapsed:false,result_language_filter:String::new(),dark:prefs.theme!="Light",styled:false,searched:false,result_filter:String::new(),
+        Self {downloads:crate::downloads::Downloads::load(),recent:Default::default(),posters:Default::default(),dual:crate::tools_ui::Tools::dual(),tools:crate::tools_ui::Tools::default(),extensions:crate::extensions_ui::Extensions::default(),translation:crate::translation_ui::Translation::default(),library:crate::library_ui::Library::default(),close_confirm:false,mica_active:false,backdrop_state:None,media:Default::default(),result_media:Default::default(),search_generation:0,focus_search:true,search_running:false,search_provider:crate::search_ui::Provider::All,result_language:String::new(),settings:false,sidebar_collapsed:false,result_language_filter:String::new(),dark:prefs.theme!="Light",styled:false,searched:false,result_filter:String::new(),
             settings_page:0,page:0,saved_key:key.clone(),saved_os_key:os_key.clone(),
             index:prefs.index.clone(),blob:prefs.blob.clone(),lang:crate::search_ui::normalized_languages(&prefs.language),prefs:prefs.clone(),saved_prefs:prefs.clone(),prefs_observed:prefs,prefs_changed_at:Instant::now(),
             key,os_key,title:String::new(),season:String::new(),episode:String::new(),
@@ -122,11 +123,9 @@ impl eframe::App for App {
         if let Some(rx)=&self.download_pending{
             match rx.try_recv(){
                 Ok(result)=>{
-                    self.download_pending=None;
-                    self.recent.record(result.generation,result.tracks,result.pair);
-                    self.download_feedback=result.feedback;
+                    crate::downloads::complete(self,result,ctx);
                 }
-                Err(mpsc::TryRecvError::Disconnected)=>{self.download_pending=None;self.download_feedback=Feedback::Error("Download worker stopped. Check the destination before retrying.".into());}
+                Err(mpsc::TryRecvError::Disconnected)=>{self.download_pending=None;self.downloads.pending.clear();self.downloads.pair=None;self.download_feedback=Feedback::Error("Download worker stopped. Check the destination before retrying.".into());}
                 Err(mpsc::TryRecvError::Empty)=>ctx.request_repaint_after(Duration::from_millis(100)),
             }
         }

@@ -233,6 +233,7 @@ fn clear_results(app: &mut App) {
     app.search_running = false;
     app.searched = false;
     app.results.clear();
+    app.downloads.pair = None;
     app.results_view.reset(&[]);
     app.result_filter.clear();
     app.result_language_filter.clear();
@@ -432,7 +433,7 @@ fn subtitle_detail(app: &mut App, ui: &mut egui::Ui, available: bool) {
     if app.result_media == Media::Movie && app.results.iter().any(|s| s.offline_id.is_some()) {
         ui.weak("Offline movies are inferred from the absence of episode information.");
     }
-    if app.recent.has_pair(app.search_generation) {
+    if !app.results_view.has_selection() && app.recent.has_pair(app.search_generation) {
         let folder = app.recent.suggestion().0.and_then(|path| {
             path.parent()?
                 .file_name()
@@ -489,6 +490,7 @@ fn discover(app: &mut App, ui: &mut egui::Ui, choices: &[Provider]) {
 }
 
 pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
+    app.downloads.modal(ui);
     let subdl = app.prefs.online && !app.key.trim().is_empty();
     let os = app.prefs.online && !app.os_key.trim().is_empty();
     let choices = sources(subdl, os, app.index.is_some());
@@ -564,6 +566,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
         app.prefs.compact,
         &app.result_season,
         &app.result_episode,
+        &app.downloads,
         |sub| {
             !downloading
                 && if sub.offline_id.is_some() {
@@ -581,44 +584,76 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
 }
 
 fn download_selection(app: &mut App, ui: &egui::Ui, selection: Selection) {
-    let (index, second) = match selection {
-        Selection::One(i) => (i, None),
-        Selection::Pair([a, b]) => (a, Some(app.results[b].clone())),
+    use crate::downloads::{advance, key};
+    ui.ctx().request_repaint();
+    let (indices, dual) = match selection {
+        Selection::One(i) => (vec![i], false),
+        Selection::Save(ids) => (ids, false),
+        Selection::Dual(ids) => (ids.to_vec(), true),
+        Selection::Preview(i) => {
+            app.downloads.preview(&key(&app.results[i]));
+            return;
+        }
+        Selection::Translate(i) => {
+            let s = &app.results[i];
+            if let Some([path]) = app.downloads.files(&key(s)) {
+                if app.translation.load_download(path.clone(), s.language == "DE") {
+                    app.page = 4;
+                } else {
+                    app.download_feedback =
+                        Feedback::Error("Finish or save your translation first.".into());
+                }
+            }
+            return;
+        }
     };
-    let sub = app.results[index].clone();
-    let mut classified = crate::result_tree::classify(&sub);
-    if let (Some((s, e)), Some((original, crate::result_tree::Group::Episode(number)))) =
-        (crate::result_tree::conflict(&sub), classified.clone())
-    {
-        let choice = rfd::MessageDialog::new()
+    if app.download_pending.is_some() {
+        return;
+    }
+    let mut pair = None;
+    if dual {
+        let mut ids = [indices[0], indices[1]];
+        if !crate::downloads::compatible(&app.results[ids[0]], &app.results[ids[1]]) {
+            return;
+        }
+        if app.posters.chosen.is_none() && rfd::MessageDialog::new()
+            .set_title("Check the title")
+            .set_description("Text search can include different titles. Do both releases belong to the same movie or episode?")
+            .set_buttons(rfd::MessageButtons::YesNo).show()!=rfd::MessageDialogResult::Yes{return;}
+        if app.results[ids[0]].language == "AR" && app.results[ids[1]].language == "DE" {
+            ids.swap(0, 1);
+        }
+        pair = Some(ids.map(|i| (key(&app.results[i]), app.results[i].language.clone())));
+    }
+    let mut jobs = std::collections::VecDeque::new();
+    let mut root = app.prefs.destination.clone();
+    for index in indices {
+        let id = key(&app.results[index]);
+        if app.downloads.files(&id).is_some() || jobs.iter().any(|(k, _)| k == &id) {
+            continue;
+        }
+        if root.is_none() {
+            root = rfd::FileDialog::new().pick_folder();
+        }
+        let Some(path) = root.as_ref() else { return };
+        let sub = app.results[index].clone();
+        let mut classified = crate::result_tree::classify(&sub);
+        if let (Some((s, e)), Some((original, crate::result_tree::Group::Episode(number)))) =
+            (crate::result_tree::conflict(&sub), classified.clone())
+        {
+            let choice = rfd::MessageDialog::new()
                         .set_title("Check the episode")
                         .set_description(format!("The listing says S{original:02}E{number:02}, but the file says S{s:02}E{e:02}. Use the filename for the download folder? Choose No to keep the listing."))
                         .set_buttons(rfd::MessageButtons::YesNoCancel)
                         .show();
-        match choice {
-            rfd::MessageDialogResult::Yes => classified = Some((s, crate::result_tree::Group::Episode(e))),
-            rfd::MessageDialogResult::No => (),
-            _ => return,
-        }
-    }
-    if let Some(path) = app
-        .prefs
-        .destination
-        .clone()
-        .or_else(|| rfd::FileDialog::new().pick_folder())
-    {
-        app.download_feedback = Feedback::Running(if second.is_some() {
-            "Downloading both subtitle tracks…".to_owned()
-        } else {
-            format!(
-                "Downloading {}",
-                if sub.release_name.is_empty() {
-                    &sub.name
-                } else {
-                    &sub.release_name
+            match choice {
+                rfd::MessageDialogResult::Yes => {
+                    classified = Some((s, crate::result_tree::Group::Episode(e)))
                 }
-            )
-        });
+                rfd::MessageDialogResult::No => (),
+                _ => return,
+            }
+        }
         let key = app.os_key.clone();
         let blob = app.blob.clone();
         let extract_archives = app.prefs.extract_archives;
@@ -632,24 +667,28 @@ fn download_selection(app: &mut App, ui: &egui::Ui, selection: Selection) {
             None => app.result_episode.clone(),
         };
         let folder = if sub.media == Media::Movie || app.result_media == Media::Movie {
-            download_folder(&path, &app.result_title, "", "")
+            download_folder(path, &app.result_title, "", "")
         } else {
-            download_folder(&path, &app.result_title, &season, &episode)
+            download_folder(path, &app.result_title, &season, &episode)
         };
-        let wake = ui.ctx().clone();
-        app.download_pending = Some(workers::save(
+        jobs.push_back((
+            id,
             DownloadJob {
                 generation: app.search_generation,
                 subtitle: sub,
-                second,
+                second: None,
                 folder,
                 os_key: key,
                 blob,
                 extract_archives,
             },
-            move || wake.request_repaint(),
         ));
     }
+    app.downloads.pair = pair;
+    app.downloads.errors.clear();
+    app.downloads.total = jobs.len();
+    app.downloads.pending = jobs;
+    advance(app, ui.ctx());
 }
 
 #[cfg(test)]

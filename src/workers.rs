@@ -15,6 +15,7 @@ pub(crate) type SearchResult = Result<(Vec<Subtitle>, String), String>;
 pub(crate) struct DownloadResult {
     pub generation: u64,
     pub tracks: Vec<(String, Vec<PathBuf>)>,
+    pub files: Vec<Vec<PathBuf>>,
     pub pair: bool,
     pub feedback: crate::feedback::Feedback,
 }
@@ -29,6 +30,7 @@ pub(crate) struct SearchJob {
     pub season: String,
     pub episode: String,
 }
+#[derive(Clone)]
 pub(crate) struct DownloadJob {
     pub generation: u64,
     pub subtitle: Subtitle,
@@ -105,6 +107,7 @@ fn collect_downloads(
 ) -> DownloadResult {
     let pair = second.is_some();
     let mut tracks = Vec::new();
+    let mut files = Vec::new();
     let mut successes = Vec::new();
     let mut errors = Vec::new();
     for sub in std::iter::once(first).chain(second) {
@@ -117,9 +120,13 @@ fn collect_downloads(
                 } else {
                     saved.message
                 });
+                files.push(saved.files);
                 tracks.push((language, saved.tracks));
             }
-            Err(error) => errors.push(format!("{label} · {error}")),
+            Err(error) => {
+                files.push(vec![]);
+                errors.push(format!("{label} · {error}"));
+            }
         }
     }
     use crate::feedback::Feedback;
@@ -133,6 +140,7 @@ fn collect_downloads(
     DownloadResult {
         generation,
         tracks,
+        files,
         pair,
         feedback,
     }
@@ -173,6 +181,7 @@ mod tests {
             Ok(crate::storage::Saved {
                 message: "Saved".to_owned(),
                 tracks: vec!["ar.srt".into()],
+                files: vec!["ar.srt".into()],
             })
         });
         assert!(matches!(result.feedback, crate::feedback::Feedback::Partial(_)));

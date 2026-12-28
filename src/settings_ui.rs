@@ -82,6 +82,15 @@ pub(super) fn show(app:&mut App,ui:&mut egui::Ui,busy:bool){
                         surface(ui,|ui|{if icons::primary(ui,Icon::Save,"Save credentials",true,0.).clicked(){app.persist_keys();}ui.label("Stored in Windows Credential Manager.");app.credential_feedback.show(ui);});
                     }
                     3=>{
+                        setting_row(ui,"Download history","Forget saved paths and recent tracks. Files stay on disk.",|ui|{
+                            if ui.add_enabled(!busy,egui::Button::new("Clear history")).clicked(){
+                                app.recent.clear();
+                                app.download_feedback=match app.downloads.clear_history(){
+                                    Ok(())=>crate::feedback::Feedback::Success("Download history cleared.".into()),
+                                    Err(e)=>crate::feedback::Feedback::Error(e),
+                                };
+                            }
+                        });
                         setting_row(ui,"Extract archives","Automatically extract subtitles from ZIP downloads.",|ui|{toggle(ui,&mut app.prefs.extract_archives,"Extract archives");});
                         surface(ui,|ui|{ui.strong("Default destination");ui.label(app.prefs.destination.as_ref().map(|p|p.display().to_string()).unwrap_or("Ask every time".into()));ui.horizontal_wrapped(|ui|{if ui.add(icons::button(ui,Icon::FolderOpen,"Choose folder")).clicked(){if let Some(p)=rfd::FileDialog::new().pick_folder(){app.prefs.destination=Some(p);}}if ui.button("Ask every time").clicked(){app.prefs.destination=None;}});});
                     }

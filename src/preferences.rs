@@ -16,7 +16,7 @@ fn config_path(name:&str)->Result<PathBuf,String>{
     let base=std::env::var_os("APPDATA").or_else(||std::env::var_os("XDG_CONFIG_HOME")).map(PathBuf::from).or_else(||std::env::var_os("HOME").map(|p|PathBuf::from(p).join(".config"))).ok_or("No local configuration directory")?;
     Ok(base.join(name).join("settings.json"))
 }
-fn path()->Result<PathBuf,String>{config_path("SubLoader")}
+pub(crate) fn path()->Result<PathBuf,String>{config_path("SubLoader")}
 pub(crate) fn extension_root()->Result<PathBuf,String>{Ok(path()?.parent().ok_or("Invalid config directory")?.join("extensions"))}
 pub fn load()->Preferences{
     let Ok(new)=path() else{return Preferences::default();};

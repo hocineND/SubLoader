@@ -13,7 +13,7 @@ Before tagging, complete the [Windows acceptance checklist](windows-acceptance.m
 - Verify app icons, keyboard navigation, Narrator and touch controls at different Windows display scales.
 - Exercise the installer, upgrade, uninstall and [manual update download](update-distribution.md) with the reviewed files.
 
-Publication remains on hold pending the [Defender investigation and security review](security-review.md). Record the CI run, source commit, checksums and clearance for the exact portable executable and installer before tagging.
+Publication remains on hold pending the [Defender investigation and security review](security-review.md). Record the CI run, source commit, checksums and clearance for the exact installer before tagging.
 
 ## 1.0.1 — Subtitle download history, cancellation and retry
 

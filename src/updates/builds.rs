@@ -1,4 +1,4 @@
-//! Discover Windows test packages. Actions metadata can only produce a run notice.
+//! Discover Windows test packages. Use GitHub metadata as the integrity source.
 use reqwest::blocking::Client;
 use serde::Deserialize;
 use serde_json::Value;
@@ -11,6 +11,7 @@ pub(super) struct Build {
     pub run: u64,
     pub sha: String,
     pub number: u64,
+    pub artifact: super::Asset,
 }
 
 // Require the two list envelopes, but decode each entry independently. For
@@ -68,6 +69,7 @@ struct Artifact {
     id: u64,
     name: String,
     size_in_bytes: u64,
+    digest: Option<String>,
     expired: bool,
     workflow_run: Source,
 }
@@ -107,10 +109,19 @@ pub(super) fn select(runs: Runs, artifacts: Artifacts) -> Option<Build> {
         .filter_map(|v| serde_json::from_value::<Run>(v).ok())
         .filter(|run| run.eligible() && packages.iter().any(|a| a.matches(run)))
         .max_by_key(|run| run.id)
-        .map(|run| Build {
-            run: run.id,
-            sha: run.head_sha,
-            number: run.run_number,
+        .map(|run| {
+            let a = packages.iter().find(|a| a.matches(&run)).unwrap();
+            Build {
+                artifact: super::Asset {
+                    id: a.id,
+                    name: a.name.clone(),
+                    size: a.size_in_bytes,
+                    digest: a.digest.clone(),
+                },
+                run: run.id,
+                sha: run.head_sha,
+                number: run.run_number,
+            }
         })
 }
 
@@ -163,6 +174,12 @@ mod tests {
         assert_eq!(
             select(runs, artifacts),
             Some(Build {
+                artifact: super::super::Asset {
+                    id: 201,
+                    name: PACKAGE.into(),
+                    size: 100,
+                    digest: None
+                },
                 run: 200,
                 number: 2,
                 sha: format!("{:040x}", 200)

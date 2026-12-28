@@ -1,6 +1,7 @@
-//! Release and opt-in test build discovery. Only release assets use the downloader.
+//! Release and opt-in test build discovery. Downloads require explicit user action.
 mod builds;
 mod download;
+mod install;
 #[cfg(test)]
 mod tests;
 
@@ -9,7 +10,6 @@ use eframe::egui;
 use serde::Deserialize;
 use std::{
     io::Read,
-    path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, Receiver},
@@ -194,7 +194,7 @@ struct Report {
 
 enum Job {
     Checked(Report),
-    Saved(PathBuf),
+    Saved(install::Ready),
 }
 
 // Keep both sources independent. A failed request must not mask a working
@@ -293,6 +293,8 @@ pub(crate) struct Updater {
     message: String,
     error: bool,
     exit_after_cancel: bool,
+    ready: Option<install::Ready>,
+    pub(crate) install_blocked: bool,
 }
 
 impl Updater {
@@ -308,6 +310,7 @@ impl Updater {
     }
 
     fn clear_check(&mut self) {
+        self.ready = None;
         self.available = None;
         self.build = None;
         self.notice = false;
@@ -400,7 +403,10 @@ impl Updater {
                         && env!("SUBLOADER_BUILD_SHA") != "unknown");
                 result.message
             }
-            Ok(Job::Saved(path)) => format!("Size and SHA-256 verified. Saved to {}", path.display()),
+            Ok(Job::Saved(ready)) => {
+                self.ready = Some(ready);
+                "Installer verified. Ready to install.".into()
+            }
             Err(message) => message,
         };
     }
@@ -448,45 +454,78 @@ impl Updater {
                 &build.sha[..12]
             ))
             .on_hover_text(&build.sha);
-            ui.hyperlink_to(
-                "View test build on GitHub",
-                format!("{PROJECT}/actions/runs/{}", build.run),
-            );
-            ui.weak("For testing only. Sign in to GitHub and find SubLoader-Windows-x64 under Artifacts.");
-        }
-        if let Some(release) = &self.available {
-            let label = match dev_tag(&release.tag) {
-                Some((_, commit)) => format!("Development release · {}", &commit[..12]),
-                None => format!("Available · {}", release.tag),
-            };
-            ui.strong(label).on_hover_text(&release.tag);
+            ui.weak("Unsigned test build via nightly.link. The archive is verified against GitHub.");
+            let asset = &build.artifact;
+            if asset.checksum().is_none() {
+                ui.label("Missing GitHub checksum. This build cannot be installed.");
+            } else if self.ready.is_none()
+                && ui
+                    .add_enabled(
+                        self.pending.is_none(),
+                        icons::button(
+                            ui,
+                            Icon::ArrowDownload,
+                            &format!("Download update · {:.1} MiB", asset.size as f64 / 1048576.),
+                        ),
+                    )
+                    .clicked()
+            {
+                let (package, run, sha) = (asset.clone(), build.run, build.sha.clone());
+                let progress = Arc::new(Progress::default());
+                self.transfer = Some((progress.clone(), package.size));
+                self.message = "Downloading Windows test build…".into();
+                self.start(ui.ctx(), move || {
+                    install::test_build(package, run, sha, &progress).map(Job::Saved)
+                });
+            }
+        } else if let Some(release) = &self.available {
+            ui.strong(format!("Available · {}", release.tag));
             ui.hyperlink_to("Release notes", format!("{PROJECT}/releases/tag/{}", release.tag));
-            ui.label("Choose a folder for the download. SubLoader never runs or installs the file.");
-            let mut choice = None;
-            ui.horizontal_wrapped(|ui| {
-                let asset = &release.installer;
-                let label = format!(
-                    "Download installer · {:.1} MiB",
-                    asset.size as f64 / 1048576.
-                );
-                let button = icons::button(ui, Icon::ArrowDownload, &label);
-                let response = ui.add_enabled(self.pending.is_none(), button);
-                if response.clicked() {
-                    choice = Some(asset.clone());
-                }
-            });
-            if let Some(asset) = choice {
-                let tag = release.tag.clone();
-                if let Some(folder) = rfd::FileDialog::new()
-                    .set_title("Save SubLoader update in")
-                    .pick_folder()
-                {
-                    let progress = Arc::new(Progress::default());
-                    self.transfer = Some((progress.clone(), asset.size));
-                    self.message = format!("Downloading {}", asset.name);
-                    self.start(ui.ctx(), move || {
-                        download::fetch(&asset, &tag, &folder, &progress).map(Job::Saved)
-                    });
+            let asset = &release.installer;
+            if self.ready.is_none()
+                && ui
+                    .add_enabled(
+                        self.pending.is_none(),
+                        icons::button(
+                            ui,
+                            Icon::ArrowDownload,
+                            &format!("Download update · {:.1} MiB", asset.size as f64 / 1048576.),
+                        ),
+                    )
+                    .clicked()
+            {
+                let (asset, tag) = (asset.clone(), release.tag.clone());
+                let progress = Arc::new(Progress::default());
+                self.transfer = Some((progress.clone(), asset.size));
+                self.message = "Downloading installer…".into();
+                self.start(ui.ctx(), move || {
+                    install::release(asset, tag, &progress).map(Job::Saved)
+                });
+            }
+        }
+        if let Some(ready) = &self.ready {
+            ui.label(
+                "Setup will close SubLoader. Leave Launch SubLoader checked to reopen after installation.",
+            );
+            if self.install_blocked {
+                ui.weak("Save edits and finish active tasks before installing.");
+            }
+            if ui
+                .add_enabled(!self.install_blocked, egui::Button::new("Install update…"))
+                .clicked()
+            {
+                let confirm=rfd::MessageDialog::new().set_title("Install SubLoader update?")
+                    .set_description("Start the unsigned Windows installer and close SubLoader? Save any previews you want to keep first. Follow Windows security prompts.")
+                    .set_buttons(rfd::MessageButtons::YesNo).show();
+                if confirm == rfd::MessageDialogResult::Yes {
+                    match ready.launch() {
+                        Ok(()) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
+                        Err(e) => {
+                            self.error = true;
+                            self.message = e;
+                            self.ready = None;
+                        }
+                    }
                 }
             }
         }

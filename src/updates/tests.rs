@@ -124,6 +124,7 @@ fn package(run: u64) -> builds::Build {
         run,
         sha: "a".repeat(40),
         number: 3,
+        artifact:Asset{id:1,name:"artifact".into(),size:100,digest:None},
     }
 }
 

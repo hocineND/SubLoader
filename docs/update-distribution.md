@@ -7,7 +7,7 @@ In **Settings → About**, choose a channel and select **Check for updates**. To
 | Channel | What the check looks for | How to get the files |
 | --- | --- | --- |
 | Stable (default) | The highest published, non-prerelease numeric `vMAJOR.MINOR.PATCH` above your installed version. | Choose a release download in the app. |
-| Development | Published development prereleases and successful Windows test packages from `dev`. | Download a published release in the app. For a test package, select **View test build on GitHub** and look under **Artifacts** while signed in. |
+| Development | Published development prereleases and successful Windows test packages from `dev`. | Choose **Download update**. Test packages use nightly.link without signing in. |
 
 ### Why a newer build may have the same version
 
@@ -16,13 +16,13 @@ Development builds compare the original GitHub Actions run ID and source commit.
 - **Test builds** are unsigned review artifacts. The app cross-checks the 20 most recent successful `dev` runs and up to 100 matching repository artifacts. It requires a completed SubLoader Windows CI push or manual run from the same repository and a matching, unexpired `SubLoader-Windows-x64` package. A commit alone, a failed job or an expired artifact cannot trigger the notice. If a source fails, the other source can still show results.
 - **Published releases** are checked among the latest 100 releases. A development prerelease uses `dev-<original run ID>-<40-character source SHA>`. Drafts, legacy SubHunter packages and releases missing a required asset are ignored. The installer must have a positive GitHub ID, a unique filename, a size between 1 byte and 128 MiB and a GitHub SHA-256 digest.
 
-### Download a published release
+### Download and install
 
-Older builds that require both executables cannot detect installer-only releases. Upgrade once manually using the reviewed installer from the project releases page.
+Older builds need a one-time manual installation of a reviewed build containing this updater. Then select **Download update**. Published installers come from GitHub. For public Windows test packages, the app requests the exact artifact ID from nightly.link. This service sees the request and may be rate limited. No account, token or subtitle data is sent. GitHub supplies the expected size and SHA-256 independently. The app verifies the ZIP, checks BUILD.txt against the selected commit and run, and extracts only the manifest-verified installer.
 
-Choose **Download installer** for the per-user setup program. Select a local NTFS folder. The client requests the asset by ID over HTTPS and accepts GitHub's direct response or a limited number of redirects to its release storage hosts. It stages the bytes in the selected folder, verifies their length and SHA-256, preserves the Windows Internet zone and creates a new, versioned filename. If that filename already exists, choose another folder. Cancellation may wait for the current network read.
+Setup is staged in a fresh updates folder beside settings with the Windows Internet zone preserved. Save work before choosing **Install update** and confirming. SubLoader rechecks the file and asks Windows to open Setup. It closes only after Windows accepts the launch. Complete the visible wizard and keep **Launch SubLoader** selected to reopen. If you cancel Setup, reopen the previous installation manually. Staged installers remain on disk.
 
-SubLoader never runs a downloaded file or replaces the running application. A checksum confirms the bytes match GitHub's metadata. It does not authenticate the publisher. The installer is unsigned. Respect Windows security warnings. Automatic installation remains blocked pending signature, rollback, architecture, unsaved work and failure-recovery review.
+Checksums verify integrity. The installer is unsigned. Respect Windows security warnings. The optional Windows CI smoke test downloads and verifies the previous public package without launching it. Inspect the step separately because a third-party outage does not block creation of a new test package.
 
 ## Prepare a Windows test build
 

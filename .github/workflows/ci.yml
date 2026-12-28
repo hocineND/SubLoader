@@ -40,6 +40,10 @@ jobs:
         run: python .github/scripts/windows_audit.py
       - run: cargo check --locked --all-targets
       - run: cargo test --locked
+      - name: Verify anonymous dev download without launching setup
+        if: env.PACKAGE == 'true' && github.ref == 'refs/heads/dev'
+        continue-on-error: true
+        run: cargo test --locked --bin subloader anonymous_dev_download -- --ignored --nocapture
       - name: Prepare Windows binaries for review
         if: env.PACKAGE == 'true'
         shell: pwsh

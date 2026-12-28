@@ -66,6 +66,8 @@ impl eframe::App for App {
         let ctx=&root.ctx().clone();
         self.updater.on_launch(ctx, self.prefs.check_updates_on_startup, self.prefs.update_channel);
         self.updater.poll(ctx);
+        self.updater.install_blocked=self.download_pending.is_some() || self.search_pending.is_some()
+            || self.translation.active() || !self.tools.can_load_downloads() || !self.dual.can_load_downloads();
         if ctx.input(|i|i.viewport().close_requested()) && !self.tools.has_unsaved_edits()
             && !self.translation.active() && self.updater.defer_exit()
         {

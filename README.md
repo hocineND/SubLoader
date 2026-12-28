@@ -95,7 +95,7 @@ Workers run with your user permissions. A separate process is not a security san
 - Existing SubHunter-RS preferences are migrated if the new settings file does not exist.
 - API keys are stored in Windows Credential Manager, not plaintext settings.
 - Extensions: `%APPDATA%/SubLoader/extensions/`.
-- Use **Settings → About → Check for updates**. Stable checks published versions. Development also finds Windows test builds on `dev` and links to the matching GitHub Actions run. **Check GitHub at startup** is optional and off by default. Published downloads are checked for size and SHA-256. Installation is manual. See [update distribution](docs/update-distribution.md).
+- Use **Settings → About → Check for updates**. Stable checks published versions. Development also finds Windows test builds on `dev` and offers anonymous downloads via nightly.link. **Check GitHub at startup** is optional and off by default. Choose **Download update**, then **Install update** to confirm and open Windows Setup. SubLoader verifies size and SHA-256 before launch. See [update distribution](docs/update-distribution.md).
 
 ## Limits and compatibility
 

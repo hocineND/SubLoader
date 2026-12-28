@@ -26,7 +26,9 @@ Checksums verify integrity. The installer is unsigned. Respect Windows security 
 
 ## Prepare a Windows test build
 
-Use **Actions → Windows build → Run workflow**, select `dev` and enable the executable option. Alternatively, finish the batch on `dev` with `[test-exe]` in the push's head commit message. Unmarked development pushes skip the Windows job. These builds do not publish a release or qualify for promotion.
+Use **Actions → Windows build → Run workflow**, select `dev` and enable the executable option. Alternatively, finish the batch on `dev` with `[test-exe]` in the push's head commit message. Unmarked pushes run Windows compilation checks and Rust tests only. A routine push cannot cancel an installer run. These builds do not publish a release or qualify for promotion.
+
+Pull requests targeting `main` and manual checks also run the release policy tests and dependency audit. A scheduled run every Monday at 05:17 UTC runs only the policy tests and dependency audit on the default branch once this workflow reaches `main`. Every requested package runs the installer replacement and uninstall checks. On `dev`, a separate nonblocking smoke test checks anonymous download of an existing package.
 
 Older SubLoader versions check only Releases. To start using test build discovery, obtain the first updated build manually from [Windows build](https://github.com/hocineND/SubLoader/actions/workflows/ci.yml?query=branch%3Adev). Check the commit in About against the run. Follow the project security review and respect Windows warnings.
 
@@ -34,7 +36,7 @@ Older SubLoader versions check only Releases. To start using test build discover
 
 Publication remains on hold while the [security review](security-review.md) and [Windows acceptance tests](windows-acceptance.md) are open. This procedure never grants clearance by itself.
 
-1. Merge the reviewed source into `main`. The [Windows CI workflow](../.github/workflows/ci.yml) checks dependencies, builds and tests. Pushes to main produce the review package. A manual main run with the executable option enabled also qualifies. CI on a feature branch or a pull request cannot publish.
+1. Merge the reviewed source into `main`. The [Windows CI workflow](../.github/workflows/ci.yml) checks dependencies, builds and tests. Request the review package with a manual main run with the executable option enabled or a main push marked `[test-exe]`. CI on a feature branch or a pull request cannot publish.
 2. Download `SubLoader-Windows-x64` from that successful main run. The review package contains `SubLoader-Setup-x64.exe`, `Cargo.lock`, `BUILD.txt` and `SHA256SUMS.txt`. Verify all three listed hashes, the x64 build identity, source commit, run, installer lifecycle and Defender results. Preserve the original manifest bytes. Compute the hash of the manifest itself with `Get-FileHash SHA256SUMS.txt -Algorithm SHA256`.
 3. After independent approval, merge the release notes at `docs/release-<tag>.md` and the review record at `docs/release-clearance-<tag>.md` into main. Include the evidence and these four lines exactly once, replacing the placeholders. Use lowercase hexadecimal hashes.
 

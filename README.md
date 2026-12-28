@@ -116,7 +116,7 @@ cargo run
 cargo build --release
 ```
 
-The optimized executable is `target/release/subloader.exe`. [Windows CI](.github/workflows/ci.yml) runs checks and prepares review artifacts. The [release workflow](.github/workflows/release.yml) publishes the approved files from a successful main run after a matching tag is created. The [distribution checklist](docs/update-distribution.md) explains the required review record. To build the installer locally, install [Inno Setup 6](https://jrsoftware.org/isinfo.php), run `cargo build --release`, then run `./installer/build.ps1` in PowerShell. Installer output is placed in `dist/`.
+The optimized executable is `target/release/subloader.exe`. [Windows CI](.github/workflows/ci.yml) checks ordinary pushes and runs Rust tests. Pull requests to main add policy and dependency checks. Request an installer with the manual executable option or `[test-exe]` in the head commit message. The [release workflow](.github/workflows/release.yml) publishes the approved files from a successful main run after a matching tag is created. The [distribution checklist](docs/update-distribution.md) explains the required review record. To build the installer locally, install [Inno Setup 6](https://jrsoftware.org/isinfo.php), run `cargo build --release`, then run `./installer/build.ps1` in PowerShell. Installer output is placed in `dist/`.
 
 See the [Windows acceptance checklist](docs/windows-acceptance.md) and [v1.0.0 release notes](docs/release-v1.0.0.md).
 

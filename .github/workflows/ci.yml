@@ -4,6 +4,8 @@ on:
     branches: [main, dev, 'refactor/**', 'feature/**']
   pull_request:
     branches: [main]
+  schedule:
+    - cron: '17 5 * * 1'
   workflow_dispatch:
     inputs:
       executable:
@@ -14,18 +16,22 @@ permissions:
   contents: read
 jobs:
   build:
-    # Batch development changes. Only request a Windows package after coding is complete.
-    if: github.event_name != 'push' || github.ref != 'refs/heads/dev' || contains(github.event.head_commit.message, '[test-exe]')
+    # Routine pushes must never cancel an explicitly requested package.
     concurrency:
-      group: windows-${{ github.workflow }}-${{ github.ref }}
+      group: >-
+        windows-${{ github.workflow }}-${{ github.ref }}-${{
+        (github.event_name == 'workflow_dispatch' && inputs.executable ||
+        github.event_name == 'push' && contains(github.event.head_commit.message, '[test-exe]'))
+        && 'package' || github.event_name }}
       cancel-in-progress: true
     runs-on: windows-latest
     env:
+      AUDIT: >-
+        ${{ github.event_name != 'push' ||
+        contains(github.event.head_commit.message, '[test-exe]') }}
       PACKAGE: >-
         ${{ (github.event_name == 'workflow_dispatch' && inputs.executable) ||
-        (github.event_name == 'push' && (github.ref == 'refs/heads/main' ||
-        github.ref == 'refs/heads/feature/v0.9.0-extensions' ||
-        contains(github.event.head_commit.message, '[test-exe]'))) }}
+        (github.event_name == 'push' && contains(github.event.head_commit.message, '[test-exe]')) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,13 +39,21 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Test release and audit policies
+        if: env.AUDIT == 'true'
         run: python -m unittest discover -s .github/scripts -p "test_*.py"
       - run: cargo generate-lockfile
-      - run: cargo install cargo-audit --locked
+      - name: Install cargo-audit
+        if: env.AUDIT == 'true'
+        run: cargo install cargo-audit --locked
       - name: Audit the locked Windows dependency graph
+        if: env.AUDIT == 'true'
         run: python .github/scripts/windows_audit.py
-      - run: cargo check --locked --all-targets
-      - run: cargo test --locked
+      - name: Check Windows targets
+        if: github.event_name != 'schedule'
+        run: cargo check --locked --all-targets
+      - name: Run Rust tests
+        if: github.event_name != 'schedule'
+        run: cargo test --locked --all-targets
       - name: Verify anonymous dev download without launching setup
         if: env.PACKAGE == 'true' && github.ref == 'refs/heads/dev'
         continue-on-error: true
@@ -53,7 +67,7 @@ jobs:
           ./installer/build.ps1
           python .github/scripts/distribution.py package
       - name: Check Windows install, replacement and uninstall
-        if: env.PACKAGE == 'true' && github.ref == 'refs/heads/dev'
+        if: env.PACKAGE == 'true'
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: python .github/scripts/windows_setup_check.py

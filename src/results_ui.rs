@@ -51,6 +51,7 @@ fn season_label(season: u32) -> String {
 pub(crate) struct ResultsView {
     entries: Vec<Entry>,
     checked: Vec<usize>,
+    footer_height: f32,
     rows: Vec<Row>,
     expanded: HashMap<Node, bool>,
     filter: String,
@@ -155,14 +156,20 @@ impl ResultsView {
         let mut season = self.selected_season;
         if let Some(only) = self.sole_season() {
             season = Some(only);
-            ui.weak(season_label(only));
-        } else {
+        }
+        {
             let label = season.map(season_label).unwrap_or_else(|| "All seasons".into());
             let picker = egui::ComboBox::from_id_salt("result_season")
                 .selected_text(label.as_str())
                 .width(118.0)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut season, None, format!("All seasons · {}", self.entries.len()));
+                    if self.sole_season().is_none() {
+                        ui.selectable_value(
+                            &mut season,
+                            None,
+                            format!("All seasons · {}", self.entries.len()),
+                        );
+                    }
                     for (&s, summary) in &self.seasons {
                         ui.selectable_value(
                             &mut season,
@@ -180,10 +187,8 @@ impl ResultsView {
         let mut group = self.selected_group.clone();
         if summary.groups.len() == 1 {
             group = summary.groups.keys().next().cloned();
-            if let Some(g) = &group {
-                ui.weak(g.label());
-            }
-        } else {
+        }
+        {
             let label = group
                 .as_ref()
                 .map(Group::label)
@@ -192,7 +197,9 @@ impl ResultsView {
                 .selected_text(label.as_str())
                 .width(124.0)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut group, None, format!("All episodes · {}", summary.count));
+                    if summary.groups.len() > 1 {
+                        ui.selectable_value(&mut group, None, format!("All episodes · {}", summary.count));
+                    }
                     for (g, n) in &summary.groups {
                         ui.selectable_value(&mut group, Some(g.clone()), format!("{} · {n}", g.label()));
                     }
@@ -340,58 +347,96 @@ impl ResultsView {
             self.dirty = false;
         }
         let mut selected = None;
+        let mut footer_rect = ui.available_rect_before_wrap();
+        footer_rect.min.y = (footer_rect.max.y - self.footer_height.max(crate::theme::height(ui) + 18.))
+            .max(footer_rect.min.y);
+        let mut footer = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("actions")
+                .max_rect(footer_rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        let bar = egui::Frame::new()
+            .fill(ui.visuals().panel_fill)
+            .stroke(egui::Stroke::new(
+                1.,
+                ui.visuals().widgets.noninteractive.bg_stroke.color,
+            ))
+            .corner_radius(10)
+            .inner_margin(8);
         let saved = |i: usize| downloads.files(&self.entries[i].id);
         let busy = !downloads.pending.is_empty();
-        if !self.checked.is_empty() {
-            ui.horizontal_wrapped(|ui| {
-                ui.strong(format!("{} selected",self.checked.len()));
-                for &i in self.checked.iter().take(2){
-                    language_ui::badge(ui,&subs[i].language,26.);
-                }
-                let missing:Vec<_> = self.checked.iter().copied().filter(|&i|saved(i).is_none()).collect();
-                let ready = !busy && missing.iter().all(|&i|download_ready(&subs[i]));
-                if !missing.is_empty() && ui.add_enabled(ready,egui::Button::new(format!("Save ({})",missing.len()))).clicked(){
-                    selected=Some(Selection::Save(missing));
-                }
-                match self.checked.as_slice(){
-                    &[i] if saved(i).is_some()=>{
-                        if ui.button("Preview").clicked(){selected=Some(Selection::Preview(i));}
-                        let srt=matches!(saved(i),Some([p]) if p.extension().is_some_and(|x|x.eq_ignore_ascii_case("srt")));
-                        if srt && matches!(subs[i].language.as_str(),"DE"|"EN") && ui.button("Translate").clicked(){
-                            selected=Some(Selection::Translate(i));
+        let selection = !self.checked.is_empty();
+        let offer = self
+            .suggested
+            .filter(|[a, b]| saved(*a).is_none() && saved(*b).is_none());
+        let mut reserve = 0.;
+        if selection || offer.is_some() {
+            let response = bar.show(&mut footer, |ui| {
+                ui.set_width(ui.available_width());
+                if !self.checked.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add_sized([82.,crate::theme::height(ui)],egui::Label::new(egui::RichText::new(format!("{} selected",self.checked.len())).strong()));
+                        for &i in self.checked.iter().take(2){
+                            language_ui::badge(ui,&subs[i].language,26.);
                         }
-                    }
-                    &[a,b]=>{
-                        let valid=crate::downloads::compatible(&subs[a],&subs[b]);
-                        if crate::icons::primary(ui,crate::icons::Icon::Merge,"Dual subtitles",valid&&ready,0.).on_disabled_hover_text("Choose two languages for the same movie or episode.").clicked(){selected=Some(Selection::Dual([a,b]));}
-                    }
-                    _=>{}
-                }
-                if ui.button("Clear").clicked(){self.checked.clear();}
-            });
-        } else if let Some([a, b]) = self.suggested {
-            if saved(a).is_none() && saved(b).is_none() {
-                ui.horizontal_wrapped(|ui| {
-                    language_ui::badge(ui, &subs[a].language, 28.);
-                    language_ui::badge(ui, &subs[b].language, 28.);
-                    if crate::icons::primary(
-                        ui,
-                        crate::icons::Icon::ArrowDownload,
-                        "Save both",
-                        download_ready(&subs[a]) && download_ready(&subs[b]),
-                        0.,
-                    )
-                    .on_hover_text(format!("{}\n{}", name(&subs[a]), name(&subs[b])))
-                    .clicked()
+                        let narrow=ui.max_rect().width()<490.;
+                        if narrow {ui.add_space((ui.available_size_before_wrap().x-65.).max(0.));}
+                        if ui.button("Clear").clicked(){self.checked.clear();return;}
+                        if narrow {ui.add_space(ui.available_size_before_wrap().x.max(0.));}
+                        let missing:Vec<_> = self.checked.iter().copied().filter(|&i|saved(i).is_none()).collect();
+                        let ready = !busy && missing.iter().all(|&i|download_ready(&subs[i]));
+                        if !missing.is_empty() && ui.add_enabled(ready,egui::Button::new(format!("Save ({})",missing.len()))).clicked(){
+                            selected=Some(Selection::Save(missing));
+                        }
+                        match self.checked.as_slice(){
+                            &[i] if saved(i).is_some()=>{
+                                if ui.button("Preview").clicked(){selected=Some(Selection::Preview(i));}
+                                let srt=matches!(saved(i),Some([p]) if p.extension().is_some_and(|x|x.eq_ignore_ascii_case("srt")));
+                                if srt && matches!(subs[i].language.as_str(),"DE"|"EN") && ui.button("Translate").clicked(){
+                                    selected=Some(Selection::Translate(i));
+                                }
+                            }
+                            &[a,b]=>{
+                                let valid=crate::downloads::compatible(&subs[a],&subs[b]);
+                                if crate::icons::primary(ui,crate::icons::Icon::Merge,"Dual subtitles",valid&&ready,0.).on_disabled_hover_text("Choose two languages for the same movie or episode.").clicked(){selected=Some(Selection::Dual([a,b]));}
+                            }
+                            _=>{}
+                        }
+
+                    });
+                } else if let Some([a, b]) = offer {
                     {
-                        selected = Some(Selection::Save(vec![a, b]));
+                        ui.horizontal_wrapped(|ui| {
+                            language_ui::badge(ui, &subs[a].language, 28.);
+                            language_ui::badge(ui, &subs[b].language, 28.);
+                            if crate::icons::primary(
+                                ui,
+                                crate::icons::Icon::ArrowDownload,
+                                "Save both",
+                                download_ready(&subs[a]) && download_ready(&subs[b]),
+                                0.,
+                            )
+                            .on_hover_text(format!("{}\n{}", name(&subs[a]), name(&subs[b])))
+                            .clicked()
+                            {
+                                selected = Some(Selection::Save(vec![a, b]));
+                            }
+                            ui.add(
+                                egui::Label::new(egui::RichText::new("Release match · Timing unchecked").weak())
+                                    .extend(),
+                            );
+                        });
                     }
-                    ui.add(
-                        egui::Label::new(egui::RichText::new("Release match · Timing unchecked").weak())
-                            .extend(),
-                    );
-                });
+                }
+
+            });
+            let measured = response.response.rect.height();
+            if (self.footer_height - measured).abs() > 0.5 {
+                self.footer_height = measured;
+                ui.ctx().request_discard("Anchor result actions after wrapping");
             }
+            reserve = measured + 8.;
         }
         if self.visible == subs.len() {
             ui.label(if self.visible == 1 {
@@ -407,15 +452,17 @@ impl ResultsView {
             return selected;
         }
         let row_height = if crate::theme::height(ui) >= 44.0 {
-            56.0
+            64.0
         } else if compact {
             40.0
         } else {
-            48.0
+            60.0
         };
         let mut toggle = None;
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt("unified_results")
+            .min_scrolled_height(20.)
+            .max_height((ui.available_height() - reserve).max(20.))
             .auto_shrink([false, false]);
         if std::mem::take(&mut self.reset_scroll) {
             scroll = scroll.vertical_scroll_offset(0.0);
@@ -441,6 +488,17 @@ impl ResultsView {
                                 let sub = &subs[*i];
                                 ui.add_space(*depth as f32 * 12.0);
                                 let mut checked = self.checked.contains(i);
+                                if checked {
+                                    let rect = egui::Rect::from_min_size(
+                                        ui.cursor().min,
+                                        egui::vec2(ui.available_width(), row_height),
+                                    );
+                                    ui.painter().rect_filled(
+                                        rect,
+                                        6,
+                                        crate::theme::accent(ui.visuals().dark_mode).gamma_multiply(0.10),
+                                    );
+                                }
                                 let check = ui.checkbox(&mut checked, "");
                                 crate::icons::named(
                                     ui,
@@ -454,7 +512,7 @@ impl ResultsView {
                                         self.checked.retain(|v| v != i);
                                     }
                                 }
-                                let side = if compact { 28. } else { 32. };
+                                let side = if compact { 26. } else { 30. };
                                 let wide = ui.available_width() >= 520.0;
                                 let action_width = if wide {
                                     106.0
@@ -472,6 +530,9 @@ impl ResultsView {
                                     _ => "Local",
                                 };
                                 let mut meta = format!("{media} · {}", provider(sub));
+                                if saved(*i).is_some() {
+                                    meta.push_str(" · Saved");
+                                }
                                 let language = language_name(&sub.language);
                                 if let Some((s, e)) = result_tree::conflict(sub) {
                                     meta.push_str(&format!(
@@ -484,6 +545,7 @@ impl ResultsView {
                                     egui::Layout::top_down(egui::Align::Min),
                                     |ui| {
                                         ui.set_width(text_width);
+                                        ui.add_space((row_height - 32.) * 0.5);
                                         ui.spacing_mut().item_spacing.y = 0.0;
                                         ui.add(egui::Label::new(name(sub)).truncate().selectable(true))
                                             .on_hover_text(&hint);

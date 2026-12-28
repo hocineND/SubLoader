@@ -311,7 +311,14 @@ fn more_episodes(app: &mut App, ui: &mut egui::Ui) -> Option<(String, String)> {
             target = Some((String::new(), String::new()));
         }
     }
-    let more = ui.link("Find another episode");
+    let more = icons::action(
+        ui,
+        Icon::Search,
+        None,
+        "Find another episode",
+        theme::height(ui),
+        true,
+    );
     let popup = egui::Popup::menu(&more)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
@@ -360,12 +367,22 @@ fn result_controls(app: &mut App, ui: &mut egui::Ui, available: bool) {
     }
     let mut target = None;
     let mut editing = false;
-    ui.horizontal_wrapped(|ui| {
-        if app.result_media == Media::Series && available {
+    if app.result_media == Media::Series && available {
+        ui.horizontal_wrapped(|ui| {
             app.results_view.episode_filters(ui);
             target = more_episodes(app, ui);
-        }
+        });
+    }
+    let width = ui.available_width();
+    ui.horizontal_wrapped(|ui| {
         let codes = language_codes(&app.result_language);
+        if codes.len() > 1
+            && ui
+                .add(egui::Button::new("All").selected(app.result_language_filter.is_empty()))
+                .clicked()
+        {
+            app.result_language_filter.clear();
+        }
         for &code in &codes {
             let count = app.results.iter().filter(|s| s.language == code).count();
             let active = app.result_language_filter == code;
@@ -378,10 +395,20 @@ fn result_controls(app: &mut App, ui: &mut egui::Ui, available: bool) {
         }
         app.results_view.source_filter(ui);
         if !app.results.is_empty() {
-            let filter = ui.add(
+            let remaining = ui.available_size_before_wrap().x;
+            let w = if remaining < 150. {
+                width
+            } else {
+                remaining.min(420.)
+            };
+            let h = theme::height(ui);
+            let filter = ui.add_sized(
+                [w, h],
                 egui::TextEdit::singleline(&mut app.result_filter)
+                    .vertical_align(egui::Align::Center)
+                    .min_size(egui::vec2(w, h))
                     .hint_text("Filter releases…")
-                    .desired_width(155.),
+                    .desired_width(w),
             );
             icons::named(ui, &filter, "Filter subtitle releases");
         }
@@ -491,6 +518,17 @@ fn discover(app: &mut App, ui: &mut egui::Ui, choices: &[Provider]) {
 
 pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
     app.downloads.modal(ui);
+    if app.searched {
+        let base = theme::height(ui);
+        ui.spacing_mut().interact_size.y = if base >= 44. {
+            48.
+        } else if base <= 30. {
+            30.
+        } else {
+            40.
+        };
+        ui.spacing_mut().item_spacing = egui::vec2(8., 8.);
+    }
     let subdl = app.prefs.online && !app.key.trim().is_empty();
     let os = app.prefs.online && !app.os_key.trim().is_empty();
     let choices = sources(subdl, os, app.index.is_some());
@@ -514,7 +552,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
     let height = if app.results.is_empty() {
         ui.available_height()
     } else {
-        (ui.available_height() - 136.).max(106.)
+        (ui.available_height() - 208.).max(98.)
     };
     egui::ScrollArea::vertical()
         .id_salt(("search_controls", app.searched))

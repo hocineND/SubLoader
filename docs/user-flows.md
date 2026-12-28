@@ -29,7 +29,7 @@ flowchart TD
 - **Subtitle languages** — open the square badges to choose languages by name. The badges use two-letter ISO 639-1 codes such as **DE** for German and **AR** for Arabic. A **+2** means two more languages are selected. Keep at least one selected and choose **Done**.
 - **Filter by language** — when several languages are selected, choose a badge with a result count to show that language. Choose it again to see all languages. Hover over a badge to read the name.
 - **Same title, different years** — filter the gallery by year and check the media type. Click the artwork or caption once to load subtitles. The back arrow restores the gallery, year and view. **Search by text** skips the gallery for this query.
-- **Missing episode** — only seasons and episodes found in the returned rows appear. Providers may limit results. For a TV series, choose **Find another episode**, enter a season and optionally an episode, then choose **Find subtitles**. Clear the request with × to search the whole series again.
+- **Missing episode** — only seasons and episodes found in the returned rows appear. Providers may limit results. For a TV series, choose the magnifying glass beside the season and episode menus (**Find another episode**), enter a season and optionally an episode, then choose **Find subtitles**. Clear the request with × to search the whole series again.
 - **Offline search** — an index supplies matches. Saving one also requires its matching archive. For a direct search, choose **TV series** to get the episode controls.
 
 With catalog metadata, a movie saves under `Title (Year)/`. Episode 3 of season 2 saves under `Title (Year)/Season 02/S02E03/`. Without a known year the year is omitted. When a listing conflicts with the filename, review the episode before accepting a destination.
@@ -38,7 +38,7 @@ With catalog metadata, a movie saves under `Title (Year)/`. Episode 3 of season 
 
 Use the square language badge beside **Save** to check the language. A successful download changes **Save** to **Preview**. Preview shows up to 400 lines, 512 characters per line, with a file picker for packs. A ZIP saved without extraction shows its path. Missing files bring back **Save**. **Retry** repeats a failed download.
 
-Check rows to reveal actions. Selection survives filtering within one search. **Save** skips existing downloads and saves the rest in sequence. **Clear** deselects rows. Select one saved German or English SRT to send it to **Translate**. Translation still requires explicit approval.
+Check rows to reveal actions at the bottom of the results. Choose **All** beside the language badges to remove the language filter. Selection survives filtering within one search. **Save** skips existing downloads and saves the rest in sequence. **Clear** deselects rows. Select one saved German or English SRT to send it to **Translate**. Translation still requires explicit approval.
 
 SubLoader remembers up to 500 downloads locally in `downloads.json` beside settings. **Settings → Downloads → Clear history** forgets paths without deleting files. Older downloads made before tracking was added are not indexed.
 

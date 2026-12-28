@@ -3,7 +3,8 @@
 (() => {
   if (globalThis.__subloaderListener) return;
   const popup = chrome.runtime.getURL("popup.html");
-  const commands = new Set(["apply", "auto-inspect", "toggle", "swap", "timing", "remove"]);
+  const commands = new Set(["apply", "auto-inspect", "toggle", "swap", "timing", "remove",
+    "settings", "adjust", "prev", "next", "replay", "loop"]);
   const receive = (msg, sender, reply) => {
     if (sender.id !== chrome.runtime.id || sender.url?.split(/[?#]/)[0] !== popup) return;
     if (msg?.kind === "subloader:scan" && typeof msg.id === "string") {

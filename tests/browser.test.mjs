@@ -1,3 +1,9 @@
+// Keep the full extension suite under the existing Windows CI entry point.
+import "./browser-formats.test.mjs";
+import "./browser-library.test.mjs";
+import "./browser-overlay.test.mjs";
+import "./browser-playback.test.mjs";
+import "./browser-edge.test.mjs";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
@@ -188,7 +194,12 @@ test("popup asks only on click, sends captions to one selected document and supp
       request: async spec => { requests.push(spec); return granted = allow; },
       remove: async spec => { requests.push(spec); granted=false; return true; }
     },
-    scripting:{executeScript: async ({target,func,args}) => {
+    scripting:{executeScript: async ({target,func,args,files}) => {
+      if (files) {
+        assert.deepEqual(target,{tabId:8,documentIds:["two"]});
+        assert.deepEqual(files,["preferences.js","overlay.js","playback.js"]);
+        return [];
+      }
       injections.push({target,args});
       const targets = target.allFrames ? docs :
         target.documentIds ? docs.filter(d=>target.documentIds.includes(d.documentId)) : [docs[0]];
@@ -225,7 +236,7 @@ test("popup asks only on click, sends captions to one selected document and supp
   assert.ok(injections.some(r=>r.target.allFrames));
   for (const {target,args} of injections) {
     if (target.allFrames) assert.deepEqual(args,["discover"]);
-    if (args[0]==="apply" || args[0]==="timing") {
+    if (args[0]==="apply" || args[0]==="timing" || args[0]==="adjust") {
       assert.deepEqual(target,{tabId:8,documentIds:["two"]});
     }
   }
@@ -268,7 +279,8 @@ test("right-click reaches the actual nested site after a redirect without scanni
       contains:async spec=>grants.has(spec.origins[0]),
       request:async spec=>{requested.push(spec);grants.add(spec.origins[0]);return true;}
     },
-    scripting:{executeScript:async ({target,func,args})=>{
+    scripting:{executeScript:async ({target,func,args,files})=>{
+      if (files) { calls.push({target,args:["ui"]}); return []; }
       calls.push({target,args});
       const eligible = frames.filter(f=>!f.id || grants.has(f.ctx.location.origin+"/*"));
       const list = target.allFrames ? eligible : target.frameIds ?
@@ -756,4 +768,55 @@ test("an existing tab with no listener can still detect and target one document"
     ["apply",{tabId:28,documentIds:["film"]}]
   ]);
   assert.equal(movie.track.cues.length,2);
+});
+
+test("linked tracks remain local until Add, and popup saves style without retaining files or page data", async t=>{
+  const controls = popupElements(t,false);
+  const {initControls} = await import("../browser/controls.mjs");
+  const metadata = [], saved = {};
+  const root = {
+    name:"SubLoader",queryPermission:async()=>"granted",
+    async *values() {
+      for (const [file,lang] of [["Overnight.S01E01.de.srt","de"],["Overnight.S01E01.ar.srt","ar"],["Overnight.S01E02.ar.srt","ar"]]) {
+        yield {kind:"file",name:file,async getFile() {
+          metadata.push(file);
+          const data = readFileSync(new URL("../docs/samples/morning."+lang+".srt",import.meta.url));
+          return {name:file,size:data.length,arrayBuffer:async()=>data};
+        }};
+      }
+    }
+  };
+  const entry = {id:"folder",handle:root};
+  const db = {close(){},transaction(){
+    const tx={objectStore:()=>({getAll:()=>({result:[entry]}),get:()=>({result:entry})})};
+    queueMicrotask(()=>tx.oncomplete());
+    return tx;
+  }};
+  const original=globalThis.indexedDB;
+  globalThis.indexedDB={open(){const req={result:db};queueMicrotask(()=>req.onsuccess());return req}};
+  t.after(()=>{if(original===undefined)delete globalThis.indexedDB;else globalThis.indexedDB=original});
+  globalThis.chrome={storage:{local:{get:async()=>saved,set:async values=>Object.assign(saved,values)}}};
+  const tools=initControls({stopPolling(){},ready(){},run:(cmd,value)=>tools.save(value)});
+  await tools.configured;
+  tools.update(null,0);
+  tools.discover({title:"Overnight - Streaming",url:"https://site.test/watch/tv/224377/1/1?ticket=private"});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(controls.suggest0.options.length,3,controls.matchStatus.textContent);
+  for (const [select,lang] of [[controls.suggest0,"DE"],[controls.suggest1,"AR"]]) {
+    select.selectedIndex = select.options.findIndex(o=>o.text.startsWith(lang));
+    assert.ok(select.selectedIndex>0);
+    select.onchange();
+  }
+  assert.deepEqual(metadata,[]);
+  const tracks=await tools.tracks();
+  assert.deepEqual(tracks.map(track=>track.cues),[sample("de"),sample("ar")]);
+  assert.equal(metadata.length,2);
+  controls.size1.value=35;
+  controls.color1.value="#abcdef";
+  await controls.saveStyle.onclick();
+  assert.equal(saved.playbackPrefs.size1,35);
+  assert.equal(saved.playbackPrefs.color1,"#abcdef");
+  assert.doesNotMatch(JSON.stringify(saved),/Overnight|private|site.test|Morgen/);
+  tools.clearFiles();
+  assert.ok(!tools.has(0) && !tools.has(1));
 });

@@ -1,4 +1,4 @@
-import {maxBytes,parse} from "./captions.mjs";
+import {initControls} from "./controls.mjs";
 import {call,changeAccess,inspectPage,inspectSite,readSelection} from "./frames.mjs";
 
 import {changeAllSites,hasAllSites} from "./automatic-access.mjs";
@@ -14,24 +14,14 @@ function status(text, error = false) {
   el("status").classList.toggle("error",error);
   el("status").textContent = text;
 }
-async function fileCues(file) {
-  if (file.size > maxBytes) throw Error("Choose a file up to 4 MiB.");
-  const data = await file.arrayBuffer();
-  let text;
-  try { text = new TextDecoder("utf-8",{fatal:true}).decode(data); }
-  catch { throw Error("Use SubLoader → Tools → Encoding to convert this file to UTF-8."); }
-  return parse(text);
-}
 function ready() {
-  el("apply").disabled = !el("first").files.length || !selected || selected.index < 0;
+  el("apply").disabled = !tools.has(0) || !selected || selected.index < 0;
 }
-function clearFiles() {
-  el("first").value = el("second").value = "";
-}
+function clearFiles() { tools.clearFiles(); }
 function selectVideo() {
   selected = choices[el("video").selectedIndex];
   const info = selected?.doc.info;
-  const ownSession = !selected?.doc.auto || selected.index === info.active;
+  const ownSession = selected && selected.index === info.active;
   const count = ownSession ? info?.count || 0 : 0;
   el("recipient").hidden = !selected?.doc.auto;
   el("recipient").textContent = selected?.doc.auto ? "Captions go to " + selected.doc.origin : "";
@@ -41,9 +31,7 @@ function selectVideo() {
   el("active").textContent = count === 2 ? "Two tracks" : "One track";
   el("swap").hidden = count !== 2;
   el("toggle").textContent = info?.hidden ? "Show" : "Hide";
-  const delay = info?.delay || 0;
-  el("reset").dataset.delay = delay;
-  el("reset").textContent = (delay > 0 ? "+" : "") + delay + " ms";
+  tools.update(info,count);
   el("apply").textContent = count ? "Replace subtitles" : "Add subtitles";
   ready();
 }
@@ -119,7 +107,7 @@ async function detect(token,attach) {
     status(e.message,true);
     return;
   }
-  if (token !== generation || el("first").files.length || el("second").files.length) return;
+  if (token !== generation || tools.has(0) || tools.has(1)) return;
   renderAutomatic(docs);
   status(selected ? (choices.length === 1 ? "Video detected" : choices.length+" videos found · Check the selected player")
     : "Waiting for a video… Start playback in this tab.");
@@ -148,6 +136,7 @@ async function scan(preferred) {
   }
   const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
   if (!tab?.id) throw Error("No active tab.");
+  tools.discover(tab);
   if (automatic && !selection) {
     autoTab = tab.id;
     status("Finding videos…");
@@ -187,7 +176,7 @@ async function scan(preferred) {
     "No visible video in this frame. Start playback or select it directly.");
 }
 
-async function run(command) {
+async function run(command,value) {
   stopPolling();
   el("automatic").disabled = el("controls").disabled = el("sites").disabled = el("refresh").disabled = el("unpick").disabled = true;
   try {
@@ -236,15 +225,32 @@ async function run(command) {
     const send = (name,options) => doc.auto ? playerCommand(choice,name,options) : call(doc,name,options);
     let message;
     if (command === "apply") {
-      const sources = await Promise.all([el("first").files[0],el("second").files[0]].filter(Boolean).map(fileCues));
-      message = (await send("apply",{index,sources,delay:0})).message;
+      const imports = await tools.tracks();
+      const sources = imports.map(item=>item.cues);
+      // Load UI code only into the selected document. A restricted frame
+      // can still accept native captions through its existing listener.
+      try {
+        await chrome.scripting.executeScript({
+          target:{tabId:doc.tabId,documentIds:[doc.documentId]},
+          files:["preferences.js","overlay.js","playback.js"],injectImmediately:true
+        });
+      } catch { /* The player falls back to native TextTrack rendering. */ }
+      const result = await send("apply",{index,sources,delay:0,settings:tools.settings()});
+      message = result.message+" "+imports.map(f=>f.format+" · "+f.encoding).join(" / ");
       clearFiles();
+      tools.pane("play");
+    } else if (command === "settings") {
+      const settings = {...tools.settings(),...value};
+      if (tools.active()) await send("settings",{value});
+      await tools.save(settings);
+      message = "Settings saved on this device.";
+      if (!tools.active()) { selectVideo(); status(message); return; }
     } else if (["earlier","later","reset"].includes(command)) {
-      const previous = doc.info.delay;
-      const delay = command === "reset" ? 0 : previous + (command === "earlier" ? -250 : 250);
-      message = (await send("timing",{delay})).message;
+      const [op,args] = tools.adjustments(command);
+      message = (await send(op,args)).message;
     } else {
       message = (await send(command)).message;
+      if (command==="remove") tools.pane("tracks");
     }
     doc.info = await send(doc.auto ? "auto-inspect" : "inspect");
     const docs = [...new Set(choices.map(c => c.doc))];
@@ -266,9 +272,10 @@ async function run(command) {
 }
 for (const button of document.querySelectorAll("button")) button.onclick = () => run(button.id);
 el("perSite").onclick = () => { rememberMode(true); return run("refresh"); };
-el("first").onclick = el("second").onclick = el("video").onpointerdown = stopPolling;
-el("first").onchange = el("second").onchange = () => { stopPolling(); ready(); };
+el("video").onpointerdown = stopPolling;
 el("site").onchange = () => run("site");
 el("video").onchange = () => { stopPolling(); clearFiles(); selectVideo(); };
 globalThis.addEventListener?.("pagehide",stopPolling);
+const tools = initControls({stopPolling,run,ready});
+await tools.configured;
 run("refresh");

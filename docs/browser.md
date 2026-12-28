@@ -2,7 +2,7 @@
 
 Use this optional extension to play local subtitles on an HTML video. It runs independently of the desktop app. Only add captions on a page you trust. **The page can read the entire caption track**, even when hidden. The extension sends no network requests and passes no file paths to the page.
 
-## Install from dev
+## Install SubLoader Browser 2.0 from dev
 
 1. Choose **Extensions → Save browser extension ZIP…** in SubLoader. Extract it to a permanent folder. With a source checkout, use the [browser folder](../browser) directly.
 2. Open `edge://extensions` or `chrome://extensions`. Enable **Developer mode**, choose **Load unpacked** and select the folder containing manifest.json.
@@ -12,7 +12,7 @@ Keep the folder in place. To update, replace the extracted files with the new ve
 
 ## Automatic detection
 
-In version 1.3.0, choose **Allow all sites** and confirm once in Edge or Chrome. This gives SubLoader permission to read and change data on all HTTP and HTTPS sites until revoked. If the browser closes the popup during confirmation, reopen it. The browser remembers the grant.
+Choose **Allow all sites** and confirm once in Edge or Chrome. This gives SubLoader permission to read and change data on all HTTP and HTTPS sites until revoked. If the browser closes the popup during confirmation, reopen it. The browser remembers the grant.
 
 Open SubLoader on a video page. The popup looks for videos in the active tab, including nested players and players that redirect to another site. It keeps looking while you wait for playback. It prefers an existing subtitle session, then fullscreen and playing videos. If several players appear, check the selected site before you choose a file.
 
@@ -35,20 +35,45 @@ In per-site mode the toolbar checks the page, its readable frames and the actual
 
 The shortcut keeps a tab-specific selection containing the top document ID, frame ID and player origin. It stores no media URL or file path and requires no browsing-history permission. Opaque sandboxed frames and third-party players without a standard HTTPS origin may be unavailable.
 
+## Use your desktop library
+
+1. Open **Library → Add folder** in the extension and choose the folder where SubLoader saves subtitles. Approve read access in the folder picker. You can link several folders. The desktop app can stay closed.
+2. Return to the player and reopen the extension. The **Subtitles** panel suggests local files using the page title, year and episode indicators such as `S01E02` or `/watch/tv/224377/1/2`. Review the episode and language. For vague or localized titles, enter part of the filename or title and choose **Find**.
+3. Choose a top track and optionally a bottom track. **Browse** lets you mix files from elsewhere with library tracks. Only **Add subtitles** opens the selected library files and sends their timed text to the selected player.
+
+The extension reads names from linked folders, including new downloads, each time you open it on a player or refresh. It scans up to 10,000 entries and five subfolder levels, showing up to 30 matches. It does not read the desktop app’s private database, poster matches or saved edits outside linked folders. Folder handles stay in this browser profile. If access expires, choose **Library → Reconnect**. **Forget** removes the link without changing files. On browsers without folder access, use **Choose file**.
+
 ## Play subtitles
 
-Choose the player, then select one bilingual export or two separate files in reading order. Click **Add subtitles**. For files with different cuts or drift, first review timing in **Dual subtitles** on desktop and load the corrected export. Separate tracks use exact cue boundaries, including short unmatched intervals.
+Choose one file or two separate files in reading order. An already combined bilingual export counts as one track. Use separate files for independent styling, timing and learning mode. For different cuts or drift, first review timing in **Dual subtitles** on desktop.
 
-- Use UTF-8 SRT or WebVTT with up to 4 MiB and 12,000 cues per file. Styling and positioning are discarded. The player displays plain text.
-- Reopen the popup to swap two tracks, hide or show captions, or move both tracks in 250 ms steps up to 60 seconds. Click the offset to reset it.
-- **Remove** clears and disables the SubLoader track. An empty label may remain until page reload. Replacement starts at zero offset. Refreshing the page ends the session. No source file is modified.
-- If captions overlap with the site's own captions, switch those off in the player. Custom players may suppress native text tracks. Browser settings pages are unsupported.
+- Read SRT, WebVTT, ASS, SSA, MicroDVD and SubViewer text with up to 4 MiB and 12,000 cues per file. Imported styling, fonts and effects are discarded. Bitmap SUB/VobSub and ASS vector drawings are unsupported.
+- **Encoding & frame rate** lets you override automatic detection for each file. Automatic mode reads UTF-8 and Unicode byte order marks, then estimates Arabic Windows-1256 or Western Windows-1252 for legacy files. MicroDVD files without a frame-rate header use 25 fps unless changed.
+- **Style** previews independent fonts, sizes, colors and background opacity. Choose **Save style**. Move the pointer over the video to show the SubLoader menu, or drag the grip above the captions to reposition them. Text can be selected. **Copy** copies the visible lines when the browser permits clipboard writes.
+- **Playback** lets you change either track or both together in 250 ms steps up to 60 seconds. Click the delay to reset the selected tracks. **Swap** exchanges the tracks and their individual offsets. Previous, replay, next and loop follow the top subtitle’s timing on seekable video.
+- Turn on **Reveal bottom line on hover or tap** to practice with a translation. **Pause while reading on hover** resumes only if SubLoader paused the video. Optional gap skipping uses gaps of at least three seconds across both tracks, which can include dialogue missing from the files. Music skipping uses markers such as `[Music]` or musical notes. Neither feature analyzes audio.
+- If the overlay cannot be displayed, for example in a video-only fullscreen player, SubLoader can use native captions. You can also select them in **Playback**. Native captions use the player’s styling and lack hover controls. In native learning mode the bottom track stays hidden until you disable learning mode. Some players suppress native captions.
+- The extension’s storage permission remembers display and playback preferences locally. File contents, offsets and loops stay with the current session. **Remove** clears the captions and overlay. The browser may show an empty track entry until reload. Replacing the files resets timing. Refreshing the page ends the session.
+
+### Shortcuts
+
+Focus the video and hold **Alt**. The shortcuts ignore typing fields. Browser or site shortcuts may take priority.
+
+| Key | Action |
+| --- | --- |
+| J / K / L | Previous, replay, next |
+| U | Toggle looping the current top line |
+| G / H | Shift both tracks earlier or later |
+| S | Show or hide captions |
+| Y | Toggle learning mode |
 
 ## Acceptance checks
 
-Run `node --test tests/browser.test.mjs` from the repository root. Rust tests verify the desktop ZIP contents and refusal to overwrite files.
+Run `node --test tests/browser.test.mjs` from the repository root. Rust tests verify the desktop ZIP contents and refusal to overwrite files. The local DOM test uses Edge when available on Windows Actions. Set `SUBLOADER_BROWSER_BIN` to an absolute Chromium browser executable to run it elsewhere. It exercises a local video element without network or extension installation.
 
 On Windows, load the extracted ZIP in both browsers. Use a trusted video longer than six seconds with [German](samples/morning.de.srt) above [Arabic](samples/morning.ar.srt). At two seconds check line order and punctuation in normal and fullscreen playback. Seek to 5.5 seconds and confirm Arabic alone. Close and reopen the popup, swap, change timing, reset and remove. Confirm the original player tracks remain available. Try a second player and an unsupported page.
+
+Link a test folder with two episodes, choose the first episode and verify the suggestions. Check manual search, add a new file, refresh, then forget the folder and verify that the files remain. Test separate delays, a translated line on hover, drag, loop, saved styling and native fallback.
 
 For automatic detection, approve **Allow all sites** once. Try a page with a paused preview and a video that starts late inside a redirected frame. Check that the popup selects the playing video and knows its final host. Choose a file, replace the video element and confirm the replacement receives no captions. Open another site and restart the browser to verify that no further prompt appears. Turn off automatic access and check that per-site controls return.
 

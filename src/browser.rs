@@ -3,22 +3,37 @@ use std::{
     io::{Cursor, Write},
     path::Path,
 };
-const FILES: [(&str, &[u8]); 12] = [
+const FILES: [(&str, &[u8]); 21] = [
     ("manifest.json", include_bytes!("../browser/manifest.json")),
-    ("icon.png", include_bytes!("../browser/icon.png")),
-    ("popup.html", include_bytes!("../browser/popup.html")),
-    ("popup.css", include_bytes!("../browser/popup.css")),
-    ("popup.mjs", include_bytes!("../browser/popup.mjs")),
     (
         "automatic-access.mjs",
         include_bytes!("../browser/automatic-access.mjs"),
     ),
     ("automatic.mjs", include_bytes!("../browser/automatic.mjs")),
-    ("player.js", include_bytes!("../browser/player.js")),
-    ("detector.js", include_bytes!("../browser/detector.js")),
-    ("context.mjs", include_bytes!("../browser/context.mjs")),
-    ("frames.mjs", include_bytes!("../browser/frames.mjs")),
     ("captions.mjs", include_bytes!("../browser/captions.mjs")),
+    ("context.mjs", include_bytes!("../browser/context.mjs")),
+    ("controls.mjs", include_bytes!("../browser/controls.mjs")),
+    ("detector.js", include_bytes!("../browser/detector.js")),
+    ("formats.mjs", include_bytes!("../browser/formats.mjs")),
+    ("frames.mjs", include_bytes!("../browser/frames.mjs")),
+    ("icon.png", include_bytes!("../browser/icon.png")),
+    (
+        "library-page.mjs",
+        include_bytes!("../browser/library-page.mjs"),
+    ),
+    ("library.css", include_bytes!("../browser/library.css")),
+    ("library.html", include_bytes!("../browser/library.html")),
+    ("library.mjs", include_bytes!("../browser/library.mjs")),
+    ("overlay.js", include_bytes!("../browser/overlay.js")),
+    ("playback.js", include_bytes!("../browser/playback.js")),
+    ("player.js", include_bytes!("../browser/player.js")),
+    ("popup.css", include_bytes!("../browser/popup.css")),
+    ("popup.html", include_bytes!("../browser/popup.html")),
+    ("popup.mjs", include_bytes!("../browser/popup.mjs")),
+    (
+        "preferences.js",
+        include_bytes!("../browser/preferences.js"),
+    ),
 ];
 
 fn package() -> std::io::Result<Vec<u8>> {
@@ -65,8 +80,9 @@ mod tests {
         let manifest: serde_json::Value = serde_json::from_slice(FILES[0].1).unwrap();
         assert_eq!(
             manifest["permissions"],
-            serde_json::json!(["activeTab", "scripting", "contextMenus"])
+            serde_json::json!(["activeTab", "scripting", "contextMenus", "storage"])
         );
+        assert_eq!(manifest["version"], "2.0.0");
         assert_eq!(manifest["background"]["service_worker"], "context.mjs");
         assert_eq!(manifest["background"]["type"], "module");
         assert!(manifest.get("optional_permissions").is_none());

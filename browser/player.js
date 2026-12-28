@@ -126,7 +126,8 @@ globalThis.__subloaderPlayer = function player(command, options = {}) {
       }),
       active: current ? videos.indexOf(current.video) : -1,
       delay: current?.delay ?? 0, count: current?.sources.length ?? 0,
-      hidden: current?.track.mode !== "showing"
+      delays:current?.delays, settings:current?.settings, native:current?.native,
+      loop:current?.controller?.looping() || false, hidden:current?.hidden ?? true
     };
   }
   let video = current?.video;
@@ -145,6 +146,7 @@ globalThis.__subloaderPlayer = function player(command, options = {}) {
     return {error:"Video changed. Reopen SubLoader and select it again."};
   }
   if (command === "remove") {
+    current?.controller?.destroy();
     if (current) clear(current.track);
     state.session = null;
     return {message: "SubLoader captions removed."};
@@ -152,17 +154,57 @@ globalThis.__subloaderPlayer = function player(command, options = {}) {
   if (!video?.isConnected || !video.ownerDocument?.defaultView) {
     return {error: "Video changed. Reopen SubLoader and select it again."};
   }
-  if (command === "toggle") {
-    const hide = current.track.mode === "showing";
-    current.track.mode = hide ? "disabled" : "showing";
-    return {message: hide ? "Captions hidden." : "Captions visible."};
+  const prefs = globalThis.__subloaderPreferences;
+  const apply = command === "apply";
+  if (!apply && !current) return {error:"Add subtitles first."};
+  if (["prev","next","replay","loop"].includes(command)) {
+    return current.controller?.navigate(command) || {error:"Playback controls unavailable."};
   }
-  const sources = command === "apply" ? options.sources : current.sources.slice();
-  if (command === "swap") sources.reverse();
-  const delay = options.delay ?? current?.delay ?? 0;
-  if (!Number.isInteger(delay) || Math.abs(delay) > 60000) return {error: "Delay must be within ±60 seconds."};
+  function refresh(rebuild) {
+    const s = state.session;
+    if (s.controller) s.controller.refresh(rebuild);
+    else s.track.mode = s.hidden ? "disabled" : "showing";
+  }
+  if (command === "toggle") {
+    current.hidden = !current.hidden;
+    refresh(false);
+    return {message:current.hidden ? "Captions hidden." : "Captions visible."};
+  }
+  if (!["apply","swap","timing","adjust","settings"].includes(command)) {
+    return {error:"Unknown player command."};
+  }
+  const settings = prefs?.clean(apply ? options.settings : {...current.settings,
+    ...(command === "settings" ? options.value : {})}) || {native:true};
+  if (command === "settings" && settings.learn === current.settings.learn) {
+    current.settings = settings;
+    refresh(false);
+    return {message:"Playback settings updated."};
+  }
+  const sources = apply ? options.sources : current.sources.slice();
+  if (!Array.isArray(sources) || !sources.length || sources.length > 2) {
+    return {error:"Choose one or two tracks."};
+  }
+  let delays = apply ? [0,0] : [...current.delays];
+  if (command === "swap") {
+    if (sources.length !== 2) return {error:"Choose two tracks to swap."};
+    sources.reverse();
+    delays.reverse();
+  }
+  if (command === "adjust") {
+    const {index,delta} = options.value || {};
+    if (![0,1,2].includes(index) || !Number.isInteger(delta)) return {error:"Invalid adjustment."};
+    delays = delays.map((value,i)=>index === 2 || index === i ? value + delta : value);
+  } else if (command === "timing" || apply) {
+    const delay = options.delay ?? 0;
+    delays = options.delays || [delay,delay];
+  }
+  if (!Array.isArray(delays) || delays.length !== 2 ||
+      !delays.every(v=>Number.isInteger(v) && Math.abs(v)<=60000)) {
+    return {error:"Delay must be within ±60 seconds."};
+  }
   const events = [];
   for (const [layer,cues] of sources.entries()) {
+    const delay = delays[layer];
     for (const [a,b,text] of cues) {
       if (b + delay <= 0) continue;
       // Keep neutral punctuation with its line when the other language sets cue direction.
@@ -172,40 +214,64 @@ globalThis.__subloaderPlayer = function player(command, options = {}) {
         const mark = /[\p{Script=Arabic}\p{Script=Hebrew}]/u.test(first) ? "\u200f" : "\u200e";
         return mark + line + mark;
       }).join("\n");
-      const cue = {layer, text: display};
+      const cue = {layer,text:display,raw:text};
       events.push([Math.max(0, a + delay), true, cue], [b + delay, false, cue]);
     }
   }
   events.sort((a,b) => a[0] - b[0] || Number(a[1]) - Number(b[1]));
   const live = [new Set(),new Set()];
-  const merged = [];
+  const merged = [], segments = [];
+  const music = /^(?:[♪♫♬♩\s]+|[♪♫♬♩].*[♪♫♬♩]|[[(](?:music|musik|instrumental|musique|موسيقى)[\])])$/iu;
   let previous = 0, budget = 0;
   for (const [at,enter,cue] of events) {
     if (at > previous && (live[0].size || live[1].size)) {
       if (live[0].size + live[1].size > 12) return {error:"Too many overlapping lines."};
-      const text = [...live[0],...live[1]].map(c => c.text).join("\n")
+      const pair = live.map(layer=>[...layer].map(c=>c.raw).join("\n"));
+      const onlyMusic = pair.every(line=>!line || line.split("\n").every(row=>music.test(row.trim())));
+      const visible = sources.length === 2 && settings.learn ? [...live[0]] : [...live[0],...live[1]];
+      const text = visible.map(c=>c.text).join("\n")
         .replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
-      budget += text.length;
-      if (budget > 16 * 1024 * 1024) return {error:"Combined subtitles are too large."};
-      const last = merged.at(-1);
-      if (last && last.endTime === previous / 1000 && last.text === text) last.endTime = at / 1000;
-      else merged.push(new video.ownerDocument.defaultView.VTTCue(previous / 1000, at / 1000, text));
+      budget += text.length + pair[0].length + pair[1].length;
+      if (budget > 32 * 1024 * 1024) return {error:"Combined subtitles are too large."};
+      segments.push({start:previous,end:at,lines:pair,music:onlyMusic});
+      if (text) {
+        const last = merged.at(-1);
+        if (last && last.endTime === previous / 1000 && last.text === text) last.endTime = at / 1000;
+        else merged.push(new video.ownerDocument.defaultView.VTTCue(previous / 1000, at / 1000, text));
+      }
     }
     if (enter) live[cue.layer].add(cue);
     else live[cue.layer].delete(cue);
     previous = at;
   }
-  if (!merged.length) return {error:"Delay moved every cue before the video."};
+  if (!segments.length) return {error:"Delay moved every cue before the video."};
+  for (let i=segments.length-1;i>=0;i--) {
+    const seg = segments[i], next = segments[i+1];
+    if (seg.music) seg.musicEnd = next?.music && seg.end===next.start ? next.musicEnd : seg.end;
+  }
   let track = state.tracks.get(video);
   if (!track) {
     track = video.addTextTrack("subtitles", "SubLoader");
     state.tracks.set(video,track);
   }
-  const hidden = command !== "apply" && current.track.mode !== "showing";
+  // Finish all validation before changing the last good session.
+  if (apply) current?.controller?.destroy();
   if (current) clear(current.track);
   track.mode = "hidden";
   for (const cue of merged) track.addCue(cue);
-  track.mode = hidden ? "disabled" : "showing";
-  state.session = {video,track,sources,delay};
-  return {message: merged.length + " timed captions loaded."};
+  const session = apply ? {hidden:false,native:true} : current;
+  Object.assign(session,{video,track,sources,delay:delays[0],delays,settings,segments});
+  state.session = session;
+  if (apply && globalThis.__subloaderPlayback && video.addEventListener) {
+    const dispatch = (name,value)=>{
+      if (state.session !== session || !video.isConnected) return {error:"Player changed."};
+      const result = player(name,{value});
+      if (!result.error && name === "settings") prefs?.save(session.settings).catch(()=>{});
+      return result;
+    };
+    session.controller = globalThis.__subloaderPlayback(video,()=>session,dispatch);
+  }
+  refresh(true);
+  return {message:apply ? segments.length+" timed captions loaded." :
+    command==="swap" ? "Tracks swapped." : command==="settings" ? "Playback settings updated." : "Timing updated."};
 };

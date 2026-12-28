@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Library · SubLoader</title>
+  <link rel="icon" href="icon.png">
+  <link rel="stylesheet" href="library.css">
+  <script type="module" src="library-page.mjs"></script>
+</head>
+<body>
+<main>
+  <header><img src="icon.png" alt="" width="34" height="34"><strong>SubLoader</strong></header>
+  <h1>Subtitle library</h1>
+  <p>Link the folder where SubLoader saves your downloads. Open the extension on a video page to see matching subtitles.</p>
+  <section aria-labelledby="heading">
+    <div class="row"><h2 id="heading">Linked folders</h2><button id="refresh">Refresh</button><button id="add">Add folder</button></div>
+    <p id="status" role="status" aria-live="polite"></p>
+    <ul id="folders"></ul>
+  </section>
+  <aside>
+    <strong>Read-only access</strong>
+    <p>Folder links stay in this browser profile. Refresh to find new SRT, VTT, ASS, SSA and SUB files, up to 10,000 entries and five folder levels per scan.</p>
+    <p>Forgetting a folder removes its link and leaves your files untouched. Only add subtitles to websites you trust. The player site can read captions you add.</p>
+  </aside>
+</main>
+</body>
+</html>

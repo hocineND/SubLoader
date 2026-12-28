@@ -8,8 +8,12 @@ The [project roadmap](roadmap.md) defines the acceptance tests for each version.
 | --- | --- | --- |
 | 1.0.0 | Search, Tools and Settings | Validate the existing [keyboard, touch and accessibility changes](ui-accessibility.md) on Windows. |
 | 1.0.1 | Search and subtitle download history | Distinguish active, failed, cancelled and saved downloads. Offer Cancel, Retry and Open folder when applicable. |
-| 1.0.2 | Merge downloads and Tools → Bilingual merge | Show the selected pair, unmatched files and timing corrections before export. Keep manual track selection available. |
+| 1.0.2 | Search → Save both and Dual subtitles | Show the selected pair, unmatched files and timing corrections before export. Keep manual track selection available. |
 | 1.0.3 | Search results | Explain the ranking and show provider availability without hiding usable matches. |
+
+## Current development branch
+
+The [navigation map](README.md) covers all seven destinations. [Search and export flows](user-flows.md) show how poster selection, direct searches and manual pairing work. Windows keyboard, touch and playback checks remain open.
 
 ## Original redesign plan
 

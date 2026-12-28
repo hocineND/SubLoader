@@ -17,7 +17,7 @@ Publication remains on hold pending the [Defender investigation and security rev
 
 ## 1.0.1 — Subtitle download history, cancellation and retry
 
-Today, **Merge downloads** remembers up to six recent SRT downloads in the current session. Extend this into a local history that lets users find saved subtitles and recover interrupted downloads.
+**Dual subtitles** remembers up to six recent downloads containing SRTs in the current session. Extend this into a local history that lets users find saved subtitles and recover interrupted downloads.
 
 - [ ] Show the title, language, provider, status and destination. Let users open the folder or clear history without deleting subtitle files.
 - [ ] Allow cancellation during a subtitle download. Clean up incomplete files and keep completed files intact.
@@ -27,11 +27,12 @@ Today, **Merge downloads** remembers up to six recent SRT downloads in the curre
 
 ## 1.0.2 — Automatic bilingual pairing and smarter synchronization
 
-The draft merge tool can suggest a unique second-language SRT from the same search and folder. It can already align nearby cue boundaries. Extend that workflow to larger selections and releases with timing differences.
+On the development branch, [Save both](user-flows.md#combine-two-tracks) can suggest a unique release match from filenames. **Dual subtitles** can align nearby cue boundaries and show intervals missing one track. Release names alone cannot confirm synchronization. Extend this workflow to larger selections and releases with timing differences.
 
 - [ ] Match the chosen languages by title and edition. Use the movie year or the series season and episode when available. Handle downloads in any order and files extracted from season packs.
 - [ ] Flag ambiguous matches and conflicting episode numbers. Let the user pick a different pair, swap tracks or leave a file unmatched.
 - [ ] Preview suggested timing corrections, including constant offsets and gradual drift. Keep changes optional and preserve unmatched dialogue and original files.
+- [ ] Allow users to swap ASS placement while keeping the timing reference fixed. Test multiline dialogue, unmatched cues and split lines using the [German and Arabic samples](acceptance-tests.md) and [Bazarr+ edge cases](audits/bazarr-plus.md#reproduced-edge-cases).
 
 **Acceptance test.** Shuffle German and Arabic files for two episodes, omit one translation and add a same-title film. Suggest only the complete episode pair. Preview the correction against known timestamps, then compare the export with the source files.
 

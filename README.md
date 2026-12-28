@@ -4,7 +4,7 @@
 
 A portable Windows subtitle downloader and toolbox written in Rust, with a Fluent-inspired native interface. Formerly SubHunter-RS.
 
-[Releases](https://github.com/hocineND/SubLoader/releases) · [Issues](https://github.com/hocineND/SubLoader/issues) · [Windows builds](https://github.com/hocineND/SubLoader/actions)
+[Handbook](docs/README.md) · [Releases](https://github.com/hocineND/SubLoader/releases) · [Issues](https://github.com/hocineND/SubLoader/issues) · [Windows builds](https://github.com/hocineND/SubLoader/actions)
 
 ## Download
 
@@ -28,7 +28,7 @@ Two Windows x64 distribution formats are prepared: a standalone portable executa
 | Tool | Purpose |
 | --- | --- |
 | Timing | Shift subtitle timestamps |
-| Bilingual merge | Pair downloaded or local SRTs, preview timing and export SRT, WebVTT or ASS |
+| [Dual subtitles](docs/user-flows.md#combine-two-tracks) (sidebar) | Pair downloaded or local SRTs, preview timing and export SRT, WebVTT or ASS |
 | Encoding | Convert legacy encodings and UTF-16 to UTF-8 |
 | Editor | Edit individual cues and timestamps |
 | Format conversion | Convert SRT, WebVTT, ASS and SSA dialogue |
@@ -46,6 +46,8 @@ Choose **Settings → Appearance → Control size** for Standard, Touch or Compa
 
 ## Getting started
 
+See the [navigation map](docs/README.md#where-each-sidebar-button-goes) and [button reference](docs/interactions.md) for shortcuts, destinations and recovery steps.
+
 1. Open Settings → Providers.
 2. Enable online search and enter your personal API key from [SubDL](https://subdl.com/panel/api) or [OpenSubtitles](https://www.opensubtitles.com/). Alternatively, configure a local library.
 3. Save credentials and choose download preferences.
@@ -56,6 +58,8 @@ Choose **Settings → Appearance → Control size** for Standard, Touch or Compa
 For each language and online media type, SubDL requests up to 30 results and OpenSubtitles requests up to five pages. All queries both types. The offline limit is 2,000 results per language. Groups reflect available matches. Change grouping in **Settings → General**. Select a language count to filter the results and select it again to clear the filter.
 
 ### From Search to bilingual subtitles
+
+Follow the [search and export diagrams](docs/user-flows.md) or [try two German and Arabic sample files](docs/acceptance-tests.md) offline.
 
 **Save both** appears when the filtered results contain a single matching pair for two languages and one movie or episode. The release names must agree on edition details including resolution, source and group. Both downloads use the same destination. A partial failure keeps the successful download and reports the failed language. Timing still needs a preview.
 

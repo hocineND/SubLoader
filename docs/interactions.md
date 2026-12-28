@@ -1,0 +1,49 @@
+# Buttons and recovery
+
+[Handbook](README.md) · [Search and dual subtitle flows](user-flows.md)
+
+## Search results
+
+| Action | What changes | How to recover |
+| --- | --- | --- |
+| Back arrow | Returns to the gallery or direct search. Late replies cannot replace the restored screen. | Use Ctrl+F on Search to edit the title. |
+| Language chip | Changes the requested languages. At least one stays selected. | In results, use the pencil to edit the selection. Closing a changed selection requests fresh results. |
+| Language count | Filters the existing rows to one language. | Choose the same count again to show all languages and see possible pairs. |
+| Source selector | Before search it chooses sources to query. In results it filters sources that returned matches. | Select **All sources** where offered. Go back to query an additional source. |
+| Season and episode | Narrows the returned TV matches. Changing season clears the episode choice. | Use **Find another episode** for a separate lookup. |
+| Filter releases | Narrows the current list locally. | Clear the field. Check the source, language and episode filters too. |
+| Save or Save both | Uses the default destination or prompts for a folder. A pair shares one destination. | Check the status for the failed language before retrying. Completed files stay on disk. |
+
+## Subtitle tools
+
+Open **Tools** with Ctrl+3. Use **Dual subtitles** with Ctrl+7 for a two-language merge.
+
+| Tool | What to do | Result |
+| --- | --- | --- |
+| Timing | Set the signed offset in milliseconds and generate a preview. | Positive delays the text. A negative shift can clip or remove cues before zero. |
+| Encoding | Select the source encoding if automatic Unicode detection fails. | Save UTF-8 while retaining timing and numbering. |
+| Editor | **Load subtitle** → find a cue → edit text or times → **Apply**. | Apply changes the working copy. **Save as SRT…** writes a new file. |
+| Format | Choose a target format and preview the conversion. | Dialogue and timing are converted. Styling and placement can be lost. |
+| Cleaning | Choose trimming, exact duplicate removal or sorting. | Repeated dialogue with different timing remains. |
+| Validation | Select **Validate subtitle**. | Read the issues by block and line. The input stays unchanged. |
+| Sync | Provide a correctly timed reference with the same dialogue and edition. Enable drift correction only if needed. | Estimates timing from matching dialogue. Use a same-language reference. |
+
+**Editor recovery** — Apply or **Revert draft** before changing cues or saving. Reverting the current draft keeps earlier applied changes. **Discard edits…** asks before abandoning the whole editing session. When closing with unsaved edits, choose **Return to editor** to continue.
+
+## Local files and translation
+
+- **Library** — browse for the index and archive or use **Scan database folder…** and select detected files. Clearing a selection forgets the path. **Download and verify…** needs a direct HTTPS database URL and an independently obtained SHA-256 digest.
+- **Extensions** — **Scan local extensions** lists packages. **Test worker…** asks before launching the executable for a protocol check. Workers can access files with your user permissions. Only run a worker you trust.
+- **Translate** — choose an SRT, language route and installed worker ID. Review the authorization before letting that worker process the subtitle. **Keep original dialogue** produces bilingual SRT output. **Save translated SRT…** writes a new file. No translation engine or model is bundled. See [supported routes](../README.md#extensions-and-offline-translation).
+
+## Settings
+
+| Page | Controls |
+| --- | --- |
+| General | Group subtitle results by season and episode. |
+| Appearance | Choose System, Light or Dark, Mica Alt and Standard, Touch or Compact controls. |
+| Providers | Enable online search, toggle [Show posters](../POSTERS.md), enter provider keys and save credentials. |
+| Downloads | Extract archives, choose a default folder or ask every time. |
+| Offline library | Review or change the index and archive paths used by Library. |
+| Advanced | Read privacy and network information. |
+| About | Review version and credits, check for updates and download an eligible package. [Installation is manual](update-distribution.md). |

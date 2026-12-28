@@ -1,3 +1,5 @@
+import "./browser-align.test.mjs";
+import "./browser-transfer.test.mjs";
 // Keep the full extension suite under the existing Windows CI entry point.
 import "./browser-formats.test.mjs";
 import "./browser-library.test.mjs";
@@ -819,4 +821,41 @@ test("linked tracks remain local until Add, and popup saves style without retain
   assert.doesNotMatch(JSON.stringify(saved),/Overnight|private|site.test|Morgen/);
   tools.clearFiles();
   assert.ok(!tools.has(0) && !tools.has(1));
+});
+
+test("the popup passes only the selected lines to the matching tab and keeps SRT markup intact", async t=>{
+  const controls=popupElements(t,false);
+  const old=globalThis.BroadcastChannel;
+  t.after(()=>{globalThis.BroadcastChannel=old});
+  let posted, url, activated, channel;
+  globalThis.BroadcastChannel=class {
+    constructor(key){this.name=key;channel=this;}
+    postMessage(data){posted=data;queueMicrotask(()=>this.onmessage({data:"received"}));}
+    close(){this.closed=true;}
+  };
+  globalThis.chrome={
+    runtime:{getURL:name=>"chrome-extension://abc/"+name},
+    tabs:{create:async request=>{
+      url=request.url;
+      if (request.active===false) queueMicrotask(()=>channel.onmessage({data:"ready"}));
+      return {id:27};
+    },update:async(id,options)=>{activated=[id,options]}}
+  };
+  const {initControls}=await import("../browser/controls.mjs");
+  const tools=initControls({stopPolling(){},ready(){},run(){}});
+  await tools.configured;
+  await controls.sync.onclick();
+  assert.equal(url,"chrome-extension://abc/sync.html");
+  const sampleFile=text=>{
+    const data=new TextEncoder().encode("1\n00:00:01,100 --> 00:00:02,300\n"+text);
+    return {name:"private-label.srt",size:data.byteLength,arrayBuffer:async()=>data.buffer};
+  };
+  controls.first.files=[sampleFile("<i>Schön!</i>")];
+  controls.second.files=[sampleFile("جميل!")];
+  await controls.sync.onclick();
+  assert.deepEqual(posted,[[[1100,2300,"<i>Schön!</i>"]],[[1100,2300,"جميل!"]]]);
+  assert.ok(channel.closed);
+  assert.match(url,/^chrome-extension:\/\/abc\/sync\.html#[\da-f-]{36}$/);
+  assert.deepEqual(activated,[27,{active:true}]);
+  assert.equal((await tools.tracks())[0].cues[0][2],"Schön!");
 });

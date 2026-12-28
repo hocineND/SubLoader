@@ -85,27 +85,77 @@ function smoke() {
   }
 }
 
-test("Edge DOM smoke: local video, bilingual overlay and native TextTrack lifecycle",t => {
-  const browser = browserPath();
-  if (!browser) return t.skip("Requires Edge on Windows Actions or SUBLOADER_BROWSER_BIN.");
+function checkPage(t,browser,html,options=[]) {
   const dir = mkdtempSync(join(tmpdir(),"subloader-dom-"));
   t.after(() => rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:150}));
-  const scripts = ["preferences","overlay","playback","player"].map(name =>
-    readFileSync(new URL("../browser/" + name + ".js",import.meta.url),"utf8"));
   const page = join(dir,"smoke.html");
-  writeFileSync(page,`<!doctype html><meta charset="utf-8">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
-    <video width="640" height="360" preload="none"></video>
-    <output id="result">NOT RUN</output>
-    <script>${scripts.join("\n;\n")}\n;(${smoke})();</script>`);
+  writeFileSync(page,html);
   const run = spawnSync(browser,[
     "--headless","--dump-dom","--no-first-run","--no-default-browser-check",
     "--disable-background-networking","--disable-sync","--disable-component-update",
     "--host-resolver-rules=MAP * ~NOTFOUND","--user-data-dir=" + join(dir,"profile"),
-    pathToFileURL(page).href
+    ...options,pathToFileURL(page).href
   ],{encoding:"utf8",timeout:30000,killSignal:"SIGKILL",maxBuffer:2*1024*1024,windowsHide:true});
   if (run.error) throw run.error;
   assert.equal(run.status,0,run.stderr.slice(-1500));
   const result = run.stdout.match(/<output id="result">([^<]*)<\/output>/)?.[1];
   assert.equal(result,"PASS",result || "No DOM result. " + run.stderr.slice(-1500));
+}
+
+test("Edge DOM smoke: local video, bilingual overlay and native TextTrack lifecycle",t => {
+  const browser = browserPath();
+  if (!browser) return t.skip("Requires Edge on Windows Actions or SUBLOADER_BROWSER_BIN.");
+  const scripts = ["preferences","overlay","playback","player"].map(name =>
+    readFileSync(new URL("../browser/" + name + ".js",import.meta.url),"utf8"));
+  checkPage(t,browser,`<!doctype html><meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+    <video width="640" height="360" preload="none"></video>
+    <output id="result">NOT RUN</output>
+    <script>${scripts.join("\n;\n")}\n;(${smoke})();</script>`);
+});
+
+// Appended in the same module as the offline review so that we can check
+// the actual export without asking the browser to write a download.
+function syncSmoke() {
+  const check=(ok,step)=>{if (!ok) throw Error(step)};
+  try {
+    el("demo").click();
+    check(!el("workspace").hidden && !el("download").disabled,"Try example");
+    const text=toSrt(output.cues);
+    check(text.includes("00:00:12,000 --> 00:00:13,600\r\nWo sind wir?"),"Reference timing");
+    check(text.includes("00:00:22,300 --> 00:00:25,000\r\nBleib hier.\r\nIch hole den Schlüssel."),"Joined wording");
+    check(text.includes("00:00:39,800 --> 00:00:42,000\r\nJa, gehen wir."),"Final line");
+    el("row2").click();
+    document.querySelector(".adjust .primary").click();
+    check(el("row2").textContent.includes("Accepted"),"Accept");
+    el("undo").click();
+    check(el("row2").querySelector("em.check"),"Undo acceptance");
+    el("anchor").click();
+    check(document.documentElement.scrollWidth<=document.documentElement.clientWidth,"Review overflows");
+    el("num0").value=el("num1").value=3;
+    el("matchPin").click();
+    check(!el("pins").hidden && output.cues[2][2]==="Bleib hier.","Pin and realign");
+    el("undo").click();
+    check(el("pins").hidden && toSrt(output.cues)===text,"Undo realignment");
+    el("reset").click();
+    check(el("workspace").hidden && !el("demo").hidden && el("download").disabled,"New pair");
+    el("result").textContent="PASS";
+  } catch (error) { el("result").textContent="FAIL "+error.message; }
+}
+
+test("Edge DOM smoke: timing review, grouping, undo and realignment",t=>{
+  const read=name=>readFileSync(new URL("../browser/"+name,import.meta.url),"utf8");
+  const scripts=[["captions","parse,maxBytes"],["formats","readSubtitle"],["align","align"],
+    ["transfer","retime,toSrt,moveBoundary,joinNext,separate"],["sync",""]].map(([name,names])=>{
+    const js=read(name+".mjs").replace(/^import .*$/gm,"").replace(/^export /gm,"");
+    return names ? `const {${names}}=(()=>{\n${js}\nreturn {${names}};})();` : js;
+  }).join("\n");
+  const html=read("sync.html").replace('<link rel="stylesheet" href="sync.css">',
+    `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+    <style>${read("sync.css")}</style>`).replace('<script type="module" src="sync.mjs"></script>',
+    ()=>`<output id="result">NOT RUN</output><script type="module">${scripts}\n;(${syncSmoke})();</script>`);
+  assert.ok(html.includes('id="result"') && !html.includes('href="sync.css"'));
+  const browser=browserPath();
+  if (!browser) return t.skip("Requires Edge on Windows Actions or SUBLOADER_BROWSER_BIN.");
+  checkPage(t,browser,html,["--window-size=390,844"]);
 });

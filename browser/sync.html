@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Match subtitle timing · SubLoader</title>
+<link rel="stylesheet" href="sync.css">
+</head>
+<body>
+<header><div class="wrap bar">
+  <div class="brand"><svg viewBox="0 0 36 36" width="32" height="32" aria-hidden="true">
+  <rect x="1" y="1" width="34" height="34" rx="10" fill="#435ce6"/><path d="M10 24h16M18 9v10m-5-5 5 5 5-5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>SubLoader</div>
+  <span class="local"><i></i>Local processing</span>
+  <button id="demo">Try example</button><button id="reset" hidden>New pair</button>
+</div></header>
+<main class="wrap">
+  <section class="intro">
+    <div><h1>Match subtitle timing</h1>
+    <p>Keep the timing from one file and the dialogue from the other.</p></div>
+    <button class="primary" id="download" disabled>Download matched SRT ↓</button>
+  </section>
+  <div id="notice" role="status" hidden></div>
+  <section id="files">
+    <div class="drop ref" id="slot0">
+      <div class="tag"><span class="chip">01</span> Timing reference</div>
+      <button id="choose0" class="choose"><span id="name0">Choose Arabic subtitles</span><strong aria-hidden="true">↑</strong></button>
+      <input id="file0" type="file" accept=".srt,.vtt,.ass,.ssa,.sub" hidden aria-label="Timing file">
+      <div class="meta"><span id="info0">Use the file that fits the video.</span><select id="enc0" aria-label="Reference encoding"></select></div>
+    </div>
+    <button id="swap" title="Swap timing and dialogue files" aria-label="Swap timing and dialogue files">⇄</button>
+    <div class="drop words" id="slot1">
+      <div class="tag"><span class="chip">02</span> Original wording</div>
+      <button id="choose1" class="choose"><span id="name1">Choose German subtitles</span><strong aria-hidden="true">↑</strong></button>
+      <input id="file1" type="file" accept=".srt,.vtt,.ass,.ssa,.sub" hidden aria-label="Wording file">
+      <div class="meta"><span id="info1">Use the translation you want to keep.</span><select id="enc1" aria-label="Translation encoding"></select></div>
+    </div>
+  </section>
+  <section id="start">
+    <p class="hint">Choose or drop a file on each side. Matching starts automatically. SRT, WebVTT, ASS, SSA or text SUB · 4 MiB each</p>
+    <div class="sample">
+      <div class="bar"><strong>Example match</strong><small>One Arabic cue, two German cues</small></div>
+      <div class="samplebody">
+        <div><span class="tag">Timing · Arabic</span><time>00:02:14,200 → 00:02:17,800</time><b dir="rtl" lang="ar">ابقَ هنا. سأحضر المفتاح.</b></div>
+        <div><span class="tag">Wording · German</span><time>00:02:19,000 → 00:02:22,600</time><b lang="de">Bleib hier.<br>Ich hole den Schlüssel.</b></div>
+        <div><span class="tag">Matched German SRT</span><time>00:02:14,200 → 00:02:17,800</time><b lang="de">Bleib hier.<br>Ich hole den Schlüssel.</b></div>
+      </div>
+    </div>
+  </section>
+  <section id="workspace" hidden>
+    <div class="bar summary"><div><strong id="summary"></strong><p id="method"></p></div><button id="undo" disabled>↶ Undo</button><button id="anchor">Match two lines</button></div>
+    <div id="pins" hidden></div>
+    <section id="anchorPanel" class="panel" hidden>
+      <div class="bar"><strong>Find the same sentence in both files</strong><button id="closePin">Close</button></div>
+      <p>Pick one line on each side. The surrounding dialogue will be matched again. Undo restores the previous review.</p>
+      <div class="grid2">
+        <div><label for="num0">Timing line</label><div class="bar"><input id="num0" type="number" min="1" step="1"><input id="search0" type="search" placeholder="Find reference words" aria-label="Search reference lines"><button id="find0">Find</button></div><p id="text0" class="reading" dir="auto"></p></div>
+        <div><label for="num1">Wording line</label><div class="bar"><input id="num1" type="number" min="1" step="1"><input id="search1" type="search" placeholder="Find translation words" aria-label="Search translation lines"><button id="find1">Find</button></div><p id="text1" class="reading" dir="auto"></p></div>
+      </div>
+      <div class="bar"><span id="pinStatus" role="status"></span><button class="primary" id="matchPin">Match &amp; realign</button></div>
+    </section>
+    <div class="sheet">
+      <div class="bar filters">
+        <div class="segments"><button id="all" aria-pressed="true">All</button><button id="review">Review</button><button id="extra">Unplaced</button></div>
+        <input id="search" type="search" placeholder="Search either language" aria-label="Filter matched lines">
+      </div>
+      <div class="line heading"><span>New timing</span><span>Reference</span><span>Original wording</span><span>Match</span></div>
+      <div id="rows"></div>
+      <div class="bar foot"><span id="range"></span><button id="back">Previous</button><button id="next">Next</button></div>
+    </div>
+    <p class="hint">Select a row to change the grouping. The SRT contains only the wording track. Your two original files stay untouched.</p>
+  </section>
+  <dialog id="warn">
+    <h2>Check the export</h2><p id="warning"></p>
+    <button id="spare">Save unplaced lines with original times</button>
+    <div class="bar"><button id="cancel">Keep reviewing</button><button class="primary" id="proceed">Export matched lines</button></div>
+  </dialog>
+  <noscript>Open this file in a browser with JavaScript enabled.</noscript>
+</main>
+<script type="module" src="sync.mjs"></script>
+</body>
+</html>

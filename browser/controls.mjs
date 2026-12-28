@@ -68,11 +68,11 @@ export function initControls({stopPolling,run,ready}) {
     if (event.key==="Enter") { event.preventDefault(); el("find").onclick(); }
   };
   function has(i) { return !!(fileInput(i).files.length || picked[i]); }
-  async function tracks() {
+  async function tracks(preserveSrt=false) {
     if (!has(0)) throw Error("Choose a top track first.");
     return Promise.all(lanes.filter(has).map(async i=>{
       const file = fileInput(i).files[0] || await picked[i].file();
-      try { return await readSubtitle(file,el("encoding"+i).value || "auto",el("fps").value || 25); }
+      try { return await readSubtitle(file,el("encoding"+i).value || "auto",el("fps").value || 25,preserveSrt); }
       catch (error) { throw Error((i ? "Bottom" : "Top")+" track · "+error.message); }
     }));
   }
@@ -91,6 +91,36 @@ export function initControls({stopPolling,run,ready}) {
       ready();
     };
   }
+  // Hand a selected pair to an extension-owned tab without writing a subtitle
+  // to storage, appending it to a URL, or messaging any web page.
+  el("sync").onclick = async ()=>{
+    const open = chrome.runtime.getURL("sync.html");
+    if (!has(0) || !has(1)) return chrome.tabs.create({url:open});
+    stopPolling();
+    el("sync").disabled = true;
+    let channel, timer;
+    try {
+      const pair = await tracks(true);
+      const token = crypto.randomUUID();
+      channel = new BroadcastChannel("subloader-sync-"+token);
+      const received = new Promise((resolve,reject)=>{
+        timer = setTimeout(()=>reject(Error("Could not transfer files. Open Match timing again.")),8000);
+        channel.onmessage = ({data})=>{
+          if (data==="ready") channel.postMessage(pair.map(file=>file.cues));
+          if (data==="received") resolve();
+        };
+      });
+      const [opened] = await Promise.all([chrome.tabs.create({active:false,url:open+"#"+token}),received]);
+      await chrome.tabs.update(opened.id,{active:true});
+    } catch (e) {
+      el("status").classList.toggle("error",true);
+      el("status").textContent=e.message;
+    } finally {
+      clearTimeout(timer);
+      channel?.close();
+      el("sync").disabled=false;
+    }
+  };
   function displayStyle(settings) {
     for (const i of lanes) {
       for (const name of styleKeys) el(name+i).value = settings[name+i];

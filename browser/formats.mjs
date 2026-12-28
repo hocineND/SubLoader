@@ -129,7 +129,7 @@ function subViewer(lines,cues) {
   flush();
 }
 
-export async function readSubtitle(file, encoding="auto", fps=25) {
+export async function readSubtitle(file, encoding="auto", fps=25, preserveSrt=false) {
   if (!file || !Number.isSafeInteger(file.size) || file.size < 0 || file.size > maxBytes) {
     throw Error("Choose a subtitle file up to 4 MiB.");
   }
@@ -167,6 +167,7 @@ export async function readSubtitle(file, encoding="auto", fps=25) {
     subViewer(text.split("\n"),cues);
   } else {
     format = vtt ? "WebVTT" : "SRT";
+    if (preserveSrt && !vtt) return {cues:parse(text,true),format,encoding:decoded.encoding};
     for (const [start,end,dialogue] of parse(text)) add(cues,start,end,dialogue);
   }
   if (!cues.length) throw Error("No timed dialogue found.");

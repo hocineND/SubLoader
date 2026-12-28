@@ -17,19 +17,22 @@ struct Passage {
 }
 fn passages(
     cues: &[Cue],
+    max_lines: usize,
     encode: impl FnOnce(&[String]) -> Result<Vec<Vec<f32>>, String>,
 ) -> Result<Vec<Passage>, String> {
     if !(8..=5000).contains(&cues.len())
         || cues.iter().any(|c| c.text.len() > 4096)
         || cues.windows(2).any(|p| p[0].start_ms > p[1].start_ms)
     {
-        return Err("Choose sorted tracks with 8–5,000 cues and at most 4,096 bytes per cue.".into());
+        return Err(
+            "Choose sorted tracks with 8–5,000 cues and at most 4,096 bytes per cue.".into(),
+        );
     }
     let mut groups = Vec::new();
     let mut counts = HashMap::new();
     for (i, c) in cues.iter().enumerate() {
         let mut text = String::new();
-        for j in i..(i + 2).min(cues.len()) {
+        for j in i..(i + max_lines).min(cues.len()) {
             if j > i && cues[j].start_ms.saturating_sub(c.end_ms) > 1500 {
                 break;
             }
@@ -94,7 +97,11 @@ fn similarity(a: &Passage, b: &Passage) -> Option<f32> {
     }
     Some(sim - 0.025 * (delta as f32 / 60000.) - 0.04 * (duration as f32 / 1800.))
 }
-fn anchors(a: &[Passage], b: &[Passage], cancel: &Cancel) -> Result<Vec<(usize, usize)>, String> {
+fn anchor_indices(
+    a: &[Passage],
+    b: &[Passage],
+    cancel: &Cancel,
+) -> Result<Vec<(usize, usize)>, String> {
     let mut options = vec![];
     for (i, x) in a.iter().enumerate() {
         if cancel.load(Ordering::Acquire) {
@@ -157,11 +164,71 @@ fn anchors(a: &[Passage], b: &[Passage], cancel: &Cancel) -> Result<Vec<(usize, 
     let mut result = vec![];
     while let Some(k) = cursor {
         let (i, j, _) = options[k];
-        result.push((a[i].first, b[j].first));
+        result.push((i, j));
         cursor = chain[k].1;
     }
     result.reverse();
     Ok(result)
+}
+
+fn anchors(a: &[Passage], b: &[Passage], cancel: &Cancel) -> Result<Vec<(usize, usize)>, String> {
+    Ok(anchor_indices(a, b, cancel)?
+        .into_iter()
+        .map(|(i, j)| (a[i].first, b[j].first))
+        .collect())
+}
+
+// A review pin ties one complete cue to one other cue. Never pin the
+// beginning of a split passage, which would force an incorrect boundary.
+pub(crate) fn review_pins(
+    timing: &[Cue],
+    wording: &[Cue],
+    progress: &Progress,
+    cancel: &Cancel,
+) -> Result<Vec<(usize, usize)>, String> {
+    let local = Local::new(cancel.clone())?;
+    local.require(MATCH)?;
+    let encode = |texts: &[String]| local.embed(texts, progress);
+    let a = passages(timing, 1, encode)?;
+    let b = passages(wording, 1, encode)?;
+    mutual_pins(&a, &b, cancel)
+}
+
+fn mutual_pins(
+    a: &[Passage],
+    b: &[Passage],
+    cancel: &Cancel,
+) -> Result<Vec<(usize, usize)>, String> {
+    let reverse = anchor_indices(b, a, cancel)?;
+    let mut candidates = Vec::new();
+    for (i, j) in anchor_indices(a, b, cancel)? {
+        if reverse.binary_search(&(j, i)).is_err() {
+            continue;
+        }
+        if cosine(&a[i], &b[j]) >= 0.80 {
+            candidates.push((&a[i], &b[j]));
+        }
+    }
+
+    // Require corroboration by another line nearby. Leave space between
+    // suggested pins for different line breaks, credits and missing scenes.
+    let mut pins = Vec::new();
+    let mut last = None;
+    for (k, &(x, y)) in candidates.iter().enumerate() {
+        let supported = candidates[k.saturating_sub(1)..(k + 2).min(candidates.len())]
+            .iter()
+            .any(|&(u, v)| {
+                let elapsed = u.start.abs_diff(x.start);
+                u.first != x.first
+                    && elapsed < 90_000
+                    && elapsed.abs_diff(v.start.abs_diff(y.start)) <= 1_000 + elapsed / 20
+            });
+        if supported && last.is_none_or(|t| x.start.saturating_sub(t) >= 15_000) {
+            pins.push((x.first, y.first));
+            last = Some(x.start);
+        }
+    }
+    Ok(pins)
 }
 
 pub struct Comparison {
@@ -174,7 +241,7 @@ impl Comparison {
     pub fn start(top: &[Cue], progress: Progress, cancel: Cancel) -> Result<Self, String> {
         let local = Local::new(cancel.clone())?;
         local.require(MATCH)?;
-        let upper = passages(top, |texts| local.embed(texts, &progress))?;
+        let upper = passages(top, 2, |texts| local.embed(texts, &progress))?;
         Ok(Self {
             local,
             upper,
@@ -183,7 +250,7 @@ impl Comparison {
         })
     }
     pub fn compare(&self, top: &[Cue], bottom: &[Cue]) -> Result<Fit, String> {
-        let lower = passages(bottom, |texts| self.local.embed(texts, &self.progress))?;
+        let lower = passages(bottom, 2, |texts| self.local.embed(texts, &self.progress))?;
         let pairs = anchors(&self.upper, &lower, &self.cancel)?;
         matching::fit(top, bottom, pairs, true)
     }
@@ -201,8 +268,12 @@ mod tests {
     }
     #[test]
     fn split_and_missing_lines_keep_source_text() {
-        let top: Vec<_> = (0..14).map(|i| line(i, &format!("Deutscher Satz {i}"))).collect();
-        let mut bottom: Vec<_> = (0..14).map(|i| line(i, &format!("الجملة العربية {i}"))).collect();
+        let top: Vec<_> = (0..14)
+            .map(|i| line(i, &format!("Deutscher Satz {i}")))
+            .collect();
+        let mut bottom: Vec<_> = (0..14)
+            .map(|i| line(i, &format!("الجملة العربية {i}")))
+            .collect();
         bottom.remove(9);
         let mut second = bottom[4].clone();
         bottom[4].text = "انتظر هنا".into();
@@ -230,8 +301,8 @@ mod tests {
                 })
                 .collect())
         };
-        let a = passages(&top, encode).unwrap();
-        let b = passages(&bottom, encode).unwrap();
+        let a = passages(&top, 2, encode).unwrap();
+        let b = passages(&bottom, 2, encode).unwrap();
         let pairs = anchors(&a, &b, &Cancel::default()).unwrap();
         assert!(pairs.contains(&(4, 4)));
         assert!(!pairs.iter().any(|p| p.0 == 9));
@@ -240,9 +311,48 @@ mod tests {
         assert_eq!(r.corrected[5].text, "سأحضر المفتاح");
     }
     #[test]
+    fn review_pins_keep_cue_indices_and_skip_unsupported_or_repeated_lines() {
+        let mut a: Vec<_> = (0..15).map(|i| line(i, &format!("Deutsch {i}"))).collect();
+        let mut b = a.clone();
+        a[0].text = "Ja".into();
+        b.remove(3);
+        b[4].text = "Repeated".into();
+        b[5].text = "Repeated".into();
+        for cue in &mut b {
+            cue.start_ms += 6000;
+            cue.end_ms += 6000;
+        }
+        let encode = |texts: &[String]| {
+            Ok(texts
+                .iter()
+                .map(|text| {
+                    let i = text
+                        .split_whitespace()
+                        .last()
+                        .unwrap()
+                        .parse::<usize>()
+                        .unwrap();
+                    let mut v = vec![0.; 15];
+                    v[i] = 1.;
+                    v
+                })
+                .collect())
+        };
+        let left = passages(&a, 1, encode).unwrap();
+        let right = passages(&b, 1, encode).unwrap();
+        let matches = mutual_pins(&left, &right, &Cancel::default()).unwrap();
+        assert_eq!(matches.first(), Some(&(1, 1)));
+        assert!(matches.iter().any(|&(i, j)| i >= 7 && j == i - 1));
+        assert!(matches.iter().all(|&(i, j)| a[i].text == b[j].text));
+        assert!(matches.windows(2).all(|pair| pair[0].0 + 1 < pair[1].0));
+        assert!(mutual_pins(&left[..1], &right, &Cancel::default())
+            .unwrap()
+            .is_empty());
+    }
+    #[test]
     fn refuses_repeated_or_ambiguous_dialogue() {
         let repeated: Vec<_> = (0..14).map(|i| line(i, "Sure, fine.")).collect();
-        assert!(passages(&repeated, |_| panic!()).is_err());
+        assert!(passages(&repeated, 2, |_| panic!()).is_err());
         let p: Vec<_> = (0..12)
             .map(|i| Passage {
                 first: i,

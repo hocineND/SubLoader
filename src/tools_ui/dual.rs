@@ -282,7 +282,7 @@ impl Tools {
                         .add(egui::DragValue::new(self.merge_tolerance.get_or_insert(200)).range(0..=1000))
                         .labelled_by(label.id)
                         .changed();
-                    ui.weak("The top track sets timing. Use 0 for exact boundaries.");
+                    ui.weak("The top track sets preview timing. Use 0 for exact boundaries.");
                 });
                 for (id, name, encoding) in [
                     ("primary_encoding", "Top track", &mut self.encoding),
@@ -709,6 +709,13 @@ impl Tools {
                     "Different folders. Check the title and episode.",
                 );
             }
+            let (top, bottom) = (top.clone(), bottom.clone());
+            if warning.is_none() && request == PairRequest::Manual {
+                self.timing_transfer(ui, recent, &top, &bottom);
+                if self.pending.is_some() {
+                    return;
+                }
+            }
             if self.review.is_none() {
                 if request != PairRequest::Manual
                     || icons::primary(ui, Icon::DocumentSearch, "Generate preview", true, 0.).clicked()
@@ -722,7 +729,6 @@ impl Tools {
                 return;
             }
             if warning.is_none(){
-            let (top,bottom)=(top.clone(),bottom.clone());
             ui.collapsing("Dialogue matching and translation",|ui|{
             ui.label("Compare meaning across languages with Qwen3. Install it in Translate first. These actions send dialogue to local Ollama on this PC.");
             if ui.button("Compare this pair locally").clicked(){

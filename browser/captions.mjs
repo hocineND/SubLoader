@@ -12,7 +12,7 @@ function time(text) {
   return ((Number(h) * 60 + Number(m)) * 60 + Number(s)) * 1000 + Number(ms);
 }
 
-export function parse(text) {
+export function parse(text, preserveSrt = false) {
   if (text.length > maxBytes || text.includes("\0")) throw Error("Use UTF-8 subtitles up to 4 MiB.");
   const blocks = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").trim().split(/\n(?:[ \t]*\n)+/);
   const vtt = /^WEBVTT(?:[ \t\n]|$)/.test(blocks[0]);
@@ -34,7 +34,7 @@ export function parse(text) {
         amp: "&", lt: "<", gt: ">", nbsp: " ", lrm: "\u200e", rlm: "\u200f"
       })[key]).trim();
     if (!clean) throw Error("Empty subtitle dialogue.");
-    cues.push([start, end, clean]);
+    cues.push([start, end, preserveSrt && !vtt ? dialogue : clean]);
     if (cues.length > 12000) throw Error("Use up to 12,000 cues per file.");
   }
   if (!cues.length) throw Error("No timed dialogue found.");

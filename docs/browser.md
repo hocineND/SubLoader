@@ -2,7 +2,7 @@
 
 Use this optional extension to play local subtitles on an HTML video. It runs independently of the desktop app. Only add captions on a page you trust. **The page can read the entire caption track**, even when hidden. The extension sends no network requests and passes no file paths to the page.
 
-## Install SubLoader Browser 2.0 from dev
+## Install SubLoader Browser 2.1 from dev
 
 1. Choose **Extensions → Save browser extension ZIP…** in SubLoader. Extract it to a permanent folder. With a source checkout, use the [browser folder](../browser) directly.
 2. Open `edge://extensions` or `chrome://extensions`. Enable **Developer mode**, choose **Load unpacked** and select the folder containing manifest.json.
@@ -39,9 +39,20 @@ The shortcut keeps a tab-specific selection containing the top document ID, fram
 
 1. Open **Library → Add folder** in the extension and choose the folder where SubLoader saves subtitles. Approve read access in the folder picker. You can link several folders. The desktop app can stay closed.
 2. Return to the player and reopen the extension. The **Subtitles** panel suggests local files using the page title, year and episode indicators such as `S01E02` or `/watch/tv/224377/1/2`. Review the episode and language. For vague or localized titles, enter part of the filename or title and choose **Find**.
-3. Choose a top track and optionally a bottom track. **Browse** lets you mix files from elsewhere with library tracks. Only **Add subtitles** opens the selected library files and sends their timed text to the selected player.
+3. Choose a top track and optionally a bottom track. **Browse** lets you mix files from elsewhere with library tracks. Only **Add subtitles** sends the selected dialogue to the player. **Match timing** opens the selected pair for local review.
 
 The extension reads names from linked folders, including new downloads, each time you open it on a player or refresh. It scans up to 10,000 entries and five subfolder levels, showing up to 30 matches. It does not read the desktop app’s private database, poster matches or saved edits outside linked folders. Folder handles stay in this browser profile. If access expires, choose **Library → Reconnect**. **Forget** removes the link without changing files. On browsers without folder access, use **Choose file**.
+
+## Match subtitle timing
+
+Use this when the Arabic file fits the film and you want to keep an existing German translation. Click **Match timing** in the toolbar popup. If you have already selected both tracks, the popup reads them and passes their dialogue and timings directly to the new extension tab. It puts the Arabic track first when it recognizes the script. Otherwise choose the two files in the new tab.
+
+1. Put the correctly timed file under **Timing reference** and the existing translation under **Original wording**. Use **⇄** to reverse the roles. The matcher compares the pattern of pauses and durations, allowing for offsets, drift, extra dialogue, split lines and cuts. It does not translate or verify meaning.
+2. Check the opening, middle and ending. **Review** highlights uncertain matches. Select a row to move wording between neighboring rows, join or separate groups, or accept a match. When a whole section is off, use **Match two lines** to link the same sentence in both languages and recalculate. Recalculation replaces manual group edits. **Undo** restores the last review.
+3. **Download matched SRT** writes only the wording track, with the timing taken from the reference. A German sentence spanning two Arabic cues uses the entire interval. Two German cues for one Arabic cue are joined with a line break. Unmatched reference cues stay empty. **Unplaced** lists German lines without reference timestamps. Attach them to a nearby match or save them separately with their original times before exporting. Changes are held only in this tab.
+4. Use the resulting SRT in the player with your unchanged Arabic file. For two independently styled languages, select the German result as the top track and the original Arabic file as the bottom track.
+
+In the desktop app, **Dual subtitles → Match subtitle timing → Save review…** creates a self-contained HTML file containing both original SRT tracks. Keep the file private. The optional **Save with Qwen3…** action uses an installed local Ollama model to suggest removable sentence links. The normal workflow runs without a model. Review files support up to 12,000 sorted cues per track. Local model matching requires 8–5,000 cues and at least eight usable unique passages on each side.
 
 ## Play subtitles
 

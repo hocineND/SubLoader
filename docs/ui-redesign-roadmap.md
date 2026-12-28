@@ -12,6 +12,7 @@ The [project roadmap](roadmap.md) defines the acceptance tests for each version.
 | 1.0.3 | Search results | Explain the ranking and show provider availability without hiding usable matches. |
 | 1.1.x | Translate and Dual subtitles | Check model selection, download progress, language choices, matching feedback and cancellation at desktop and touch sizes. |
 | 1.2.0 | Extensions and [browser popup](browser.md) | Check file selection, player choice, timing, RTL punctuation and fullscreen playback. |
+| 1.3.0 | Search and [title details](../POSTERS.md) | Browse popular titles, combine filters and return from results with the original gallery intact. |
 
 ## Current development branch
 

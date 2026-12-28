@@ -52,7 +52,7 @@ See the [navigation map](docs/README.md#where-each-sidebar-button-goes) and [but
 2. Enable online search and enter your personal API key from [SubDL](https://subdl.com/panel/api), [OpenSubtitles](https://www.opensubtitles.com/) or [SubSource](https://subsource.net/api-docs). Alternatively, choose a local subtitle folder or configure a local library.
 3. Save credentials and choose download preferences.
 4. Type a title and press Enter or select the magnifying glass. **All** includes movies and TV series. Use the language chip to change the saved languages. With one configured source SubLoader uses it automatically. With several, choose a source or leave **All sources** selected.
-5. Choose the [poster](POSTERS.md) matching the year and type. For a series, choose from the returned seasons and episodes. **Find another episode** requests a season or episode missing from the first results. **Settings → Providers → Show posters** switches between poster and direct search.
+5. For discovery, leave the field empty and select **Browse popular on Cinemeta**. Filter by genre or year. Choose the [poster](POSTERS.md) matching the year and type. For a series, choose from the returned seasons and episodes. **Find another episode** requests a season or episode missing from the first results. **Settings → Providers → Show posters** switches between poster and direct search.
 6. Download the desired release. Episodes go in `Series (Year)/Season 02/S02E03/`, with all languages together. Movies use `Movie (Year)/`. The catalog year is omitted when unavailable. Season packs split into episode folders when filenames identify a single episode in that season. Other entries stay at season level. Existing files are left in place.
 
 SubSource uses one combined language request for each of up to four title matches and shows the first 100 results per title. See its [terms](https://subsource.net/terms) before using downloads. Local folder search reads filenames up to five directories deep and stops after 10,000 entries or 2,000 matches.
@@ -141,7 +141,7 @@ The [project roadmap](docs/roadmap.md) tracks planned work and acceptance tests.
 | 1.0.3 | Additional subtitle providers and quality ranking |
 | 1.1.x | Local translation, downloadable models and multilingual dialogue matching |
 | 1.2.0 | [Browser subtitles](docs/browser.md) on dev, Windows verification pending |
-| 1.3.0 | Media discovery and richer metadata |
+| 1.3.0 | [Popular movies and series, genre filters and title details](POSTERS.md) on dev |
 
 ## License and credits
 

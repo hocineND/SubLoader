@@ -81,10 +81,11 @@ These items describe the implementation on `dev`. See [model setup](user-flows.m
 - [x] Play one or two local tracks with native captions, per-line text direction, swap and timing controls.
 - [ ] Verify permissions, installation and fullscreen playback in both browsers on Windows using the [acceptance checks](browser.md#acceptance-checks).
 
-## Later milestones
+## 1.3.0 — Media discovery and richer metadata
 
-| Target | Planned scope |
-| --- | --- |
-| 1.3.0 | Media discovery and richer metadata |
+- [x] Browse popular movies and series on demand with the existing Cinemeta connection.
+- [x] Filter the current gallery by genre and year. Restore filters when returning from subtitle results.
+- [x] Show optional title details without blocking subtitle lookup. Validate the returned title ID and type before attaching metadata.
+- [ ] Complete the [Windows gallery checks](../POSTERS.md#manual-verification-before-release), including keyboard, touch and unavailable catalogs.
 
 See the [UI roadmap](ui-redesign-roadmap.md) for interaction details and performance targets.

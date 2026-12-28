@@ -11,6 +11,95 @@ use std::{
     time::Duration,
 };
 
+#[derive(Clone, Default)]
+struct Details {
+    genres: Vec<String>,
+    facts: String,
+    synopsis: String,
+    cast: String,
+    directors: String,
+}
+
+fn field(value: &Value, limit: usize) -> String {
+    value
+        .as_str()
+        .unwrap_or_default()
+        .chars()
+        .take(limit)
+        .filter(|c| !c.is_control() || c.is_whitespace())
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn details(row: &Value) -> Option<Details> {
+    let names = |key: &str, count| -> Vec<String> {
+        row[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(count)
+            .map(|v| field(v, 64))
+            .filter(|s| !s.is_empty())
+            .collect()
+    };
+    let genres = names("genres", 6);
+    let mut facts = Vec::new();
+    if !genres.is_empty() {
+        facts.push(genres.join(", "));
+    }
+    let runtime = field(&row["runtime"], 32);
+    if !runtime.is_empty() {
+        facts.push(runtime);
+    }
+    if let Some(score) = row["imdbRating"]
+        .as_f64()
+        .or_else(|| field(&row["imdbRating"], 10).parse().ok())
+        .filter(|n| (0.0..=10.0).contains(n))
+    {
+        facts.push(format!("IMDb {score:.1}/10"));
+    }
+    let info = Details {
+        genres,
+        facts: facts.join(" · "),
+        synopsis: field(&row["description"], 650),
+        cast: names("cast", 4).join(", "),
+        directors: names("director", 2).join(", "),
+    };
+    (!info.facts.is_empty()
+        || !info.synopsis.is_empty()
+        || !info.cast.is_empty()
+        || !info.directors.is_empty())
+    .then_some(info)
+}
+
+fn category(media: Media) -> &'static str {
+    if media == Media::Movie {
+        "movie"
+    } else {
+        "series"
+    }
+}
+
+fn matched_details(row: &Value, imdb: &str, media: Media) -> Option<Details> {
+    if row["id"].as_str()? != imdb || row["type"].as_str()? != category(media) {
+        return None;
+    }
+    details(row)
+}
+
+fn fetch_details(imdb: String, media: Media) -> Option<Details> {
+    let kind = category(media);
+    let url = Url::parse(&format!(
+        "https://v3-cinemeta.strem.io/meta/{kind}/{imdb}.json"
+    ))
+    .ok()?;
+    let bytes = get(&client()?, url, 2 * 1024 * 1024)?;
+    let data: Value = serde_json::from_slice(&bytes).ok()?;
+    matched_details(&data["meta"], &imdb, media)
+}
+
 #[derive(Clone)]
 pub(crate) struct Title {
     pub name: String,
@@ -18,9 +107,19 @@ pub(crate) struct Title {
     pub imdb: String,
     pub year: String,
     poster: Option<Url>,
+    details: Option<Details>,
 }
 
 impl Title {
+    fn matches(&self, year: &str, genre: &str) -> bool {
+        (year.is_empty() || self.year == year)
+            && (genre.is_empty()
+                || self
+                    .details
+                    .as_ref()
+                    .is_some_and(|d| d.genres.iter().any(|g| g == genre)))
+    }
+
     fn caption(&self) -> String {
         let kind = if self.media == Media::Movie {
             "Movie"
@@ -31,6 +130,13 @@ impl Title {
             kind.to_owned()
         } else {
             format!("{kind} · {}", self.year)
+        }
+    }
+
+    fn preview(&self) -> String {
+        match &self.details {
+            Some(info) if !info.facts.is_empty() => format!("{}\n{}", self.label(), info.facts),
+            _ => self.label(),
         }
     }
 
@@ -75,6 +181,12 @@ fn trusted(url: &Url) -> bool {
 }
 
 fn parse(row: &Value, media: Media) -> Option<Title> {
+    if row["type"]
+        .as_str()
+        .is_some_and(|kind| kind != category(media))
+    {
+        return None;
+    }
     let name = row["name"].as_str()?.trim();
     let imdb = row["id"].as_str()?;
     let digits = imdb.strip_prefix("tt")?;
@@ -105,6 +217,7 @@ fn parse(row: &Value, media: Media) -> Option<Title> {
         imdb: imdb.into(),
         year: year.into(),
         poster,
+        details: details(row),
     })
 }
 
@@ -134,7 +247,13 @@ fn get(client: &Client, url: Url, limit: u64) -> Option<Vec<u8>> {
 }
 
 fn catalog_url(query: &str, media: Media) -> Option<Url> {
-    let kind = if media == Media::Movie { "movie" } else { "series" };
+    let kind = category(media);
+    if query.is_empty() {
+        return Url::parse(&format!(
+            "https://v3-cinemeta.strem.io/catalog/{kind}/top.json"
+        ))
+        .ok();
+    }
     // Stremio extras are form fields in a path segment. Protect &, + and /.
     let mut encoder = Url::parse("https://v3-cinemeta.strem.io/").ok()?;
     encoder.query_pairs_mut().append_pair("search", query);
@@ -175,7 +294,10 @@ fn picture(url: Url) -> Option<egui::ColorImage> {
     ))
 }
 
-fn worker<T: Send + 'static>(ctx: &egui::Context, job: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
+fn worker<T: Send + 'static>(
+    ctx: &egui::Context,
+    job: impl FnOnce() -> T + Send + 'static,
+) -> Receiver<T> {
     let (tx, rx) = mpsc::channel();
     let wake = ctx.clone();
     std::thread::spawn(move || {
@@ -197,11 +319,85 @@ pub(crate) struct Picker {
     year_filter: String,
     back: bool,
     pub chosen: Option<Title>,
+    info_open: bool,
+    info_pending: Option<Receiver<Option<Details>>>,
+    info_failed: bool,
+    genre: String,
+    pub popular_failed: bool,
 }
 
 impl Picker {
     pub fn select(&mut self, title: Title) {
+        self.info_pending = None;
+        self.info_open = false;
+        self.info_failed = false;
         self.chosen = Some(title);
+    }
+
+    pub fn title_details(&mut self, ui: &mut egui::Ui, online: bool) {
+        let Some(title) = self.chosen.as_mut() else {
+            return;
+        };
+        if !online && title.details.is_none() {
+            self.info_pending = None;
+            self.info_open = false;
+            return;
+        }
+        let label = if self.info_open {
+            "Hide details"
+        } else {
+            "Title details"
+        };
+        if ui
+            .link(label)
+            .on_hover_text("View title information from Cinemeta")
+            .clicked()
+        {
+            self.info_open = !self.info_open;
+            self.info_failed = false;
+        }
+        if !self.info_open {
+            return;
+        }
+        if let Some(rx) = &self.info_pending {
+            match rx.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => (),
+                result => {
+                    self.info_pending = None;
+                    title.details = result.ok().flatten();
+                    self.info_failed = title.details.is_none();
+                    if let Some((card, _)) = self
+                        .cards
+                        .iter_mut()
+                        .find(|(t, _)| t.imdb == title.imdb && t.media == title.media)
+                    {
+                        card.details = title.details.clone();
+                    }
+                }
+            }
+        }
+        if let Some(info) = &title.details {
+            if !info.facts.is_empty() {
+                ui.strong(&info.facts);
+            }
+            if !info.synopsis.is_empty() {
+                ui.label(&info.synopsis);
+            }
+            if !info.directors.is_empty() {
+                ui.weak(format!("Director · {}", info.directors));
+            }
+            if !info.cast.is_empty() {
+                ui.weak(format!("Cast · {}", info.cast));
+            }
+        } else if self.info_failed {
+            ui.weak("Details unavailable. Close and reopen to retry.");
+        } else if online {
+            if self.info_pending.is_none() {
+                let (id, media) = (title.imdb.clone(), title.media);
+                self.info_pending = Some(worker(ui.ctx(), move || fetch_details(id, media)));
+            }
+            ui.weak("Loading details from Cinemeta…");
+        }
     }
 
     pub fn back_to_titles(&mut self) {
@@ -212,6 +408,7 @@ impl Picker {
         if !std::mem::take(&mut self.back) {
             return None;
         }
+        self.info_pending = None;
         self.chosen = None;
         Some((self.query.clone(), self.kind))
     }
@@ -283,6 +480,11 @@ impl Picker {
             self.cards = rows.into_iter().map(|t| (t, None)).collect();
             self.limited = limited;
             if self.cards.is_empty() {
+                if self.query.is_empty() {
+                    self.popular_failed = true;
+                    ui.ctx().request_repaint();
+                    return None;
+                }
                 ui.weak(if limited {
                     "Catalog unavailable. Searching by text…"
                 } else {
@@ -310,7 +512,8 @@ impl Picker {
         if let Some(chosen) = &self.chosen {
             ui.horizontal(|ui| {
                 if !self.cards.is_empty()
-                    && icons::action(ui, Icon::ChevronLeft, None, "Back to titles", 38., true).clicked()
+                    && icons::action(ui, Icon::ChevronLeft, None, "Back to titles", 38., true)
+                        .clicked()
                 {
                     self.back = true;
                 }
@@ -334,6 +537,15 @@ impl Picker {
             return None;
         }
 
+        let popular = self.query.is_empty();
+        let mut genres: Vec<_> = self
+            .cards
+            .iter()
+            .filter_map(|(t, _)| t.details.as_ref())
+            .flat_map(|d| d.genres.iter())
+            .collect();
+        genres.sort_unstable();
+        genres.dedup();
         let mut years: Vec<_> = self
             .cards
             .iter()
@@ -343,17 +555,38 @@ impl Picker {
         years.sort_unstable_by(|a, b| b.cmp(a));
         years.dedup();
         let mut close = false;
+        let count = self
+            .cards
+            .iter()
+            .filter(|(t, _)| t.matches(&self.year_filter, &self.genre))
+            .count();
         ui.horizontal_wrapped(|ui| {
-            let count = self
-                .cards
-                .iter()
-                .filter(|(t, _)| self.year_filter.is_empty() || t.year == self.year_filter)
-                .count();
-            ui.strong(if count == 1 {
-                "1 title".to_owned()
+            if popular {
+                ui.strong(format!("Popular · {count}"));
             } else {
-                format!("{count} titles")
-            });
+                ui.strong(if count == 1 {
+                    "1 title".to_owned()
+                } else {
+                    format!("{count} titles")
+                });
+            }
+            if popular && genres.len() > 1 {
+                let current = if self.genre.is_empty() {
+                    "All genres"
+                } else {
+                    &self.genre
+                };
+                let menu = egui::ComboBox::from_id_salt("poster_genre")
+                    .selected_text(current.to_owned())
+                    .width(120.)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.genre, String::new(), "All genres");
+                        for genre in genres {
+                            ui.selectable_value(&mut self.genre, genre.clone(), genre.as_str());
+                        }
+                    });
+                icons::named(ui, &menu.response, "Filter popular titles by genre");
+            }
             if years.len() > 1 {
                 let current = if self.year_filter.is_empty() {
                     "All years"
@@ -380,8 +613,7 @@ impl Picker {
                 self.list = !self.list;
             }
             close = ui
-                .link("Search by text")
-                .on_hover_text("Search subtitle sources without selecting a title")
+                .link(if popular { "Close" } else { "Search by text" })
                 .clicked();
         });
         if close {
@@ -395,9 +627,15 @@ impl Picker {
 
         let mut picked = None;
         let year = &self.year_filter;
+        let genre = &self.genre;
+        let visible = |t: &Title| t.matches(year, genre);
+        if count == 0 {
+            ui.weak("No titles match. Try another genre or year.");
+            return None;
+        }
         if self.list {
             for (title, _) in &self.cards {
-                if !year.is_empty() && &title.year != year {
+                if !visible(title) {
                     continue;
                 }
                 let row = ui.selectable_label(false, title.label());
@@ -405,7 +643,10 @@ impl Picker {
                 if row.gained_focus() {
                     row.scroll_to_me(None);
                 }
-                if row.on_hover_text(&title.imdb).clicked() {
+                if row
+                    .on_hover_text(format!("{}\n{}", title.preview(), title.imdb))
+                    .clicked()
+                {
                     picked = Some(title.clone());
                 }
             }
@@ -418,83 +659,95 @@ impl Picker {
         let gap = ui.spacing().item_spacing.x.max(12.);
         let (columns, card) = grid_size(ui.available_width(), gap);
         let mut shown = 0;
-        egui::Grid::new(("posters", &self.query, self.kind.label(), year, columns))
-            .spacing(egui::vec2(gap, 18.))
-            .show(ui, |ui| {
-                for (i, (title, texture)) in cards.iter_mut().enumerate() {
-                    if !year.is_empty() && &title.year != year {
-                        continue;
-                    }
-                    let tile = ui.vertical(|ui| {
-                        ui.set_width(card);
-                        let (rect, _) =
-                            ui.allocate_exact_size(egui::vec2(card, card * 1.5), egui::Sense::hover());
-                        ui.painter()
-                            .rect_filled(rect, 6, ui.visuals().widgets.inactive.bg_fill);
-                        if let Some(handle) = texture {
-                            let size = handle.size_vec2();
-                            let scale = (rect.width() / size.x).min(rect.height() / size.y);
-                            let dst = egui::Rect::from_center_size(rect.center(), size * scale);
-                            ui.painter().image(
-                                handle.id(),
-                                dst,
-                                egui::Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(1., 1.)),
-                                egui::Color32::WHITE,
-                            );
-                        } else {
-                            if ui.is_enabled() && ui.is_rect_visible(rect) && images.len() < 3 {
-                                if let Some(url) = title.poster.take() {
-                                    images.push((i, worker(ui.ctx(), move || picture(url))));
-                                }
-                            }
-                            let loading = title.poster.is_some() || images.iter().any(|(idx, _)| *idx == i);
-                            ui.painter().text(
-                                rect.center(),
-                                egui::Align2::CENTER_CENTER,
-                                if loading { "Loading…" } else { "No poster" },
-                                egui::FontId::proportional(13.),
-                                crate::theme::secondary(ui.visuals().dark_mode),
-                            );
-                        }
-                        ui.add(
-                            egui::Label::new(egui::RichText::new(&title.name).strong())
-                                .truncate()
-                                .selectable(false),
-                        );
-                        ui.add(
-                            egui::Label::new(egui::RichText::new(title.caption()).weak())
-                                .truncate()
-                                .selectable(false),
-                        );
-                    });
-
-                    // Artwork and caption form a single keyboard and pointer target.
-                    let id = ui.make_persistent_id(("title_card", i));
-                    let response = ui.interact(tile.response.rect, id, egui::Sense::click());
-                    let label = title.label();
-                    response.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label.as_str())
-                    });
-                    if response.gained_focus() {
-                        response.scroll_to_me(None);
-                    }
-                    if response.hovered() || response.has_focus() {
-                        ui.painter().rect_stroke(
-                            response.rect.expand(3.),
-                            6,
-                            egui::Stroke::new(2., crate::theme::accent(ui.visuals().dark_mode)),
-                            egui::StrokeKind::Inside,
-                        );
-                    }
-                    if response.on_hover_text(label).clicked() {
-                        picked = Some(title.clone());
-                    }
-                    shown += 1;
-                    if shown % columns == 0 {
-                        ui.end_row();
-                    }
+        egui::Grid::new((
+            "posters",
+            &self.query,
+            self.kind.label(),
+            year,
+            genre,
+            columns,
+        ))
+        .spacing(egui::vec2(gap, 18.))
+        .show(ui, |ui| {
+            for (i, (title, texture)) in cards.iter_mut().enumerate() {
+                if !visible(title) {
+                    continue;
                 }
-            });
+                let tile = ui.vertical(|ui| {
+                    ui.set_width(card);
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(card, card * 1.5), egui::Sense::hover());
+                    ui.painter()
+                        .rect_filled(rect, 6, ui.visuals().widgets.inactive.bg_fill);
+                    if let Some(handle) = texture {
+                        let size = handle.size_vec2();
+                        let scale = (rect.width() / size.x).min(rect.height() / size.y);
+                        let dst = egui::Rect::from_center_size(rect.center(), size * scale);
+                        ui.painter().image(
+                            handle.id(),
+                            dst,
+                            egui::Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(1., 1.)),
+                            egui::Color32::WHITE,
+                        );
+                    } else {
+                        if ui.is_enabled() && ui.is_rect_visible(rect) && images.len() < 3 {
+                            if let Some(url) = title.poster.take() {
+                                images.push((i, worker(ui.ctx(), move || picture(url))));
+                            }
+                        }
+                        let loading =
+                            title.poster.is_some() || images.iter().any(|(idx, _)| *idx == i);
+                        ui.painter().text(
+                            rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            if loading { "Loading…" } else { "No poster" },
+                            egui::FontId::proportional(13.),
+                            crate::theme::secondary(ui.visuals().dark_mode),
+                        );
+                    }
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(&title.name).strong())
+                            .truncate()
+                            .selectable(false),
+                    );
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(title.caption()).weak())
+                            .truncate()
+                            .selectable(false),
+                    );
+                });
+
+                // Artwork and caption form a single keyboard and pointer target.
+                let id = ui.make_persistent_id(("title_card", i));
+                let response = ui.interact(tile.response.rect, id, egui::Sense::click());
+                let label = title.label();
+                response.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::WidgetType::Button,
+                        ui.is_enabled(),
+                        label.as_str(),
+                    )
+                });
+                if response.gained_focus() {
+                    response.scroll_to_me(None);
+                }
+                if response.hovered() || response.has_focus() {
+                    ui.painter().rect_stroke(
+                        response.rect.expand(3.),
+                        6,
+                        egui::Stroke::new(2., crate::theme::accent(ui.visuals().dark_mode)),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                if response.on_hover_text(title.preview()).clicked() {
+                    picked = Some(title.clone());
+                }
+                shown += 1;
+                if shown % columns == 0 {
+                    ui.end_row();
+                }
+            }
+        });
         ui.hyperlink_to("Titles from Cinemeta", "https://www.stremio.com/");
         picked
     }
@@ -507,8 +760,9 @@ mod tests {
 
     #[test]
     fn both_catalogs_share_the_first_row_without_losing_unpaired_matches() {
-        let title =
-            |name, media| parse(&json!({"name":name, "id":"tt1234567", "year":2024}), media).unwrap();
+        let title = |name, media| {
+            parse(&json!({"name":name, "id":"tt1234567", "year":2024}), media).unwrap()
+        };
         let titles = combined_titles(
             vec![title("First", Media::Movie), title("Second", Media::Movie)],
             vec![title("First", Media::Series)],
@@ -613,7 +867,10 @@ mod tests {
         assert_eq!(url.path(), "/catalog/movie/top/search=A%2FB%20%231%3F.json");
         assert!(url.query().is_none());
         let encoded = catalog_url("A&B + C", Media::Series).unwrap();
-        assert_eq!(encoded.path(), "/catalog/series/top/search=A%26B%20%2B%20C.json");
+        assert_eq!(
+            encoded.path(),
+            "/catalog/series/top/search=A%26B%20%2B%20C.json"
+        );
     }
 
     #[test]
@@ -636,5 +893,102 @@ mod tests {
         assert_eq!(parse(&row, Media::Movie).unwrap().year, "2026");
         row["id"] = json!("tt1234567&extra=1");
         assert!(parse(&row, Media::Movie).is_none());
+    }
+
+    #[test]
+    fn popular_uses_catalog_without_blank_search() {
+        for (media, path) in [
+            (Media::Movie, "/catalog/movie/top.json"),
+            (Media::Series, "/catalog/series/top.json"),
+        ] {
+            assert_eq!(catalog_url("", media).unwrap().path(), path);
+        }
+    }
+
+    #[test]
+    fn details_require_matching_id_and_type_and_bound_text() {
+        let row = json!({"id":"tt1234567", "type":"movie", "name":"Test",
+            "genres":["Drama", null, "History"], "runtime":"90 min", "imdbRating":"8.5",
+            "description":"أ".repeat(900), "cast":["A","B","C","D","E"]});
+        let info = matched_details(&row, "tt1234567", Media::Movie).unwrap();
+        assert_eq!(info.facts, "Drama, History · 90 min · IMDb 8.5/10");
+        assert_eq!(info.synopsis.chars().count(), 650);
+        assert_eq!(info.cast, "A, B, C, D");
+        assert!(matched_details(&row, "tt1234568", Media::Movie).is_none());
+        assert!(matched_details(&row, "tt1234567", Media::Series).is_none());
+        assert!(parse(&row, Media::Series).is_none());
+        assert!(details(&json!({"imdbRating": 12, "description":null})).is_none());
+    }
+
+    #[test]
+    fn popular_filters_survive_back_and_clear_on_typing() {
+        let title = parse(
+            &json!({"id":"tt1234567","name":"Test","year":2024,
+            "genres":["Crime","Drama"]}),
+            Media::Movie,
+        )
+        .unwrap();
+        assert!(title.matches("2024", "Drama"));
+        assert!(!title.matches("2023", "Drama"));
+        assert!(!title.matches("", "Comedy"));
+        let mut picker = Picker {
+            cards: vec![(title.clone(), None)],
+            genre: "Drama".into(),
+            year_filter: "2024".into(),
+            ..Default::default()
+        };
+        picker.select(title);
+        picker.back_to_titles();
+        assert_eq!(picker.take_back(), Some((String::new(), Media::All)));
+        picker.reset_if_changed("", Media::All, true);
+        assert!(picker.browsing());
+        assert_eq!(picker.genre, "Drama");
+        assert_eq!(picker.year_filter, "2024");
+        picker.reset_if_changed("new", Media::All, true);
+        assert!(!picker.browsing());
+        assert!(picker.genre.is_empty());
+    }
+
+    #[test]
+    fn offline_title_view_does_not_dispatch_metadata_request() {
+        let mut picker = Picker::default();
+        picker.select(parse(&json!({"id":"tt1234567","name":"Test"}), Media::Movie).unwrap());
+        picker.info_open = true;
+        let _ = egui::Context::default().run_ui(Default::default(), |ui| {
+            picker.title_details(ui, false);
+        });
+        assert!(!picker.info_open && picker.info_pending.is_none());
+    }
+
+    #[test]
+    fn unavailable_popular_catalog_leaves_a_retry_instead_of_a_selection() {
+        let (tx, rx) = mpsc::channel();
+        let mut picker = Picker {
+            lookup: Some(PendingQuery::start(
+                |_| (Vec::new(), true),
+                move || {
+                    let _ = tx.send(());
+                },
+            )),
+            ..Default::default()
+        };
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let _ = egui::Context::default().run_ui(Default::default(), |ui| {
+            assert!(picker.show(ui).is_none());
+        });
+        assert!(picker.popular_failed && !picker.browsing());
+        assert!(picker.chosen.is_none());
+    }
+
+    #[test]
+    fn selecting_another_title_drops_pending_details() {
+        let mut picker = Picker::default();
+        let (tx, rx) = mpsc::channel();
+        picker.info_pending = Some(rx);
+        picker.info_open = true;
+        picker.select(parse(&json!({"id":"tt1234567","name":"Other"}), Media::Series).unwrap());
+        assert!(tx.send(Some(Details::default())).is_err());
+        assert!(!picker.info_open);
+        assert!(picker.chosen.unwrap().details.is_none());
     }
 }

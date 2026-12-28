@@ -448,9 +448,12 @@ fn result_controls(app: &mut App, ui: &mut egui::Ui, available: bool) {
     }
 }
 
-fn subtitle_detail(app: &mut App, ui: &mut egui::Ui, available: bool) {
+fn subtitle_detail(app: &mut App, ui: &mut egui::Ui, choices: &[Provider]) {
+    let available = !choices.is_empty();
     if app.posters.chosen.is_some() {
         app.posters.show(ui);
+        let allowed = catalog_allowed(app.prefs.poster_search, app.search_provider, choices);
+        app.posters.title_details(ui, allowed);
         if let Some((query, kind)) = app.posters.take_back() {
             app.title = query;
             app.media = kind;
@@ -515,7 +518,14 @@ fn discover(app: &mut App, ui: &mut egui::Ui, choices: &[Provider]) {
     }
     let length = app.title.trim().chars().count();
     let use_catalog = catalog && (2..=160).contains(&length);
-    if submit && length > 0 {
+    if catalog && length == 0 {
+        if app.posters.popular_failed {
+            ui.weak("Popular titles unavailable. Retry or search by name.");
+        }
+        if submit || (!app.posters.browsing() && ui.link("Browse popular on Cinemeta").clicked()) {
+            app.posters.lookup(ui, "", app.media);
+        }
+    } else if submit && length > 0 {
         if !use_catalog {
             start_search(app, ui, String::new(), String::new());
             return;
@@ -534,7 +544,7 @@ fn discover(app: &mut App, ui: &mut egui::Ui, choices: &[Provider]) {
         app.media = title.media;
         app.posters.select(title);
         start_search(app, ui, String::new(), String::new());
-    } else if !app.posters.browsing() {
+    } else if length > 0 && !app.posters.browsing() {
         // Only a completed empty lookup or an explicit text fallback reaches here.
         start_search(app, ui, String::new(), String::new());
     }
@@ -591,7 +601,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
         .auto_shrink([false, true])
         .show(ui, |ui| {
             if app.searched {
-                subtitle_detail(app, ui, !choices.is_empty());
+                subtitle_detail(app, ui, &choices);
             } else {
                 discover(app, ui, &choices);
             }

@@ -2,6 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {runInNewContext} from "node:vm";
+import {hasAllSites,changeAllSites,syncDetector} from "../browser/automatic-access.mjs";
 import {parse,player} from "../browser/captions.mjs";
 import {hostPattern,inspectPage,inspectSite,readSelection} from "../browser/frames.mjs";
 
@@ -124,7 +125,16 @@ test("host permissions accept a bare HTTPS origin and never broaden to wildcard 
   }
 });
 
-function popupElements(t) {
+function popupElements(t, manual = true) {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis,"localStorage");
+  const values = new Map(manual ? [["per-site","yes"]] : []);
+  Object.defineProperty(globalThis,"localStorage",{configurable:true,value:{
+    getItem:key=>values.get(key), setItem:(key,value)=>values.set(key,value)
+  }});
+  t.after(()=>{
+    if (descriptor) Object.defineProperty(globalThis,"localStorage",descriptor);
+    else delete globalThis.localStorage;
+  });
   const prior = globalThis.document;
   t.after(() => {
     globalThis.document = prior;
@@ -427,4 +437,323 @@ test("Use this player passes a tab-specific selection to the popup", async t => 
       assert.deepEqual(calls,[{target:{tabId:18}},{tabId:18,popup:embedded}]);
     }
   });
+});
+
+
+const both = ["http://*/*","https://*/*"];
+
+function browser(t) {
+  const previous = globalThis.chrome;
+  t.after(() => {
+    if (previous === undefined) delete globalThis.chrome;
+    else globalThis.chrome = previous;
+  });
+  const requested = [], removed = [], grants = new Set(["https://player.example/*"]);
+  const scripts = new Map(), events = {};
+  const event = name => ({addListener(fn) {
+    assert.equal(events[name],undefined, "Only one listener for " + name);
+    events[name] = fn;
+  }});
+  globalThis.chrome = {
+    runtime:{onInstalled:event("install"),onStartup:event("startup")},
+    contextMenus:{create(){},onClicked:event("clicked")},
+    permissions:{
+      onAdded:event("added"), onRemoved:event("removed"),
+      contains:async spec => spec.origins.every(o => grants.has(o)),
+      request:async spec => {
+        requested.push(spec);
+        for (const o of spec.origins) grants.add(o);
+        return true;
+      },
+      remove:async spec => {
+        removed.push(spec);
+        for (const o of spec.origins) grants.delete(o);
+        return true;
+      }
+    },
+    scripting:{
+      getRegisteredContentScripts:async ({ids}) => ids.flatMap(id => scripts.get(id) || []),
+      registerContentScripts:async ([script]) => {
+        if (scripts.has(script.id)) throw Error("Duplicate script ID");
+        scripts.set(script.id,script);
+      },
+      unregisterContentScripts:async ({ids}) => {
+        for (const id of ids) if (!scripts.delete(id)) throw Error("No such script");
+      }
+    }
+  };
+  return {grants,scripts,requested,removed,events};
+}
+
+test("all-site access requests only HTTP(S) during the click and revokes only the wildcard patterns", async t => {
+  const {grants,scripts,requested,removed} = browser(t);
+  assert.equal(await hasAllSites(),false);
+  const granted = changeAllSites(true);
+  assert.deepEqual(requested,[{origins:both}]);
+  assert.equal(await granted,true);
+  assert.equal(await hasAllSites(),true);
+  const [script] = scripts.values();
+  assert.deepEqual(script.matches,both);
+  assert.deepEqual(script.js,["player.js","detector.js"]);
+  assert.equal(script.runAt,"document_idle");
+  assert.equal(script.world,"ISOLATED");
+  assert.ok(script.allFrames && script.matchOriginAsFallback && script.persistAcrossSessions);
+  scripts.set("unrelated",{id:"unrelated"});
+  const revoked = changeAllSites(false);
+  assert.deepEqual(removed,[{origins:both}]);
+  assert.equal(await revoked,true);
+  assert.deepEqual([...scripts.keys()],["unrelated"]);
+  assert.deepEqual([...grants],["https://player.example/*"]);
+});
+
+test("declining a grant or granting only one scheme leaves discovery off", async t => {
+  const {grants,scripts} = browser(t);
+  chrome.permissions.request = async () => false;
+  assert.equal(await changeAllSites(true),false);
+  grants.add(both[1]);
+  await syncDetector();
+  assert.equal(scripts.size,0);
+});
+
+test("older chromium retries only an unsupported matchOriginAsFallback option", async t => {
+  const {scripts} = browser(t);
+  const register = chrome.scripting.registerContentScripts;
+  chrome.scripting.registerContentScripts = async ([spec]) => {
+    if ("matchOriginAsFallback" in spec) throw TypeError("Unexpected property: matchOriginAsFallback");
+    await register([spec]);
+  };
+  assert.equal(await changeAllSites(true),true);
+  const [script] = scripts.values();
+  assert.equal(script.matchOriginAsFallback,undefined);
+  assert.deepEqual(script.matches,both);
+  scripts.clear();
+  chrome.scripting.registerContentScripts = async () => { throw Error("Missing file"); };
+  await assert.rejects(syncDetector(),/Missing file/);
+});
+
+test("worker repairs missing registrations and handles grant changes without a live popup", async t => {
+  const {grants,scripts,events} = browser(t);
+  await import("../browser/context.mjs?automatic-worker");
+  await events.install();
+  assert.equal(scripts.size,0);
+  for (const o of both) grants.add(o);
+  await Promise.all([events.added(),syncDetector()]);
+  assert.equal(scripts.size,1);
+  scripts.clear();
+  await events.startup();
+  assert.equal(scripts.size,1);
+  grants.delete(both[0]);
+  await events.removed();
+  assert.equal(scripts.size,0);
+});
+
+test("revocation during registration leaves no automatic listener registered", async t => {
+  const {grants,scripts} = browser(t);
+  const register = chrome.scripting.registerContentScripts;
+  chrome.scripting.registerContentScripts = async scripts => {
+    grants.delete(both[0]);
+    await register(scripts);
+  };
+  await changeAllSites(true);
+  assert.equal(scripts.size,0);
+});
+
+test("automatic scans cross frame origins but captions stay pinned to the chosen document and video", async t => {
+  const {collectPlayers,playerChoices,playerCommand} = await import("../browser/automatic.mjs");
+  const source = file => readFileSync(new URL("../browser/"+file,import.meta.url),"utf8");
+  const id = "subloader", getURL = path => "chrome-extension://"+id+"/"+path;
+  const popup = {id,url:getURL("popup.html")}, listeners = new Set(), deliveries = [];
+  let granted = true, active = 37;
+  const docs = [
+    {documentId:"top",origin:"https://watch.example",width:1800,paused:true},
+    {documentId:"mini",origin:"https://preview.example",width:320},
+    {documentId:"host",origin:"https://player.example",width:500},
+    {documentId:"movie",origin:"https://player.example",width:1200,url:"about:blank"}
+  ];
+  for (const [frameId,d] of docs.entries()) {
+    const track = {cues:[],addCue(cue){this.cues.push(cue)}};
+    class VTTCue {constructor(start,end,text){Object.assign(this,{start,end,text})}}
+    d.video = {isConnected:true,paused:!!d.paused,ownerDocument:{defaultView:{VTTCue}},
+      getBoundingClientRect:()=>({width:d.width,height:d.width/2}),addTextTrack:()=>track,track};
+    const runtime = {id,getURL,onMessage:{addListener:fn=>{d.receive=fn}},sendMessage:async msg=>{
+      const sender = {id,tab:{id:37},frameId,documentId:d.documentId,origin:d.origin};
+      for (const fn of listeners) fn(structuredClone(msg),sender);
+    }};
+    d.context = {chrome:{runtime},location:new URL(d.url||d.origin),origin:d.origin,
+      document:{querySelectorAll:s=>s==="video"?[d.video]:[]}};
+  }
+  const prior = globalThis.chrome;
+  t.after(()=>{if(prior===undefined) delete globalThis.chrome; else globalThis.chrome=prior});
+  globalThis.chrome = {
+    permissions:{contains:async()=>granted},
+    runtime:{id,onMessage:{addListener:fn=>listeners.add(fn),removeListener:fn=>listeners.delete(fn)}},
+    scripting:{executeScript:async ({files,target})=>{
+      assert.deepEqual(target,{tabId:37,allFrames:true});
+      for (const d of docs) for (const file of files) runInNewContext(source(file),d.context);
+    }},
+    tabs:{query:async()=>[{id:active}],sendMessage:async (tabId,msg,target)=>{
+      assert.equal(tabId,37);
+      const recipients = docs.filter(d=>!target || target.documentId===d.documentId);
+      if (!recipients.length) throw Error("No matching document");
+      let reply;
+      for (const d of recipients) {
+        if (msg.options?.sources) deliveries.push(d.documentId);
+        d.receive(structuredClone(msg),popup,result=>{reply??=structuredClone(result)});
+      }
+      return reply;
+    }}
+  };
+
+  const choices = playerChoices(await collectPlayers(37,true));
+  assert.equal(listeners.size,0);
+  assert.deepEqual(choices.map(c=>c.doc.documentId),["movie","host","mini","top"]);
+  const apply = () => playerCommand(choices[0],"apply",{sources:[[[10,1000,"Hello"]]]});
+  await apply();
+  assert.deepEqual(deliveries,["movie"]);
+  assert.deepEqual(docs.map(d=>d.video.track.cues.length),[0,0,0,1]);
+  assert.match(docs[3].video.track.cues[0].text,/Hello/);
+
+  granted=false;
+  await assert.rejects(collectPlayers(37),/permission/i);
+  await assert.rejects(apply(),/permission/i);
+  granted=true;
+  active=48;
+  await assert.rejects(apply(),/tab changed/i);
+  active=37;
+  assert.deepEqual(deliveries,["movie"]);
+
+  // Same index after a DOM replacement, then same frame ID after a navigation.
+  const movie=docs[3];
+  movie.video={...movie.video,addTextTrack:()=>assert.fail("captioned replacement video")};
+  await assert.rejects(apply(),/video changed/i);
+  deliveries.length=0;
+  movie.documentId="replacement";
+  await assert.rejects(apply(),/document changed/i);
+  assert.deepEqual(deliveries,[]);
+});
+
+test("popup asks once, discovers delayed playback, reopens on the active session and turns off", async t => {
+  const controls = popupElements(t,false);
+  const {scripts,requested,removed} = browser(t);
+  const listeners = new Set(), calls = [];
+  const host = "https://movie.example", tabId = 9;
+  const sender = {id:"test",tab:{id:tabId},origin:host,frameId:12,documentId:"film"};
+  let playing = false, session = false;
+  function info() {
+    return {origin:host,metrics:[{playing,area:800000}],ids:[51],
+      videos:["Video 1 · Playing"],active:session?0:-1,count:session?1:0,delay:0,hidden:false};
+  }
+  chrome.runtime.id = "test";
+  chrome.runtime.onMessage = {addListener:f=>listeners.add(f),removeListener:f=>listeners.delete(f)};
+  chrome.permissions.getAll = async()=>({origins:[]});
+  chrome.scripting.executeScript = async ({files}) => {
+    if (files) return [];
+    return [{frameId:0,documentId:"top",result:{embeds:[],videos:[],count:0,origin:"https://watch.example"}}];
+  };
+  chrome.tabs = {
+    query:async()=>[{id:tabId}],
+    sendMessage:async(id,msg,scope)=>{
+      calls.push({id,msg,scope});
+      if (msg.kind==="subloader:scan") {
+        if (playing) for (const receive of listeners) {
+          const report={kind:"subloader:videos",id:msg.id,info:info()};
+          receive(report,{...sender,tab:{id:30},documentId:"different-tab"});
+          receive({...report,id:"expired"},{...sender,documentId:"old-scan"});
+          receive(report,{...sender,id:"other-extension",documentId:"spoof"});
+          receive(report,sender);
+        }
+        return true;
+      }
+      if (msg.command==="apply") {
+        session=true;
+        return {message:"Loaded"};
+      }
+      return info();
+    }
+  };
+  const waitUntil = async condition => {
+    const start=Date.now();
+    while (!condition()) {
+      if (Date.now()-start>5000) throw Error("Popup timed out: "+controls.status.textContent);
+      await new Promise(resolve=>setTimeout(resolve,20));
+    }
+  };
+  await import("../browser/popup.mjs?first-open");
+  await waitUntil(()=>controls.automatic.disabled===false);
+  assert.equal(controls.allOffer.hidden,false);
+  assert.equal(controls.sites.hidden,true);
+  assert.equal(requested.length,0);
+  await controls.enableAll.onclick();
+  assert.equal(requested.length,1);
+  assert.equal(controls.allActive.hidden,false);
+  assert.equal(scripts.size,1);
+  assert.equal(controls.controls.hidden,true);
+  playing=true;
+  await waitUntil(()=>controls.controls.hidden===false);
+  assert.equal(controls.video.options.length,1);
+  assert.match(controls.recipient.textContent,/movie\.example/);
+  const bytes=readFileSync(new URL("../docs/samples/morning.de.srt",import.meta.url));
+  controls.first.files=[{size:bytes.length,arrayBuffer:async()=>bytes}];
+  controls.first.onchange();
+  await controls.apply.onclick();
+  const added=calls.find(c=>c.msg.command==="apply");
+  assert.deepEqual(added.scope,{documentId:"film"});
+  assert.equal(added.msg.options.videoId,51);
+  assert.equal(controls.session.hidden,false);
+  controls.first.files=[];
+  await import("../browser/popup.mjs?second-open");
+  await waitUntil(()=>controls.automatic.disabled===false);
+  assert.equal(requested.length,1);
+  assert.equal(controls.session.hidden,false);
+  assert.equal(controls.allOffer.hidden,true);
+  await controls.disableAll.onclick();
+  assert.deepEqual(removed,[{origins:both}]);
+  assert.equal(scripts.size,0);
+  assert.equal(controls.allOff.hidden,false);
+  assert.equal(controls.controls.hidden,true);
+  assert.equal(listeners.size,0);
+});
+
+test("the detector finds a visible shadow player and skips hidden, offscreen and opaque videos", () => {
+  const hidden = video(), offscreen = video(), movie = video();
+  hidden.checkVisibility = () => false;
+  offscreen.getBoundingClientRect = () => ({left:-900,width:800,height:450});
+  const host = {shadowRoot:page([movie])};
+  const document = {querySelectorAll:s => s === "video" ? [hidden,offscreen] : [host],fullscreenElement:host};
+  const context = {document,location:new URL("about:srcdoc"),origin:playerOrigin};
+  const inspect = runInNewContext("(" + player.toString() + ")",context);
+  const info = inspect("auto-inspect");
+  assert.equal(info.videos.length,1);
+  assert.equal(info.metrics[0].fullscreen,true);
+  assert.equal(info.metrics[0].area,800*450);
+  assert.equal(inspect("auto-inspect").ids[0],info.ids[0]);
+  context.origin = "null";
+  assert.equal(inspect("auto-inspect"),null);
+});
+
+test("an existing tab with no listener can still detect and target one document", async t => {
+  const {collectPlayers,playerChoices,playerCommand} = await import("../browser/automatic.mjs");
+  const prior = globalThis.chrome;
+  t.after(()=>{if(prior===undefined) delete globalThis.chrome; else globalThis.chrome=prior});
+  const movie = video(), inspect = isolatedPlayer(page([movie]));
+  const targets = [];
+  globalThis.chrome = {
+    permissions:{contains:async()=>true},
+    runtime:{onMessage:{addListener(){},removeListener(){}}},
+    tabs:{query:async()=>[{id:28}],sendMessage:async()=>{throw Error("No receiving end")}},
+    scripting:{executeScript:async ({files,func,target,args})=>{
+      if (files) throw Error("Listener unavailable");
+      assert.equal(func,player);
+      targets.push([args[0],target]);
+      return [{frameId:2,documentId:"film",result:inspect(...args)}];
+    }}
+  };
+  const [choice] = playerChoices(await collectPlayers(28,true));
+  assert.equal(choice.doc.origin,playerOrigin);
+  await playerCommand(choice,"apply",{sources:[sample("ar")]});
+  assert.deepEqual(targets,[
+    ["auto-inspect",{tabId:28,allFrames:true}],
+    ["apply",{tabId:28,documentIds:["film"]}]
+  ]);
+  assert.equal(movie.track.cues.length,2);
 });

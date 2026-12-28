@@ -1,8 +1,14 @@
 import {maxBytes,parse} from "./captions.mjs";
 import {call,changeAccess,inspectPage,inspectSite,readSelection} from "./frames.mjs";
 
+import {changeAllSites,hasAllSites} from "./automatic-access.mjs";
+import {collectPlayers,playerChoices,playerCommand} from "./automatic.mjs";
+
 const el = id => document.getElementById(id);
 let page, choices = [], selected;
+let automatic = false, autoTab, timer, generation = 0;
+let compactAccess = false;
+try { compactAccess = globalThis.localStorage?.getItem("per-site") === "yes"; } catch {}
 let selection = globalThis.location?.search || "";
 function status(text, error = false) {
   el("status").classList.toggle("error",error);
@@ -25,9 +31,12 @@ function clearFiles() {
 function selectVideo() {
   selected = choices[el("video").selectedIndex];
   const info = selected?.doc.info;
-  const count = info?.count || 0;
+  const ownSession = !selected?.doc.auto || selected.index === info.active;
+  const count = ownSession ? info?.count || 0 : 0;
+  el("recipient").hidden = !selected?.doc.auto;
+  el("recipient").textContent = selected?.doc.auto ? "Captions go to " + selected.doc.origin : "";
   el("controls").hidden = !selected;
-  el("tip").hidden = !!selected;
+  el("tip").hidden = !!selected || automatic;
   el("session").hidden = !count;
   el("active").textContent = count === 2 ? "Two tracks" : "One track";
   el("swap").hidden = count !== 2;
@@ -71,16 +80,84 @@ function preferredSite(page) {
     sites.find(s => s.allowed)?.origin || sites[0]?.origin || "";
 }
 
+function showAccess() {
+  el("automatic").hidden = false;
+  el("allActive").hidden = !automatic;
+  el("allOff").hidden = automatic || !compactAccess;
+  el("allOffer").hidden = automatic || compactAccess;
+}
+function rememberMode(compact) {
+  compactAccess = compact;
+  try { globalThis.localStorage?.setItem("per-site",compact ? "yes" : "no"); } catch {}
+  showAccess();
+}
+function stopPolling() {
+  clearTimeout(timer);
+  generation++;
+}
+function renderAutomatic(docs, previous) {
+  const next = playerChoices(docs);
+  const index = previous ? next.findIndex(c =>
+    c.doc.documentId === previous.doc.documentId && c.videoId === previous.videoId) : 0;
+  if (previous && index < 0 && next.length) {
+    renderVideos([]);
+    throw Error("The video changed. Refresh before choosing another player.");
+  }
+  choices = next;
+  el("video").replaceChildren(...choices.map(c => new Option(c.label)));
+  if (choices.length) el("video").selectedIndex = index;
+  selectVideo();
+}
+
+async function detect(token,attach) {
+  let docs;
+  try {
+    docs = await collectPlayers(autoTab,attach);
+  } catch (e) {
+    if (token !== generation) return;
+    if (!await hasAllSites()) { await run("refresh"); return; }
+    status(e.message,true);
+    return;
+  }
+  if (token !== generation || el("first").files.length || el("second").files.length) return;
+  renderAutomatic(docs);
+  status(selected ? (choices.length === 1 ? "Video detected" : choices.length+" videos found · Check the selected player")
+    : "Waiting for a video… Start playback in this tab.");
+  // Keep looking for late or replaced players only while the popup is open.
+  // An explicit choice, file picker or session operation freezes the target.
+  if (!selected?.doc.info.count) {
+    timer = setTimeout(()=>detect(token,false),selected ? 1800 : 850);
+  }
+}
+
 async function scan(preferred) {
+  stopPolling();
+  automatic = await hasAllSites();
+  showAccess();
   clearFiles();
   renderVideos([]);
   el("access").hidden = true;
   el("sites").hidden = true;
   page = undefined;
+  el("picked").hidden = !selection;
+  if (!automatic && !compactAccess && !selection) {
+    // The setup screen is shown once. Do not mix it with site-specific prompts.
+    el("tip").hidden = true;
+    status("");
+    return;
+  }
   const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
   if (!tab?.id) throw Error("No active tab.");
-  el("picked").hidden = !selection;
-  page = await inspectPage(tab.id,readSelection(selection));
+  if (automatic && !selection) {
+    autoTab = tab.id;
+    status("Finding videos…");
+    await detect(generation,true);
+    return;
+  }
+  const picked = readSelection(selection);
+  // A context-menu choice overrides automation for this opening only.
+  if (automatic && selection) await clearPick();
+  page = await inspectPage(tab.id,picked);
   const {sites,pick} = page;
   const options = sites.map(s => new Option(new URL(s.origin).hostname, s.origin));
   el("site").replaceChildren(...(pick ? [] : [new Option("This page","")]), ...options);
@@ -90,7 +167,7 @@ async function scan(preferred) {
   const origin = preferred ?? preferredSite(page);
   const site = sites.find(s => s.origin === origin);
   el("site").value = origin;
-  el("access").hidden = !site || !!site.sameSite;
+  el("access").hidden = automatic || !site || !!site.sameSite;
   el("request").hidden = !!site?.allowed;
   el("granted").hidden = !site?.allowed;
   if (site && !site.allowed) {
@@ -111,8 +188,25 @@ async function scan(preferred) {
 }
 
 async function run(command) {
-  el("controls").disabled = el("sites").disabled = el("refresh").disabled = el("unpick").disabled = true;
+  stopPolling();
+  el("automatic").disabled = el("controls").disabled = el("sites").disabled = el("refresh").disabled = el("unpick").disabled = true;
   try {
+    if (command === "enableAll" || command === "enableCompact" || command === "disableAll") {
+      const allow = command !== "disableAll";
+      // Remember the per-site fallback even if the browser prompt closes the popup.
+      if (allow) rememberMode(true);
+      const changed = await changeAllSites(allow);
+      if (!changed) {
+        await scan();
+        status(allow ? "Automatic access declined. You can still choose individual sites." :
+          "Check site access in your browser’s extension settings.",true);
+        return;
+      }
+      if (selection) await clearPick();
+      rememberMode(!allow);
+      await scan();
+      return;
+    }
     if (command === "unpick") {
       await clearPick();
       await scan();
@@ -136,24 +230,29 @@ async function run(command) {
       await scan(preferred);
       return;
     }
-    const {doc,index} = selected;
+    if (!selected) return;
+    const choice = selected;
+    const {doc,index} = choice;
+    const send = (name,options) => doc.auto ? playerCommand(choice,name,options) : call(doc,name,options);
     let message;
     if (command === "apply") {
       const sources = await Promise.all([el("first").files[0],el("second").files[0]].filter(Boolean).map(fileCues));
-      message = (await call(doc,"apply",{index,sources,delay:0})).message;
+      message = (await send("apply",{index,sources,delay:0})).message;
       clearFiles();
     } else if (["earlier","later","reset"].includes(command)) {
       const previous = doc.info.delay;
       const delay = command === "reset" ? 0 : previous + (command === "earlier" ? -250 : 250);
-      message = (await call(doc,"timing",{delay})).message;
+      message = (await send("timing",{delay})).message;
     } else {
-      message = (await call(doc,command)).message;
+      message = (await send(command)).message;
     }
-    doc.info = await call(doc,"inspect");
-    renderVideos([...new Set(choices.map(c => c.doc))],doc.documentId);
+    doc.info = await send(doc.auto ? "auto-inspect" : "inspect");
+    const docs = [...new Set(choices.map(c => c.doc))];
+    if (doc.auto) renderAutomatic(docs,choice);
+    else renderVideos(docs,doc.documentId);
     status(message);
   } catch (e) {
-    if (/cannot access|permission|no frame|no document|chrome:|edge:/i.test(e.message)) {
+    if (/cannot access|permission|no frame|no document|document changed|video changed|chrome:|edge:/i.test(e.message)) {
       clearFiles();
       renderVideos([]);
       status("Player access changed. Choose the video again.",true);
@@ -161,12 +260,15 @@ async function run(command) {
       status(e.message,true);
     }
   } finally {
-    el("controls").disabled = el("sites").disabled = el("refresh").disabled = el("unpick").disabled = false;
+    el("automatic").disabled = el("controls").disabled = el("sites").disabled = el("refresh").disabled = el("unpick").disabled = false;
     ready();
   }
 }
 for (const button of document.querySelectorAll("button")) button.onclick = () => run(button.id);
-el("first").onchange = ready;
+el("perSite").onclick = () => { rememberMode(true); return run("refresh"); };
+el("first").onclick = el("second").onclick = el("video").onpointerdown = stopPolling;
+el("first").onchange = el("second").onchange = () => { stopPolling(); ready(); };
 el("site").onchange = () => run("site");
-el("video").onchange = () => { clearFiles(); selectVideo(); };
+el("video").onchange = () => { stopPolling(); clearFiles(); selectVideo(); };
+globalThis.addEventListener?.("pagehide",stopPolling);
 run("refresh");

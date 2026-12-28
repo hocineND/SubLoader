@@ -8,6 +8,15 @@
 </head>
 <body>
 <header><img src="icon.png" alt="" width="28" height="28"><strong>SubLoader</strong><button id="refresh">Refresh</button></header>
+<fieldset id="automatic" hidden>
+  <div id="allOffer">
+    <strong>Find videos automatically</strong>
+    <p>Allow SubLoader to read and change data on all websites. It finds videos in this tab when you open the popup, including embedded players.</p>
+    <div class="row"><button id="enableAll">Allow all sites</button><button id="perSite">Use per-site access</button></div>
+  </div>
+  <div class="row" id="allActive" hidden><strong>Auto-detect · All sites</strong><button id="disableAll">Turn off</button></div>
+  <div class="row" id="allOff" hidden><small>Per-site access</small><button id="enableCompact">Allow all sites</button></div>
+</fieldset>
 <p id="status" role="status">Finding videos…</p>
 <div id="picked" class="row" hidden><strong>Selected by right-click</strong><button id="unpick">Scan page</button></div>
 <p id="tip" hidden>Right-click inside the video and choose <strong>Use this player</strong>. If the popup stays closed, click SubLoader in the toolbar.</p>
@@ -25,6 +34,7 @@
 <fieldset id="controls" disabled hidden>
 <label for="video">Player</label>
 <select id="video"></select>
+<small id="recipient" hidden></small>
 <div id="session" hidden>
   <div class="row"><strong id="active"></strong><button id="toggle">Hide</button><button id="swap">Swap</button><button id="remove">Remove</button></div>
   <div class="row"><span>Timing</span><button id="earlier" aria-label="Show subtitles 250 milliseconds earlier">−250 ms</button><button id="reset" title="Reset timing">0 ms</button><button id="later" aria-label="Show subtitles 250 milliseconds later">+250 ms</button></div>

@@ -3,12 +3,19 @@ use std::{
     io::{Cursor, Write},
     path::Path,
 };
-const FILES: [(&str, &[u8]); 8] = [
+const FILES: [(&str, &[u8]); 12] = [
     ("manifest.json", include_bytes!("../browser/manifest.json")),
     ("icon.png", include_bytes!("../browser/icon.png")),
     ("popup.html", include_bytes!("../browser/popup.html")),
     ("popup.css", include_bytes!("../browser/popup.css")),
     ("popup.mjs", include_bytes!("../browser/popup.mjs")),
+    (
+        "automatic-access.mjs",
+        include_bytes!("../browser/automatic-access.mjs"),
+    ),
+    ("automatic.mjs", include_bytes!("../browser/automatic.mjs")),
+    ("player.js", include_bytes!("../browser/player.js")),
+    ("detector.js", include_bytes!("../browser/detector.js")),
     ("context.mjs", include_bytes!("../browser/context.mjs")),
     ("frames.mjs", include_bytes!("../browser/frames.mjs")),
     ("captions.mjs", include_bytes!("../browser/captions.mjs")),
@@ -66,7 +73,7 @@ mod tests {
         assert!(manifest.get("host_permissions").is_none());
         assert_eq!(
             manifest["optional_host_permissions"],
-            serde_json::json!(["https://*/*"])
+            serde_json::json!(["http://*/*", "https://*/*"])
         );
         assert!(manifest.get("content_scripts").is_none());
     }

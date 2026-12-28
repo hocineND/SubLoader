@@ -32,11 +32,22 @@ p { color:var(--muted); font-size:13px; margin:12px 0 }
 #status.error { color:light-dark(#a22619,#ffa89d) }
 #session { margin-top:12px; padding:10px; background:var(--card); border:1px solid var(--line); border-radius:10px; font-size:13px }
 .row + .row { margin-top:8px }
-#apply,#grant { width:100%; background:var(--accent); color:var(--bg); border:0; font-weight:650; height:38px }
-#apply:enabled:hover,#grant:enabled:hover { filter:brightness(1.09) }
+#apply,#grant,#enableAll { width:100%; background:var(--accent); color:var(--bg); border:0; font-weight:650; height:38px }
+#apply:enabled:hover,#grant:enabled:hover,#enableAll:enabled:hover { filter:brightness(1.09) }
 #hostname { overflow-wrap:anywhere; color:var(--text) }
 #picked { margin-top:10px; font-size:13px }
 #tip { padding:10px 12px; background:var(--card); color:var(--text); border-radius:8px; margin-bottom:0 }
 #granted { margin-top:7px }
 #revoke { height:28px; font-size:12px }
 #grant { margin-bottom:2px }
+
+#automatic { margin-top:12px }
+#allOffer { background:var(--card); padding:12px; border:1px solid var(--line); border-radius:11px }
+#allOffer p { margin:5px 0 11px }
+#allOffer .row { flex-wrap:wrap }
+#allOffer button { height:36px; width:auto; flex:1 0 auto }
+#allActive,#allOff { font-size:13px }
+#allActive strong { color:var(--accent) }
+#disableAll,#enableCompact { height:30px }
+#recipient { display:block; margin-top:4px; overflow-wrap:anywhere }
+#status:empty { display:none }

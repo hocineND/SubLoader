@@ -1,13 +1,24 @@
 import {hostPattern} from "./frames.mjs";
+import {syncDetector} from "./automatic-access.mjs";
 
 const menuId = "use-player";
 const unavailable = "popup.html?unavailable=1";
+
+// A browser permission prompt can outlive the popup that opened it.
+function refreshDetector() {
+  if (!chrome.permissions?.contains) return;
+  return syncDetector().catch(() => console.warn("Could not update automatic player detection."));
+}
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.create({
     id:menuId, title:"Use this player", contexts:["video","frame"]
   });
+  return refreshDetector();
 });
+chrome.runtime.onStartup?.addListener(refreshDetector);
+chrome.permissions?.onAdded?.addListener(refreshDetector);
+chrome.permissions?.onRemoved?.addListener(refreshDetector);
 
 function playerUrl(value) {
   const url = new URL(value);

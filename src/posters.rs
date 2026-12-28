@@ -29,7 +29,7 @@ fn parse(row: &Value, media: Media) -> Option<Title> {
         || name.is_empty() || name.len() > 350 || name.chars().any(char::is_control) {
         return None;
     }
-    let raw = row["releaseInfo"].as_str().map(str::to_owned)
+    let raw = row["releaseInfo"].as_str().or_else(||row["year"].as_str()).map(str::to_owned)
         .unwrap_or_else(|| row["year"].to_string());
     let year = raw.get(..4).filter(|s| s.bytes().all(|c| c.is_ascii_digit())).unwrap_or("");
     let poster = row["poster"].as_str().and_then(|s| Url::parse(s).ok()).filter(trusted);
@@ -58,9 +58,11 @@ fn get(client:&Client, url:Url, limit:u64) -> Option<Vec<u8>> {
 
 fn catalog_url(query:&str, media:Media) -> Option<Url> {
     let kind=if media==Media::Movie {"movie"} else {"series"};
-    let mut url=Url::parse(&format!("https://v3-cinemeta.strem.io/catalog/{kind}/top/")).ok()?;
-    url.path_segments_mut().ok()?.pop_if_empty().push(&format!("search={query}.json"));
-    Some(url)
+    // Stremio extras are form fields in a path segment. Protect &, + and /.
+    let mut encoder=Url::parse("https://v3-cinemeta.strem.io/").ok()?;
+    encoder.query_pairs_mut().append_pair("search",query);
+    let extras=encoder.query()?.replace('+',"%20");
+    Url::parse(&format!("https://v3-cinemeta.strem.io/catalog/{kind}/top/{extras}.json")).ok()
 }
 
 fn catalog(client:&Client, query:&str, media:Media) -> Option<Vec<Title>> {
@@ -190,7 +192,7 @@ impl Picker {
             ui.horizontal_wrapped(|ui|{
                 if let Some((_,Some(texture)))=self.cards.iter().find(|(t,_)|t.imdb==chosen.imdb && t.media==chosen.media) {
                     let size=texture.size_vec2();
-                    ui.image((texture.id(),size*(58.0/size.y)));
+                    ui.image((texture.id(),size*(58.0/size.y).min(48.0/size.x)));
                 }
                 ui.strong(&chosen.name);
                 ui.weak(format!("{} {} · {}",chosen.media.label(),chosen.year,chosen.imdb));
@@ -321,6 +323,8 @@ mod tests {
         let url=catalog_url("A/B #1?",Media::Movie).unwrap();
         assert_eq!(url.path(),"/catalog/movie/top/search=A%2FB%20%231%3F.json");
         assert!(url.query().is_none());
+        let encoded=catalog_url("A&B + C",Media::Series).unwrap();
+        assert_eq!(encoded.path(),"/catalog/series/top/search=A%26B%20%2B%20C.json");
     }
 
     #[test]
@@ -338,6 +342,9 @@ mod tests {
         picker.select(title);
         picker.reset_if_changed("Other",Media::Series,true);
         assert!(picker.chosen.is_none());
+        row["releaseInfo"]=Value::Null;
+        row["year"]=json!("2026");
+        assert_eq!(parse(&row,Media::Movie).unwrap().year,"2026");
         row["id"]=json!("tt1234567&extra=1");
         assert!(parse(&row,Media::Movie).is_none());
     }

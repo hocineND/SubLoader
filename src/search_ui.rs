@@ -72,6 +72,14 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,providers:usize){
     let subdl=app.prefs.online&&!app.key.trim().is_empty();
     let os=app.prefs.online&&!app.os_key.trim().is_empty();
     let offline=app.index.is_some();
+    let available_height=ui.available_height();
+    let max_height=if app.results.is_empty() || app.posters.browsing() {
+        available_height
+    } else {
+        (available_height-125.0).max(130.0)
+    };
+    egui::ScrollArea::vertical().id_salt("search_controls")
+        .max_height(max_height).auto_shrink([false,true]).show(ui,|ui| {
     crate::theme::page_heading(ui,"Search");
     let focus_search=ui.input_mut(|i|i.consume_key(egui::Modifiers::COMMAND,egui::Key::F));
     let mut requested=false;
@@ -211,6 +219,20 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,providers:usize){
             if !app.results.is_empty(){ui.add(egui::TextEdit::singleline(&mut app.result_filter).hint_text("Filter results…").desired_width(125.0));}
         });
     }
+    if app.recent.count()>0 {
+        ui.horizontal_wrapped(|ui|{
+            let label=format!("Merge downloads ({})",app.recent.count());
+            let ready=!downloading && app.tools.can_load_downloads();
+            if ui.add_enabled(ready,egui::Button::new(label))
+                .on_disabled_hover_text("Finish the current operation or save your edits first.")
+                .clicked() && app.tools.load_downloads(&app.recent) {
+                app.page=3;
+            }
+            if ui.small_button("Clear list").on_hover_text("Forget recent paths. Files stay on disk.").clicked() {
+                app.recent.clear();
+            }
+        });
+    }
     if !matches!(app.search_feedback,crate::feedback::Feedback::Success(_)) {
         app.search_feedback.show(ui);
     }
@@ -237,6 +259,8 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,providers:usize){
         });});
         return;
     }
+    });
+    if app.results.is_empty() || app.posters.browsing() || app.page!=0 {return;}
     let online=app.prefs.online;let archive=app.blob.is_some();let os_ready=!app.os_key.trim().is_empty();
     let selected=app.results_view.show(ui,&app.results,&app.result_filter,&app.result_language_filter,app.prefs.group_results && app.result_media!=Media::Movie,app.prefs.compact,&app.result_season,&app.result_episode,|sub|!downloading&&if sub.offline_id.is_some(){archive}else if sub.os_id.is_some(){online&&os_ready}else{online}).map(|i|app.results[i].clone());
             if let Some(sub)=selected{
@@ -261,7 +285,7 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,providers:usize){
                     let episode=match classified{Some((_,crate::result_tree::Group::Episode(e)))=>e.to_string(),Some(_)=>String::new(),None=>app.result_episode.clone()};
                     let folder=download_folder(&path,&app.result_title,&season,&episode);
                     let wake=ui.ctx().clone();
-                    app.download_pending=Some(workers::save(DownloadJob{subtitle:sub,folder,os_key:key,blob,extract_archives},move||wake.request_repaint()));
+                    app.download_pending=Some(workers::save(DownloadJob{generation:app.search_generation,subtitle:sub,folder,os_key:key,blob,extract_archives},move||wake.request_repaint()));
                 }
             }
 }

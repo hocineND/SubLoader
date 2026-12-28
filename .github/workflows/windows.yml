@@ -25,7 +25,8 @@ jobs:
       - run: cargo generate-lockfile
       - name: Audit resolved dependencies
         run: cargo install cargo-audit --locked
-      - run: cargo audit --file Cargo.lock
+      - name: Audit lockfile and verify Windows dependency scope
+        run: python .github/scripts/windows_audit.py
       - run: cargo check --locked --all-targets
       - run: cargo test --locked
       - if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.executable) || (github.event_name == 'push' && (github.ref == 'refs/heads/feature/v0.9.0-extensions' || contains(github.event.head_commit.message, '[test-exe]')))

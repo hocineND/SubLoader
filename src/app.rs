@@ -2,6 +2,7 @@ use crate::{preferences, settings_ui, icons::navigation_button, model::Subtitle,
 use eframe::egui;
 use std::{sync::mpsc::{self,Receiver},time::{Duration,Instant}};
 pub(crate) struct App {
+    pub(crate) recent:crate::recent_tracks::RecentTracks,
     pub(crate) posters:crate::posters::Picker,
     pub(crate) tools:crate::tools_ui::Tools,
     extensions:crate::extensions_ui::Extensions,
@@ -24,7 +25,7 @@ impl Default for App {
         let prefs=preferences::load();
         let key=preferences::load_key("SubDL");
         let os_key=preferences::load_key("OpenSubtitles");
-        Self {posters:Default::default(),tools:crate::tools_ui::Tools::default(),extensions:crate::extensions_ui::Extensions::default(),translation:crate::translation_ui::Translation::default(),library:crate::library_ui::Library::default(),close_confirm:false,mica_active:false,backdrop_state:None,media:Default::default(),result_media:Default::default(),search_generation:0,search_expanded:false,search_running:false,search_provider:crate::search_ui::Provider::All,result_language:String::new(),result_provider:crate::search_ui::Provider::All,settings:false,sidebar_collapsed:false,result_language_filter:String::new(),dark:prefs.theme!="Light",styled:false,searched:false,result_filter:String::new(),
+        Self {recent:Default::default(),posters:Default::default(),tools:crate::tools_ui::Tools::default(),extensions:crate::extensions_ui::Extensions::default(),translation:crate::translation_ui::Translation::default(),library:crate::library_ui::Library::default(),close_confirm:false,mica_active:false,backdrop_state:None,media:Default::default(),result_media:Default::default(),search_generation:0,search_expanded:false,search_running:false,search_provider:crate::search_ui::Provider::All,result_language:String::new(),result_provider:crate::search_ui::Provider::All,settings:false,sidebar_collapsed:false,result_language_filter:String::new(),dark:prefs.theme!="Light",styled:false,searched:false,result_filter:String::new(),
             settings_page:0,page:0,saved_key:key.clone(),saved_os_key:os_key.clone(),
             index:prefs.index.clone(),blob:prefs.blob.clone(),lang:crate::search_ui::normalized_languages(&prefs.language),prefs:prefs.clone(),saved_prefs:prefs.clone(),prefs_observed:prefs,prefs_changed_at:Instant::now(),
             key,os_key,title:String::new(),season:String::new(),episode:String::new(),
@@ -95,7 +96,10 @@ impl eframe::App for App {
         }
         if let Some(rx)=&self.download_pending{
             match rx.try_recv(){
-                Ok(result)=>{self.download_pending=None;self.download_feedback=match result{Ok(message)=>Feedback::Success(message),Err(e)=>Feedback::Error(e)};}
+                Ok(result)=>{self.download_pending=None;self.download_feedback=match result{Ok((generation,language,saved))=>{
+                    self.recent.remember(generation,language,saved.tracks);
+                    Feedback::Success(saved.message)
+                },Err(e)=>Feedback::Error(e)};}
                 Err(mpsc::TryRecvError::Disconnected)=>{self.download_pending=None;self.download_feedback=Feedback::Error("Download worker stopped. Check the destination before retrying.".into());}
                 Err(mpsc::TryRecvError::Empty)=>ctx.request_repaint_after(Duration::from_millis(100)),
             }
@@ -125,20 +129,22 @@ impl eframe::App for App {
         root.set_style(ctx.style_of(theme));
         let busy=self.search_pending.is_some()||self.download_pending.is_some();
         let providers=usize::from(self.prefs.online&&!self.key.trim().is_empty())+usize::from(self.prefs.online&&!self.os_key.trim().is_empty())+usize::from(self.index.is_some());
-        let sidebar_width=if self.sidebar_collapsed{56.0}else{166.0};
+        let narrow=root.available_width()<640.0;
+        let compact_sidebar=narrow || self.sidebar_collapsed;
+        let sidebar_width=if compact_sidebar{56.0}else{166.0};
         egui::Panel::left("sidebar").resizable(false).default_size(sidebar_width).size_range(sidebar_width..=sidebar_width).frame(egui::Frame::default().fill(if self.mica_active{egui::Color32::TRANSPARENT}else{ctx.style_of(theme).visuals.panel_fill}).inner_margin(egui::Margin::same(10))).show(root,|ui|{
-            if navigation_button(ui,"menu",None,false,38.0,"Toggle navigation").clicked(){self.sidebar_collapsed=!self.sidebar_collapsed;}
+            if !narrow && navigation_button(ui,"menu",None,false,38.0,"Toggle navigation").clicked(){self.sidebar_collapsed=!self.sidebar_collapsed;}
             ui.add_space(8.0);
             for (i,label,icon) in [(0,"Search","search"),(1,"Library","library"),(3,"Tools","tools"),(4,"Translate","globe"),(5,"Extensions","cpu"),(2,"Settings","settings")]{
                 let selected=if self.settings {i==2}else{self.page==i};
-                let label_text=if self.sidebar_collapsed{None}else{Some(label)};
+                let label_text=if compact_sidebar{None}else{Some(label)};
                 if navigation_button(ui,icon,label_text,selected,ui.available_width(),label).clicked(){
                     if self.settings && i!=2 {self.persist_keys();}
                     self.settings=i==2;if i!=2{self.page=i;}
                 }
             }
             ui.add_space(14.0);ui.separator();
-            if !self.sidebar_collapsed{ui.label(egui::RichText::new(if self.prefs.online {"Local + online"}else{"Local only"}).weak().size(12.0));}
+            if !compact_sidebar{ui.label(egui::RichText::new(if self.prefs.online {"Local + online"}else{"Local only"}).weak().size(12.0));}
 
         });
         egui::CentralPanel::default().frame(egui::Frame::default().fill(if self.mica_active{egui::Color32::TRANSPARENT}else{ctx.style_of(theme).visuals.extreme_bg_color}).inner_margin(egui::Margin::same(22))).show(root, |ui| {
@@ -147,7 +153,7 @@ impl eframe::App for App {
             if (self.page!=0||self.settings)&&!matches!(self.download_feedback,Feedback::Success(_)){self.download_feedback.show(ui);}
             if self.settings {settings_ui::show(self,ui,busy);return;}
             if self.page==3 {
-                self.tools.show(ui);
+                self.tools.show(ui,&self.recent);
                 return;
             }
             if self.page==4 {crate::theme::page_scroll(ui,"translate_page",|ui|self.translation.show(ui));return;}

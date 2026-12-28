@@ -5,6 +5,7 @@ pub(crate) fn accent(dark:bool)->egui::Color32{if dark{egui::Color32::from_rgb(1
 pub(crate) fn apply_theme(ctx:&egui::Context,dark:bool,compact:bool){
     use fluent_egui::winui::{self,FluentTheme,ThemeConfig};
     winui::apply_theme(ctx,ThemeConfig::new(if dark{FluentTheme::Dark}else{FluentTheme::Light}).with_animations(false));
+    crate::subtitle_display::install_font(ctx);
     let theme=if dark {egui::Theme::Dark} else {egui::Theme::Light};
     let mut style=(*ctx.style_of(theme)).clone();
     // Fluent provides widget styling; enforce opaque, consistent application surfaces.

@@ -28,7 +28,7 @@ Two Windows x64 distribution formats are prepared: a standalone portable executa
 | Tool | Purpose |
 | --- | --- |
 | Timing | Shift subtitle timestamps |
-| Bilingual merge | Combine two tracks by timestamp overlap |
+| Bilingual merge | Pair downloaded or local SRTs, preview timing and export SRT, WebVTT or ASS |
 | Encoding | Convert legacy encodings and UTF-16 to UTF-8 |
 | Editor | Edit individual cues and timestamps |
 | Format conversion | Convert SRT, WebVTT, ASS and SSA dialogue |
@@ -47,10 +47,18 @@ Native vector icons, collapsible navigation, responsive controls, consistent car
 1. Open Settings → Providers.
 2. Enable online search and enter your personal API key from [SubDL](https://subdl.com/panel/api) or [OpenSubtitles](https://www.opensubtitles.com/). Alternatively, configure a local library.
 3. Save credentials and choose download preferences.
-4. Search for a title, select languages and optionally filter by season or episode.
+4. Choose All, Movies or TV series. Enter a title and select languages. For TV series, you can narrow by season and episode. [Find posters](POSTERS.md) optionally sends your title to Cinemeta and lets you pick an exact online match.
 5. Download the desired release.
 
-Search coverage is bounded: SubDL requests up to 30 results per language, OpenSubtitles requests up to five pages per language, and offline search returns up to 2,000 results per language. Tree groups represent returned results, not a complete episode catalogue.
+For each language and online media type, SubDL requests up to 30 results and OpenSubtitles requests up to five pages. All queries both types. The offline limit is 2,000 results per language. Groups reflect available matches.
+
+### From Search to bilingual subtitles
+
+1. Download your first and second SRT. For ZIP downloads, enable extraction first. Choose **Merge downloads** or open **Tools → Bilingual merge**.
+2. Check both filenames. The picker remembers the last six downloads containing SRTs for this session. Two consecutive single-file downloads in different languages from the same search and folder can be suggested together. For a season pack, select each episode explicitly. **Clear list** forgets recent paths without deleting any files.
+3. Put your timing reference on top. At 150 ms, eligible bottom cue edges snap to nearby overlapping top cue edges. Set the tolerance to zero to keep exact times.
+4. Choose **Generate preview** and check the dialogue. **SRT** and **WebVTT** stack lines. **ASS → Separate top and bottom positions** writes independent events for each language. The preview shows reading order. Playback placement depends on player support.
+5. Save to a new filename. Unmatched text remains available. Arabic previews use a shaping renderer. Editing cursor behavior for mixed-direction text still needs Windows testing.
 
 ## Offline library
 
@@ -113,3 +121,6 @@ Future versions are targets, not released features.
 ## License and credits
 
 GPL-3.0-only. Inspired by [SubHunter](https://github.com/Hyzokaaa/SubHunter) by Hyzokaaa. SubLoader is a native Rust reimplementation, not a complete port. Built with egui/eframe, fluent-egui, reqwest, rusqlite, encoding_rs and other open-source Rust libraries.
+
+
+The Arabic preview uses cosmic-text and the bundled Noto Sans Arabic font. See the [SIL Open Font License](assets/fonts/OFL-NotoSansArabic.txt).

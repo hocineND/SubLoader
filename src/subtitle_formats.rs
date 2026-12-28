@@ -113,13 +113,57 @@ pub(crate) fn parse(input:&str,format:Format)->Result<Vec<Cue>,String>{
     if cues.is_empty(){return Err("No dialogue cues found".into());}
     Ok(cues)
 }
+fn export_cost(c:&Cue)->Result<usize,String>{
+        if c.end_ms<=c.start_ms||c.text.len()>64*1024||c.text.trim().is_empty()||c.text.contains(['\0','\r'])||c.text.ends_with('\n')||c.text.lines().any(|l|l.trim().is_empty()){return Err("Invalid cue for format export".into());}
+        Ok(c.text.len().saturating_mul(6).saturating_add(160))
+}
+
+fn ass_event(out:&mut String,c:&Cue,layer:&str,style:&str)->Result<(),String>{
+            if c.text.contains("{\\")||c.text.contains("\\N")||c.text.contains("\\n")||c.text.contains("\\h"){return Err("Dialogue contains literal ASS control sequences; cannot export safely".into());}
+            let start=c.start_ms/10*10;
+            let end=c.end_ms.checked_add(9).ok_or("Timestamp overflow")?/10*10;
+            out.push_str(&format!("Dialogue: {},{},{},{style},,0,0,0,,{}\n",layer,ass_stamp(start),ass_stamp(end),c.text.replace('\n',"\\N")));
+    Ok(())
+}
+
+// Keep the original track boundaries. A source may already contain many lines.
+pub(crate) fn positioned_ass(top:&[Cue],bottom:&[Cue])->Result<String,String>{
+    if top.is_empty() || bottom.is_empty() {return Err("Select two nonempty tracks".into());}
+    if top.len().saturating_add(bottom.len())>50_000 {return Err("ASS export exceeds 50,000 events".into());}
+    let mut events=Vec::with_capacity(top.len()+bottom.len());
+    let mut budget=0usize;
+    for (track, style) in [(top,"Top"),(bottom,"Bottom")] {
+        for cue in track {
+            budget=budget.saturating_add(export_cost(cue)?);
+            if budget>40*1024*1024 {return Err("Conservative format export size limit exceeded".into());}
+            events.push((cue,style));
+        }
+    }
+    events.sort_by_key(|(c,_)|c.start_ms);
+    let mut out=String::from("[Script Info]\nScriptType: v4.00+\nPlayResX: 384\nPlayResY: 288\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Top,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,8,10,10,10,1\nStyle: Bottom,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n");
+    for (cue,style) in events {ass_event(&mut out,cue,"0",style)?;}
+    Ok(out)
+}
+
+#[test]
+fn separate_events_preserve_multiline_and_unmatched_dialogue() {
+    let cue=|start_ms,end_ms,text:&str|Cue{start_ms,end_ms,text:text.to_owned()};
+    let top=[cue(1001,1009,"Hallo\nGuten Morgen")];
+    let bottom=[cue(1001,1009,"صباح الخير"),cue(2500,3000,"إلى اللقاء")];
+    let export=positioned_ass(&top,&bottom).unwrap();
+    assert_eq!(export.matches("Dialogue: ").count(),3);
+    assert!(export.contains("0:00:01.00,0:00:01.01,Top,,0,0,0,,Hallo\\NGuten Morgen"));
+    assert!(export.contains(",Bottom,,0,0,0,,صباح الخير"));
+    assert!(export.contains(",Bottom,,0,0,0,,إلى اللقاء"));
+    assert!(positioned_ass(&top,&[cue(0,1000,"{\\pos(0,0)}")]).is_err());
+}
+
 pub(crate) fn write(cues:&[Cue],format:Format)->Result<String,String>{
     if cues.is_empty(){return Err("No dialogue cues found".into());}
     if cues.len()>50_000{return Err("Output exceeds 50,000 cues".into());}
     let mut budget=0usize;
     for c in cues{
-        if c.end_ms<=c.start_ms||c.text.len()>64*1024||c.text.trim().is_empty()||c.text.contains(['\0','\r'])||c.text.ends_with('\n')||c.text.lines().any(|l|l.trim().is_empty()){return Err("Invalid cue for format export".into());}
-        budget=budget.saturating_add(c.text.len().saturating_mul(6)).saturating_add(160);
+        budget=budget.saturating_add(export_cost(c)?);
     }
     if budget>40*1024*1024{return Err("Conservative format export size limit exceeded".into());}
     if format==Format::Srt{return Ok(write_srt(cues));}
@@ -137,10 +181,7 @@ pub(crate) fn write(cues:&[Cue],format:Format)->Result<String,String>{
             out.push_str("[Script Info]\nScriptType: v4.00\nPlayResX: 384\nPlayResY: 288\n\n[V4 Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, TertiaryColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, AlphaLevel, Encoding\nStyle: Default,Arial,20,16777215,65535,0,0,0,0,1,2,0,2,10,10,10,0,1\n\n[Events]\nFormat: Marked, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n");
         }
         for c in cues{
-            if c.text.contains("{\\")||c.text.contains("\\N")||c.text.contains("\\n")||c.text.contains("\\h"){return Err("Dialogue contains literal ASS control sequences; cannot export safely".into());}
-            let start=c.start_ms/10*10;
-            let end=c.end_ms.checked_add(9).ok_or("Timestamp overflow")?/10*10;
-            out.push_str(&format!("Dialogue: {},{},{},Default,,0,0,0,,{}\n",if format==Format::Ass{"0"}else{"Marked=0"},ass_stamp(start),ass_stamp(end),c.text.replace('\n',"\\N")));
+            ass_event(&mut out,c,if format==Format::Ass{"0"}else{"Marked=0"},"Default")?;
         }
     }
     Ok(out)
@@ -148,6 +189,7 @@ pub(crate) fn write(cues:&[Cue],format:Format)->Result<String,String>{
 #[cfg(test)]mod tests{
     use super::*;
     #[test]fn roundtrip(){let c=vec![Cue{start_ms:1010,end_ms:2040,text:"Hallo, Welt\nمرحبا".into()}];for f in Format::ALL{assert_eq!(parse(&write(&c,f).unwrap(),f).unwrap(),c);}}
+    #[test]fn bilingual_export_keeps_hard_line_breaks(){let c=[Cue{start_ms:1000,end_ms:2000,text:"Guten Morgen!\nصباح الخير!".into()}];assert!(write(&c,Format::Srt).unwrap().contains("Guten Morgen!\nصباح الخير!"));assert!(write(&c,Format::Vtt).unwrap().contains("Guten Morgen!\nصباح الخير!"));assert!(write(&c,Format::Ass).unwrap().contains("Guten Morgen!\\Nصباح الخير!"));}
     #[test]fn vtt_metadata(){let v="WEBVTT\n\nNOTE comment\nignore\n\ncue-a\n00:01.000 --> 00:02.500 align:start\n<i>Hello</i> &amp; world\n";let c=parse(v,Format::Vtt).unwrap();assert_eq!(c[0].text,"Hello & world");assert_eq!(c[0].end_ms,2500);}
     #[test]fn ass_overrides(){let a="[Events]\nFormat: Layer, Start, End, Text\nDialogue: 0,0:00:01.00,0:00:02.00,{\\i1}Hello, world\\NSecond\n";assert_eq!(parse(a,Format::Ass).unwrap()[0].text,"Hello, world\nSecond");}
     #[test]fn position_override_is_not_drawing(){assert_eq!(ass_plain("{\\pos(100,200)}Hello").unwrap(),"Hello");}

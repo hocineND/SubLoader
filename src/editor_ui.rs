@@ -36,6 +36,7 @@ impl Editor{
                     ui.label("End");self.dirty|=ui.add(egui::TextEdit::singleline(&mut self.end).desired_width(110.0)).changed();
                 });
                 self.dirty|=ui.add(egui::TextEdit::multiline(&mut self.text).desired_rows(3).desired_width(f32::INFINITY)).changed();
+                if crate::subtitle_display::needs_rtl(&self.text){ui.label("Rendered preview (the text field uses logical character order)");crate::subtitle_display::show(ui,&self.text,false);}
                 ui.horizontal_wrapped(|ui|{
                     if ui.add_enabled(self.dirty,egui::Button::new("Apply")).clicked(){
                         match validated(&self.start,&self.end,&self.text){Ok(c)=>{let bytes=cues.iter().map(|c|c.text.len()).sum::<usize>().saturating_sub(cues[i].text.len()).saturating_add(c.text.len());if bytes>16*1024*1024{self.error="Edited subtitle exceeds 16 MiB.".into();}else{cues[i]=c;self.dirty=false;self.changed=true;self.error.clear();}}Err(e)=>self.error=e}
@@ -58,8 +59,9 @@ impl Editor{
         });
         egui::ScrollArea::vertical().id_salt("cue_editor_list").auto_shrink([false,false]).show(ui,|ui|{
             for &i in indices.iter().skip(self.page*50).take(50){
-                let c=&cues[i];let label=format!("#{}  {} → {}\n{}",i+1,format_time(c.start_ms),format_time(c.end_ms),c.text);
+                let c=&cues[i];let rtl=crate::subtitle_display::needs_rtl(&c.text);let label=if rtl{format!("#{}  {} → {}",i+1,format_time(c.start_ms),format_time(c.end_ms))}else{format!("#{}  {} → {}\n{}",i+1,format_time(c.start_ms),format_time(c.end_ms),c.text)};
                 if ui.add_enabled(!self.dirty,egui::Button::new(label).selected(self.selected==Some(i))).clicked(){self.select(i,c);}
+                if rtl{crate::subtitle_display::show(ui,&c.text,false);ui.separator();}
             }
         });
     }

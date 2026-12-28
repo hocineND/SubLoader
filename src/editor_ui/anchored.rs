@@ -79,6 +79,88 @@ fn project(gap: &Gap, input: &[Cue], out: &mut [Cue], outer_rate: f64) -> Result
     Ok(())
 }
 
+// Use only dialogue and explicitly linked cues as timing evidence. Put the
+// skipped sound descriptions back on their own intervals using the same
+// projection as unlinked dialogue between confirmed anchors.
+pub(super) fn dialogue_fit(
+    source: &[Cue],
+    reference: &[Cue],
+    main: &[usize],
+    other: &[usize],
+    mut links: Vec<Link>,
+    fit: impl FnOnce(&[Cue], &[Cue], &[Link]) -> Result<(Vec<Cue>, String), String>,
+) -> Result<(Vec<Cue>, String), String> {
+    if main.is_empty() || other.is_empty() {
+        return Err(
+            "No dialogue to match. Check SDH detection or turn off dialogue-only sync.".into(),
+        );
+    }
+    for link in &mut links {
+        for (indices, kept) in [(&mut link.main, main), (&mut link.other, other)] {
+            for i in indices {
+                *i = kept.binary_search(i).map_err(|_| INVALID)?;
+            }
+        }
+    }
+    let subset = |track: &[Cue], indices: &[usize]| {
+        indices
+            .iter()
+            .map(|&i| track[i].clone())
+            .collect::<Vec<_>>()
+    };
+    let (corrected, summary) = fit(&subset(reference, other), &subset(source, main), &links)?;
+    if corrected.len() != main.len() {
+        return Err(INVALID.into());
+    }
+    let mut out = source.to_vec();
+    let mut start = 0;
+    for (&i, c) in main.iter().zip(corrected) {
+        out[i] = c;
+        if i > start {
+            project(
+                &Gap {
+                    main: start..i,
+                    other: 0..0,
+                    after_split: false,
+                },
+                source,
+                &mut out,
+                1.,
+            )?;
+        }
+        start = i + 1;
+    }
+    if start < out.len() {
+        project(
+            &Gap {
+                main: start..out.len(),
+                other: 0..0,
+                after_split: false,
+            },
+            source,
+            &mut out,
+            1.,
+        )?;
+    }
+    if out
+        .iter()
+        .any(|c| c.start_ms >= c.end_ms || c.end_ms >= LIMIT)
+        || out.windows(2).any(|p| p[0].start_ms > p[1].start_ms)
+    {
+        return Err(
+            "The correction would invalidate or reorder a sound cue. Check the nearest matches."
+                .into(),
+        );
+    }
+    Ok((
+        out,
+        format!(
+            "{summary} · SDH preserved · {} non-dialogue cues excluded from matching",
+            source.len() - main.len() + reference.len() - other.len()
+        ),
+    ))
+}
+
 fn near(reference: &[Cue], source: &[Cue]) -> usize {
     let (mut j, mut count) = (0, 0);
     for c in source {

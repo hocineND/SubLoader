@@ -77,10 +77,9 @@ pub(super) fn suggest(editor: &Editor, main: bool, index: usize) -> Option<(usiz
     let mut best = None;
     let mut runner_up = 0.;
     let mut score = 0.;
-    for i in idx
-        .active(targets, c.start_ms, c.end_ms)
-        .filter(|&i| range.contains(&i))
-    {
+    for i in idx.active(targets, c.start_ms, c.end_ms).filter(|&i| {
+        range.contains(&i) && editor.sdh_kind(main, index) == editor.sdh_kind(!main, i)
+    }) {
         let t = &targets[i];
         let overlap = c.end_ms.min(t.end_ms) - c.start_ms.max(t.start_ms);
         let union = c.end_ms.max(t.end_ms) - c.start_ms.min(t.start_ms);

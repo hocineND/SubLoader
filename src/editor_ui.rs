@@ -13,6 +13,7 @@ mod grid;
 mod handoff;
 mod links;
 mod media;
+mod sdh;
 mod session;
 mod timeline;
 mod translated;
@@ -43,6 +44,7 @@ pub(crate) struct Editor {
     links: Vec<links::Link>,
     book: links::Book,
     grid: grid::Grid,
+    sdh: sdh::State,
     filter: String,
     edits_only: bool,
     matches: Vec<usize>,
@@ -141,6 +143,7 @@ impl Editor {
         if self.cues != original {
             let aligned = std::mem::replace(&mut self.cues, original);
             self.baseline.clone_from(&self.cues);
+            self.sdh.reset_main(&self.cues);
             self.bind_links(true);
             self.splice(0, self.cues.len(), aligned, self.selected);
         }

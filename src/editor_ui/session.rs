@@ -85,6 +85,8 @@ pub(super) struct Proposal {
     pub changed: Vec<usize>,
     pub removed: usize,
     pub timing: bool,
+    pub speaker_styles: bool,
+    pub retained: Option<Vec<usize>>,
 }
 
 impl Proposal {
@@ -107,6 +109,8 @@ impl Proposal {
             changed,
             removed,
             timing: false,
+            speaker_styles: false,
+            retained: None,
         })
     }
 }
@@ -172,6 +176,14 @@ impl Session {
 
 impl Editor {
     pub(super) fn reindex(&mut self) {
+        self.sdh.ensure_tracks(
+            &self.cues,
+            self.reference.as_ref().map_or(&[], |r| r.1.as_slice()),
+        );
+        self.session.timeline.reindex(
+            &self.cues,
+            self.reference.as_ref().map_or(&[][..], |r| r.1.as_slice()),
+        );
         self.session.main = Index::new(&self.cues);
         self.session.other =
             Index::new(self.reference.as_ref().map_or(&[][..], |r| r.1.as_slice()));
@@ -192,12 +204,15 @@ impl Editor {
             .media
             .duration()
             .unwrap_or(self.session.max_end);
+        self.refresh_alignment();
     }
     pub(crate) fn set_reference(&mut self, reference: Option<(String, Vec<Cue>)>) {
         self.forget_link_history();
         self.grid = Default::default();
         self.session.dual_open = reference.is_some();
         self.reference = reference;
+        self.sdh
+            .set_other(self.reference.as_ref().map_or(&[], |r| r.1.as_slice()));
         self.bind_links(true);
         self.session.tray = Tray::Closed;
         self.session.pins.clear();
@@ -225,6 +240,9 @@ impl Editor {
             })
             .collect();
         self.grid.matching = old.grid.matching;
+        self.sdh = std::mem::take(&mut old.sdh);
+        self.sdh.swap();
+        self.refresh_alignment();
     }
     pub(crate) fn adopt_transport(&mut self, old: &mut Editor) {
         let s = &mut self.session;
@@ -327,6 +345,26 @@ impl Editor {
         if !manual && reference.is_none() {
             return Err("Open a timing reference first.".into());
         }
+        let dialogue = if !manual
+            && self.sdh.open
+            && self.sdh.dialogue_sync
+            && self.session.pins.trim().is_empty()
+        {
+            let evidence = |main, n| {
+                (0..n)
+                    .filter(|&i| {
+                        self.sdh_kind(main, i).is_none()
+                            || super::links::lookup(&links, main, i).is_some()
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let a = evidence(true, source.len());
+            let m = reference.as_ref().map_or(0, Vec::len);
+            let b = evidence(false, m);
+            (a.len() != source.len() || b.len() != m).then_some((a, b))
+        } else {
+            None
+        };
         let s = &mut self.session;
         let mode = if manual {
             "combined"
@@ -352,13 +390,18 @@ impl Editor {
         std::thread::spawn(move || {
             let result = (|| {
                 let target = reference.as_deref().unwrap_or(&source);
-                let (out, summary) = if links.is_empty() {
-                    let result = crate::time_fit::cascade(
-                        target, &source, mode, &pins, &factor, &offset, ai, ends,
-                    )?;
-                    (result.cues, result.note)
+                let fit = |r: &[Cue], c: &[Cue], groups: &[super::links::Link]| {
+                    if groups.is_empty() {
+                        crate::time_fit::cascade(r, c, mode, &pins, &factor, &offset, ai, ends)
+                            .map(|result| (result.cues, result.note))
+                    } else {
+                        super::anchored::fit(r, c, groups, ai, ends, mode == "adaptive")
+                    }
+                };
+                let (out, summary) = if let Some((a, b)) = dialogue {
+                    super::anchored::dialogue_fit(&source, target, &a, &b, links, fit)?
                 } else {
-                    super::anchored::fit(target, &source, &links, ai, ends, mode == "adaptive")?
+                    fit(target, &source, &links)?
                 };
                 if out.len() != source.len()
                     || out.iter().zip(&source).any(|(a, b)| a.text != b.text)
@@ -434,7 +477,14 @@ impl Editor {
             .take()
             .ok_or("Preview the change first.")?;
         let n = self.cues.len();
-        self.replace_range(0, n, proposal.cues, self.selected)?;
+        if proposal.speaker_styles {
+            self.sdh.register_styles();
+        }
+        if let Some(kept) = proposal.retained {
+            self.apply_filtered(proposal.cues, &kept)?;
+        } else {
+            self.replace_range(0, n, proposal.cues, self.selected)?;
+        }
         self.cue_seek();
         self.session.tray = Tray::Closed;
         Ok(())
@@ -442,18 +492,22 @@ impl Editor {
     pub(super) fn export_other(&mut self) -> Result<Option<PathBuf>, String> {
         self.commit()?;
         let f = self.session.export_format;
-        let mut copy = self.cues.clone();
-        if self.session.dual {
-            let (_, other) = self.reference.as_ref().ok_or("Choose a reference first.")?;
-            copy = crate::subtitle_ops::merge_tracks(&copy, other)?.cues;
-        }
-        let output = if f == Format::Srt {
-            write_srt(&copy)
+        let output = if f == Format::Ass && self.sdh.export_styles {
+            self.styled_ass(self.session.dual)?
         } else {
-            for cue in &mut copy {
-                cue.text = super::formatting::plain(&cue.text);
+            let mut copy = self.cues.clone();
+            if self.session.dual {
+                let (_, other) = self.reference.as_ref().ok_or("Choose a reference first.")?;
+                copy = crate::subtitle_ops::merge_tracks(&copy, other)?.cues;
             }
-            crate::subtitle_formats::write(&copy, f)?
+            if f == Format::Srt {
+                write_srt(&copy)
+            } else {
+                for cue in &mut copy {
+                    cue.text = super::formatting::plain(&cue.text);
+                }
+                crate::subtitle_formats::write(&copy, f)?
+            }
         };
         let Some(p) = rfd::FileDialog::new()
             .add_filter(f.label(), &[f.ext()])

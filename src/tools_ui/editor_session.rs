@@ -1,4 +1,6 @@
 //! Unified editor handoff, locked reference tracks, and copy-only saves.
+mod ass;
+
 use crate::editor_ui::{Action, Destination, Editor};
 use crate::{
     language,
@@ -24,7 +26,11 @@ pub(super) fn read_track(path: &PathBuf, encoding: Encoding) -> Result<Vec<Cue>,
         return read(path, encoding);
     }
     let (text, _) = read_text(path, encoding)?;
-    subtitle_formats::parse(&text, format)
+    let mut cues = subtitle_formats::parse(&text, format)?;
+    if matches!(format, Format::Ass | Format::Ssa) {
+        ass::enrich(&text, &mut cues);
+    }
+    Ok(cues)
 }
 
 pub(super) fn same_file(a: &Path, b: &Path) -> bool {
@@ -55,10 +61,10 @@ pub(super) fn load(
     cue: usize,
 ) -> Result<Preview, String> {
     let cues = read_track(source, encoding)?;
-    let mut warning = if Format::from_path(source)? == Format::Srt {
-        String::new()
-    } else {
-        "Imported text and timing. Save creates an SRT copy without the original styling or positioning.".to_owned()
+    let mut warning = match Format::from_path(source)? {
+        Format::Srt => String::new(),
+        Format::Vtt => "Imported text and timing. WebVTT styling and positioning are omitted.".into(),
+        Format::Ass | Format::Ssa => "Imported text, timing and supported static colors and alignment. Other styling and effects are omitted.".into(),
     };
     let reference = reference.and_then(|(path, lang)| {
         if same_file(&path, source) {

@@ -7,6 +7,8 @@ use cosmic_text::{
 use eframe::egui::{self, pos2, vec2, Color32, Rect, Ui};
 use std::{cell::RefCell, ops::Range};
 
+mod captions;
+
 const FONT: &[u8] = include_bytes!("../../assets/fonts/NotoSansArabic-Regular.ttf");
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -35,6 +37,7 @@ struct Glyph {
 struct Cue {
     glyphs: Vec<Glyph>,
     align: Align,
+    position: Option<u8>,
 }
 
 fn rgb(value: &str) -> Option<[u8; 3]> {
@@ -97,30 +100,104 @@ fn tag(raw: &str) -> Option<(usize, Option<[u8; 3]>, bool)> {
     Some((key, color, s.starts_with('/')))
 }
 
-fn marker(align: Align) -> &'static str {
-    match align {
-        Align::Left => r"{\an1}",
-        Align::Right => r"{\an3}",
-        _ => "",
+const MARKERS: [&str; 10] = [
+    "", r"{\an1}", r"{\an2}", r"{\an3}", r"{\an4}", r"{\an5}", r"{\an6}", r"{\an7}", r"{\an8}",
+    r"{\an9}",
+];
+
+fn prefix(text: &str) -> (Option<u8>, &str) {
+    if text.starts_with(r"{\an") {
+        if let Some(&n @ b'1'..=b'9') = text.as_bytes().get(4) {
+            if text.as_bytes().get(5) == Some(&b'}') {
+                return (Some(n - b'0'), &text[6..]);
+            }
+        }
+    }
+    (None, text)
+}
+
+fn horizontal(position: u8) -> Align {
+    match position % 3 {
+        1 => Align::Left,
+        0 => Align::Right,
+        _ => Align::Center,
     }
 }
 
-fn prefix(text: &str) -> (Align, &str) {
-    for (name, alignment) in [
-        (r"{\an1}", Align::Left),
-        (r"{\an2}", Align::Center),
-        (r"{\an3}", Align::Right),
-    ] {
-        if let Some(t) = text.strip_prefix(name) {
-            return (alignment, t);
-        }
+fn reposition(current: Option<u8>, align: Align) -> Option<u8> {
+    let row = (current.unwrap_or(2) - 1) / 3;
+    let col = match align {
+        Align::Left => 1,
+        Align::Right => 3,
+        _ => 2,
+    };
+    (row != 0 || col != 2).then_some(3 * row + col)
+}
+
+fn marker(position: Option<u8>) -> &'static str {
+    MARKERS[position.unwrap_or_default() as usize]
+}
+
+/// Explicit preview values take priority over the style stored in the SRT.
+#[derive(Clone, Copy, Debug, Hash)]
+pub(super) struct Caption<'a> {
+    pub text: &'a str,
+    pub color: Option<Color32>,
+    pub position: Option<u8>,
+}
+
+pub(super) fn speaker_style(text: &str) -> (Option<Color32>, Option<u8>) {
+    let cue = Cue::parse(text);
+    let mut visible = cue.glyphs.iter().filter(|g| !g.ch.is_whitespace());
+    let uniform = visible
+        .next()
+        .and_then(|g| g.style.color)
+        .filter(|&rgb| visible.all(|g| g.style.color == Some(rgb)))
+        .map(|[r, g, b]| Color32::from_rgb(r, g, b));
+    (uniform, cue.position)
+}
+
+/// Replace only supported color tags. Keep inline styles, unknown literal
+/// markup, whitespace, and Unicode ordering exactly as the author typed them.
+pub(super) fn style_speaker(text: &str, color: Color32, position: u8) -> String {
+    let (existing, mut body) = prefix(text);
+    if body.trim().is_empty() {
+        return text.to_owned();
     }
-    (Align::Center, text)
+    let valid = (1..=9).contains(&position).then_some(position);
+    let [r, g, b, _] = color.to_srgba_unmultiplied();
+    let mut styled = format!(
+        r##"{}<font color="#{r:02X}{g:02X}{b:02X}">"##,
+        marker(valid.or(existing).or(Some(2)))
+    );
+    let mut depth = 0usize;
+    while let Some((head, tail)) = body.split_once('<') {
+        styled.push_str(head);
+        if let Some(end) = tail.bytes().take(79).position(|b| b == b'>') {
+            if let Some((3, _, close)) = tag(&tail[..end]) {
+                if !close || depth > 0 {
+                    if close {
+                        depth -= 1;
+                    } else {
+                        depth += 1;
+                    }
+                    body = &tail[end + 1..];
+                    continue;
+                }
+            }
+        }
+        styled.push('<');
+        body = tail;
+    }
+    styled.push_str(body);
+    styled.push_str("</font>");
+    styled
 }
 
 impl Cue {
     fn parse(text: &str) -> Self {
-        let (align, mut s) = prefix(text);
+        let (position, mut s) = prefix(text);
+        let align = horizontal(position.unwrap_or(2));
         let mut glyphs = Vec::new();
         let mut i = text.len() - s.len(); // ASCII prefix
         let mut depth = [0usize; 3];
@@ -167,7 +244,11 @@ impl Cue {
             i += 1;
             s = &s[c.len_utf8()..];
         }
-        Self { glyphs, align }
+        Self {
+            glyphs,
+            align,
+            position,
+        }
     }
 
     fn selected(&self, range: Range<usize>) -> Range<usize> {
@@ -199,8 +280,14 @@ impl Cue {
         }
         let active = self.active(action, range.clone());
         match action {
-            Action::Align(a) => self.align = a,
-            Action::Clear if range.len() == self.glyphs.len() => self.align = Align::Center,
+            Action::Align(a) => {
+                self.align = a;
+                self.position = reposition(self.position, a);
+            }
+            Action::Clear if range.len() == self.glyphs.len() => {
+                self.align = Align::Center;
+                self.position = None;
+            }
             _ => {}
         }
         for g in &mut self.glyphs[range.clone()] {
@@ -213,7 +300,7 @@ impl Cue {
                 _ => {}
             }
         }
-        let mut output = String::from(marker(self.align));
+        let mut output = String::from(marker(self.position));
         let mut sel = 0..0;
         let mut pos = output.len();
         let mut last = Format::default();
@@ -452,7 +539,7 @@ pub(super) fn toolbar(ui: &mut Ui, text: &mut String, editor_id: egui::Id) -> bo
             return false;
         }
         let before = text.len() - body.len();
-        let marker = marker(a);
+        let marker = marker(reposition(cue.position, a));
         let after = marker.len();
         let map = |i: usize| i.saturating_sub(before) + after;
         (
@@ -478,8 +565,8 @@ pub(super) fn toolbar(ui: &mut Ui, text: &mut String, editor_id: egui::Id) -> bo
     true
 }
 
-// Draw shaped glyphs, not the underlying SRT syntax. Cache the last texture
-// per visible track so normal video frames only issue small textured draws.
+// Keep the font and glyph caches across frames. The texture cache lives in
+// the egui context that uploaded each occupied speaker position.
 struct Renderer {
     fonts: FontSystem,
     swash: SwashCache,
@@ -512,7 +599,11 @@ impl Renderer {
         size: f32,
         max_height: usize,
     ) -> (egui::ColorImage, Vec<Rect>) {
-        let line_height = (size * 1.48).ceil();
+        let explicit_rows = cue.glyphs.iter().filter(|g| g.ch == '\n').count() + 1;
+        let mut size = size
+            .min(max_height as f32 / explicit_rows as f32 / 1.48)
+            .max(6.);
+        let metrics = |s: f32| Metrics::new(s, (s * 1.48).ceil());
         let base = Attrs::new()
             .family(Family::SansSerif)
             .weight(Weight::MEDIUM);
@@ -544,16 +635,39 @@ impl Renderer {
             }
             (text.as_str(), a)
         });
-        let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size, line_height));
-        let height =
-            ((max_height as f32 / line_height).floor().clamp(1., 10.) * line_height).max(1.);
-        buffer.set_size(Some(width as f32), Some(height + line_height));
+        let mut buffer = Buffer::new(&mut self.fonts, metrics(size));
+        // Shape all paragraphs so wrapped lines count toward the same height
+        // budget as explicit line breaks. A clipped viewport hides overflow.
+        buffer.set_size(Some(width as f32), None);
         buffer.set_rich_text(rich, &base, Shaping::Advanced, Some(cue.align));
-        buffer.shape_until_scroll(&mut self.fonts, false);
+        let used = loop {
+            buffer.shape_until_scroll(&mut self.fonts, false);
+            let used = buffer
+                .layout_runs()
+                .last()
+                .map_or(1, |r| (r.line_top + r.line_height).ceil() as usize);
+            if used <= max_height || size <= 6. {
+                break used;
+            }
+            let ratio = (max_height as f32 / used as f32).sqrt().clamp(0.25, 0.9);
+            size = (size * ratio).max(6.);
+            buffer.set_metrics(metrics(size));
+        };
+        // A very small panel may still have more rows than fit at 6px.
+        // Project all glyphs into the bounded texture instead of dropping
+        // the end of the dialogue. Keep its ASS horizontal anchor fixed.
+        let h = used.min(max_height).max(1);
+        let scale = h as f32 / used.max(1) as f32;
+        let dx = width as f32
+            * (1. - scale)
+            * match cue.align {
+                Align::Left => 0.,
+                Align::Right => 1.,
+                _ => 0.5,
+            };
+        let project = |x: f32, y: f32| pos2(x * scale + dx, y * scale);
         let mut bounds = Vec::new();
-        let mut used = 1usize;
         for run in buffer.layout_runs() {
-            used = used.max((run.line_top + run.line_height).ceil() as usize);
             let mut left = width as f32;
             let mut right = 0f32;
             for g in run.glyphs {
@@ -562,29 +676,21 @@ impl Renderer {
             }
             if right > left {
                 bounds.push(Rect::from_min_max(
-                    pos2(left, run.line_top),
-                    pos2(right, run.line_top + run.line_height),
+                    project(left, run.line_top),
+                    project(right, run.line_top + run.line_height),
                 ));
             }
         }
-        // Inspect one extra line to detect overflow. Reduce the type before
-        // clipping unusually long dialogue in a small video frame.
-        if used > height as usize && size > 10.0 {
-            return self.raster(cue, width, (size * 0.8).max(10.), max_height);
-        }
-        let h = used.min(height as usize).max(1);
         let mut pixels = vec![Color32::TRANSPARENT; width * h];
         buffer.draw(
             &mut self.fonts,
             &mut self.swash,
             Color::rgb(255, 255, 255),
             |x, y, w, dy, c| {
-                let x0 = x.max(0) as usize;
-                let y0 = y.max(0) as usize;
-                let y1 = y.saturating_add_unsigned(dy).max(0) as usize;
-                let x1 = x.saturating_add_unsigned(w).max(0) as usize;
-                for py in y0..y1.min(h) {
-                    for px in x0..x1.min(width) {
+                let min = project(x as f32, y as f32);
+                let max = project(x as f32 + w as f32, y as f32 + dy as f32);
+                for py in min.y as usize..(max.y.ceil() as usize).min(h) {
+                    for px in min.x as usize..(max.x.ceil() as usize).min(width) {
                         let pixel = &mut pixels[py * width + px];
                         let a = u32::from(c.a());
                         let alpha = (a + (255 - a) * u32::from(pixel.a()) / 255) as u8;
@@ -597,70 +703,8 @@ impl Renderer {
     }
 }
 
-pub(super) fn paint(ui: &mut Ui, rect: Rect, lines: &[&str]) {
-    if rect.width() < 16. || rect.height() < 14. || !ui.is_rect_visible(rect) {
-        return;
-    }
-    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    let scale = ui.ctx().pixels_per_point().clamp(0.75, 3.);
-    let width = (rect.width() * 0.92 * scale).round().clamp(1., 2048.) as usize;
-    let px = width as f32 / (rect.width() * 0.92);
-    // Bound raster work independently of the 64 KiB editor input limit.
-    // The full cue remains available in the text editor and SRT export.
-    let tracks: Vec<_> = lines
-        .iter()
-        .copied()
-        .filter(|s| !s.trim().is_empty())
-        .take(6)
-        .collect();
-    let count = tracks.len().max(1) as f32;
-    let height = ((rect.height() * 0.86 / count) * px)
-        .floor()
-        .clamp(8., 768.) as usize;
-    let size = (width as f32 * 0.047)
-        .min(height as f32 / 1.5)
-        .clamp(6., 96.);
-    let mut bottom = rect.bottom() - rect.height() * 0.055;
-    for (i, text) in tracks.into_iter().enumerate().rev() {
-        let cutoff = text.char_indices().nth(2048).map_or(text.len(), |(n, _)| n);
-        let part = &text[..cutoff];
-        let slot = ui.id().with(("video-caption", i));
-        let key = egui::Id::new((part, width, height));
-        let layer = ui
-            .ctx()
-            .data(|d| d.get_temp::<Layer>(slot))
-            .filter(|l| l.key == key)
-            .unwrap_or_else(|| {
-                let cue = Cue::parse(part);
-                let (bitmap, bounds) =
-                    RENDERER.with(|r| r.borrow_mut().raster(&cue, width, size, height));
-                let image =
-                    ui.ctx()
-                        .load_texture("Subtitle preview", bitmap, egui::TextureOptions::LINEAR);
-                let layer = Layer { key, image, bounds };
-                ui.ctx().data_mut(|d| d.insert_temp(slot, layer.clone()));
-                layer
-            });
-        let dims = layer.image.size_vec2() / px;
-        let origin = pos2(rect.center().x - dims.x / 2., bottom - dims.y);
-        let dst = Rect::from_min_size(origin, dims);
-        let uv = Rect::from_min_max(pos2(0., 0.), pos2(1., 1.));
-        for b in &layer.bounds {
-            let bounds = Rect::from_min_size(origin + b.min.to_vec2() / px, b.size() / px);
-            painter.rect_filled(
-                bounds.expand2(vec2(4., 0.)),
-                4.,
-                Color32::from_black_alpha(54),
-            );
-        }
-        let outline = (size / px * 0.063).clamp(0.8, 2.1);
-        for n in 0..8 {
-            let delta = egui::Vec2::angled(n as f32 * std::f32::consts::FRAC_PI_4) * outline;
-            painter.image(layer.image.id(), dst.translate(delta), uv, Color32::BLACK);
-        }
-        painter.image(layer.image.id(), dst, uv, Color32::WHITE);
-        bottom = dst.top();
-    }
+pub(super) fn paint_captions(ui: &mut Ui, rect: Rect, lines: &[Caption<'_>]) {
+    captions::paint(ui, rect, lines)
 }
 
 #[cfg(test)]
@@ -745,8 +789,13 @@ mod tests {
             assert!(!toolbar(ui, &mut text, ui.id().with("text")));
             let cursor = ui.cursor();
             let rect = Rect::from_min_size(cursor.min, vec2(600., 280.));
+            let pair = ["<b>Guten Tag!</b>", "مرحبا!"].map(|text| Caption {
+                text,
+                color: None,
+                position: None,
+            });
             for _ in 0..2 {
-                paint(ui, rect, &["<b>Guten Tag!</b>", "مرحبا!"]);
+                paint_captions(ui, rect, &pair);
                 assert_eq!(cursor, ui.cursor());
             }
         });

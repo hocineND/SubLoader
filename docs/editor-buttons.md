@@ -15,7 +15,7 @@ Choose **Dual** or press **Ctrl+D** to reveal the track selectors, **Match**, ti
 ## Match lines in Dual mode
 
 1. Open [spark.de.srt](samples/spark.de.srt). Select **Dual** and use **Choose reference** to load [spark.ar.srt](samples/spark.ar.srt). The blue German track is editable. The green Arabic track is locked. The two outer columns show start above end.
-2. Drag **Warte kurz.** from German row 1 onto **انتظر لحظة.** in Arabic row 2. Release the mouse to connect them. The first Arabic cue describes laughter. Each column keeps its own file order.
+2. Drag **Warte kurz.** from German row 1 onto **انتظر لحظة.** in Arabic row 2. Release the mouse to connect them. The first Arabic cue describes laughter. The cue numbers belong to the files. A blank cell shows where a track has no matching cue.
 3. For a group, hold **Ctrl**, click **Komm mal her!** and **Schau mal!** on the left and **تعال هنا وانظر!** on the right. Release **Ctrl**. A group can contain several consecutive cues on either side. Match groups in dialogue order so their connecting lines do not cross.
 4. Choose **Smart Sync**. Check the original and proposed times. The first German cue should move from 11.000 to 13.000 seconds. **Discard** keeps the original times. **Apply Sync** accepts the whole correction as one undoable change.
 5. Choose **Export → Save a copy**. For a German-only SRT, leave bilingual export unchecked.
@@ -27,6 +27,23 @@ Drag and Ctrl-click work immediately. Turn on **Match** if you prefer to click o
 Click an editable text or time cell to type. **Enter** commits a draft and **Shift+Enter** adds a text line. Click a reference cue to seek. Use **Swap tracks** to exchange the editable and locked roles after saving any edits. **Preview** shows the video or captions alongside the table on wide screens and expands on smaller screens.
 
 SubLoader remembers matches locally in `cue-matches.sqlite3` beside its settings. It stores file-content fingerprints and cue indices. Reopening the same two parsed tracks restores matches even if the files have been renamed. Different dialogue or timestamps give a new identity. After inserting or removing cues, export a new editable SRT to keep the updated matches with that copy. Unlink a matched cue before splitting, merging or deleting it.
+
+## SDH speakers and sound descriptions
+
+Choose **SDH** in the toolbar below the table. The preview and controls open beside it. With a video attached, check that captions are easy to read and clear of faces. Without video the same preview uses a black background.
+
+![Two simultaneous speakers in the desktop editor. Yellow German and Arabic lines are on the left and cyan lines are on the right. The door sound has no Arabic counterpart.](images/editor-sdh.png)
+
+1. **Detect** identifies common sound descriptions, music and speaker labels locally. It recognizes examples like `[Regen]` and `صوت المطر` without requiring Arabic brackets. Use **Next sound** to check each suggestion, select the correct type or choose **Reset cue**. Unrecognized descriptions may appear as dialogue. **Show**, **Dim** and **Hide** affect playback only.
+2. **Speakers** lists detected names and styles. Select a cue and choose **+ Add speaker**. Type a name, click the colour swatch and pick one of nine positions. Click another cue and **Assign** to reuse the speaker. Click **Assigned** to clear the assignment. With **Preview styles in both languages** enabled, matched lines share a speaker. A missing translation stays blank. Confirm ambiguous pairs by dragging between the two cells.
+3. **Cleanup** lets you remove sound descriptions, music or labels from the editable track. **Review cleanup** lists the affected cues. **Apply** makes one undoable change. Unlink a manually paired cue before removing it. **Discard** keeps the original text. The reference stays read-only.
+4. To keep the layout, choose **Export → ASS**, enable **Include SDH speaker colours and positions** and optionally **Include the reference as bilingual subtitles**. For an editable SRT, choose **Review styles → Apply**, then save a new SRT copy. SRT players vary in how they treat placement tags. Speaker assignments, names and detection corrections are session settings. Closing SDH returns to the stored subtitle formatting.
+
+**Dual** uses timing overlap and cue type to place dialogue, music and sounds on corresponding rows. Unmatched text and timestamps have empty cells opposite them. If the two tracks have entirely separate time ranges, the editor warns you and shows them in parallel for manual matching. A confirmed match takes precedence. Overlapping speakers use two rows within each timeline track. A third simultaneous cue shares the lower row.
+
+While SDH is open, **Detect → Use dialogue for Smart Sync** excludes unlinked sound and music cues from automatic matching. Their timings follow the surrounding dialogue. Manual links are kept, and numbered pins use the full files. Review the proposed timings before applying them.
+
+Import recognizes supported SRT colour and placement tags, static ASS/SSA primary colours and nine alignment positions. Exact pixel coordinates, fonts and animated effects are omitted. Styled ASS output saves speaker colours and positions with the dialogue. Other text styling may be lost.
 
 ## Button map
 
@@ -46,6 +63,7 @@ Each command below has one home. On narrow windows, the same toolbar uses icons.
 | Format | Toolbar | — | Choose an output format and export the working copy. Uses the same dialog as Export. |
 | Validate | Toolbar | — | Check the editable text and timing. Select a finding to jump to the cue. |
 | Sync | Toolbar | — | Nudge a cue or add a reference. Dual replaces this with Smart Sync and its settings. |
+| SDH | Toolbar | — | Detect sound cues, assign speaker colours and positions, and review optional cleanup. |
 | Translate | Toolbar | Ctrl+4 | Translate the current working copy. A second track enables translation-assisted timing. |
 | Preview | Toolbar | — | Show or hide the preview. Narrow windows can expand it above the transport. |
 | Find subtitles | More | — | Opens provider search. Return with Ctrl+3 and use **Open** to select a downloaded reference. |
@@ -72,7 +90,7 @@ While typing, the text field handles its own undo and redo. **Space** toggles pl
 
 | Control | Action |
 | --- | --- |
-| Row or editable block | Select and seek. Valid drafts are committed on change of cue. Invalid drafts stay open. A row in Dual mode can contain two unrelated lines until matched. |
+| Row or editable block | Select and seek. Valid drafts are committed on change of cue. Invalid drafts stay open. Dual suggests pairs by timing and cue type. Confirm the wording before using a pair to sync. |
 | Pane dividers | Drag to adjust the relative widths or preview height. Small windows have a cue list and editor switch in the header. |
 | Preview corners | Expand the preview within the window. Keep transport controls available. |
 | Bold, italic, underline, color | Style the selection or the whole cue when nothing is selected. |
@@ -101,7 +119,7 @@ While typing, the text field handles its own undo and redo. **Space** toggles pl
 - **More** can insert a cue in a gap, delete a cue, or revert a changed cue to its saved version. Revert is hidden after structural edits that make row identities ambiguous. Use Undo in that case.
 - **Translate** opens a panel over the current editor. Check the first cue and approve the selected engine before starting. With one file, **Open translation in Dual** turns the translation into a new editable track beside the locked original. Save pending source edits first. With two files, translate the editable track into the reference language and choose **Preview translation-based sync**. SubLoader compares the translated lines to the reference and proposes new times for the original editable track. It keeps both original texts, honors manual matches and declines weak evidence. Check the preview and choose **Apply Sync** or **Discard**.
 - **Show only the cue list**, **Hide preview** and **Hide text editor** adjust the workspace. The transport remains available.
-- **Save a copy** never overwrites an existing file. A single-track SRT copy becomes the saved baseline. Other formats and bilingual exports leave any unsaved working edits open. SRT style and placement support varies by player. Conversion of VTT, ASS and SSA keeps plain dialogue and timing. ASS and SSA have centisecond precision.
+- **Save a copy** never overwrites an existing file. A single-track SRT copy becomes the saved baseline. Other formats and bilingual exports leave any unsaved working edits open. SRT style and placement support varies by player. WebVTT and SSA exports keep dialogue and timing. ASS can also carry SDH speaker styling. ASS and SSA have centisecond precision.
 
 ## Media setup
 

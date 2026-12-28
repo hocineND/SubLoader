@@ -22,6 +22,7 @@ enum Cmd {
     Convert,
     Validate,
     Translate,
+    Sdh,
     Watch,
     Sync,
     Clean,
@@ -32,8 +33,8 @@ enum Cmd {
 }
 use Cmd::*;
 const HEADER: [Cmd; 5] = [Close, Find, Undo, Redo, Export];
-const TOOLS: [Cmd; 10] = [
-    Open, Dual, Timing, Encoding, Convert, Validate, Sync, Translate, More, Watch,
+const TOOLS: [Cmd; 11] = [
+    Open, Dual, Timing, Encoding, Convert, Validate, Sync, Translate, Sdh, More, Watch,
 ];
 const SECONDARY: [Cmd; 4] = [Fetch, Clean, Split, Merge];
 impl Cmd {
@@ -51,6 +52,7 @@ impl Cmd {
             Convert => "Format",
             Validate => "Validate",
             Translate => "Translate",
+            Sdh => "SDH",
             Watch => "Preview",
             Sync => "Sync",
             Clean => "Clean",
@@ -94,6 +96,7 @@ impl Cmd {
             Convert => Icon::TextFont,
             Validate => Icon::ShieldCheckmark,
             Translate => Icon::Translate,
+            Sdh => Icon::Color,
             Watch => Icon::MoviesAndTv,
             Sync => Icon::ArrowSync,
             Clean => Icon::Broom,
@@ -162,6 +165,17 @@ impl Editor {
             Fetch => *action = Action::Navigate(Destination::Search),
             Translate => *action = Action::Navigate(Destination::Translate),
             Encoding => *action = Action::Navigate(Destination::ImportSettings),
+            Sdh => {
+                if let Err(e) = self.commit() {
+                    *status = e;
+                    return;
+                }
+                self.sdh.open = !self.sdh.open;
+                self.reveal = true;
+                self.grid.reset_gesture();
+                status.clear();
+            }
+            Watch if self.sdh.open => self.session.fullscreen = true,
             Watch => {
                 if self.session.dual_open {
                     if ui.available_width() >= 900. {
@@ -354,8 +368,8 @@ impl Editor {
     ) {
         let w = ui.available_width();
         let mut clicked = None;
-        let compact = w < 1000.;
-        let labels = w >= 745. && compact;
+        let compact = w < 1075.;
+        let labels = w >= 805. && compact;
         let small = w < 430.;
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = if small {
@@ -363,7 +377,7 @@ impl Editor {
             } else if compact {
                 6.
             } else {
-                ((w - 965.) / 12.).clamp(3., 25.)
+                ((w - 1040.) / 12.).clamp(3., 25.)
             };
             ui.spacing_mut().button_padding = vec2(
                 if small {
@@ -384,6 +398,8 @@ impl Editor {
                 let enabled = loaded || matches!(cmd, Dual | Encoding | Translate);
                 let active = match cmd {
                     Dual => self.session.dual_open,
+                    Sdh => self.sdh.open,
+                    Watch if self.sdh.open => true,
                     Watch => {
                         loaded
                             && if self.session.dual_open {
@@ -406,6 +422,8 @@ impl Editor {
                     Convert => "Convert the working copy to SRT, WebVTT, ASS or SSA",
                     Sync => "Add a timing reference or adjust a cue",
                     Translate => "Translate a working copy or use translation to sync tracks",
+                    Sdh => "Subtitles for deaf and hard-of-hearing viewers · detect sounds, style speakers and review cleanup",
+                    Watch if self.sdh.open => "Expand the SDH preview",
                     Watch => "Show or hide preview",
                     _ => name,
                 };
@@ -422,7 +440,7 @@ impl Editor {
                         cmd.icon(),
                         None,
                         name,
-                        ((w - 15.) / 10.).clamp(19., 40.),
+                        ((w - 15.) / 11.).clamp(19., 40.),
                         enabled,
                     );
                     if active {
@@ -800,8 +818,16 @@ impl Editor {
                 if s.dual_open && self.reference.is_some() {
                     ui.checkbox(&mut s.dual, "Include the reference as bilingual subtitles");
                 }
-                if s.export_format != Format::Srt {
-                    ui.weak("Exports plain text and timing. ASS and SSA use centiseconds.");
+                if s.export_format == Format::Ass {
+                    ui.checkbox(
+                        &mut self.sdh.export_styles,
+                        "Include SDH speaker colours and positions",
+                    );
+                    ui.weak("ASS uses centiseconds. Sound preview filters do not remove cues.");
+                } else if s.export_format != Format::Srt {
+                    ui.weak("Exports plain text and timing. SSA uses centiseconds.");
+                } else if self.sdh.open {
+                    ui.weak("Use Review styles first for SRT. Choose ASS to keep both languages positioned by speaker.");
                 }
                 if s.dual || s.export_format != Format::Srt {
                     ui.weak("This export keeps the editable SRT open with its unsaved changes.");
@@ -862,55 +888,67 @@ impl Editor {
                 ui.set_width((ui.ctx().content_rect().width() - 55.).clamp(210., 680.));
                 ui.heading(if p.timing {
                     "Review timing"
+                } else if p.speaker_styles {
+                    "Review speaker styles"
                 } else {
                     "Review cleanup"
                 });
                 ui.label(&p.summary);
                 ui.weak(format!(
-                    "{} changed positions · {} fewer cues",
+                    "{} changes · {} fewer cues",
                     p.changed.len(),
                     p.removed
                 ));
                 ui.separator();
                 egui::ScrollArea::vertical()
                     .max_height(ui.ctx().content_rect().height() * 0.43)
-                    .show_rows(ui, 50., p.changed.len() + p.removed, |ui, range| {
-                        for j in range {
-                            let i = p
-                                .changed
-                                .get(j)
-                                .copied()
-                                .unwrap_or_else(|| p.cues.len() + j - p.changed.len());
-                            let label = |cue: &super::Cue| {
-                                format!(
-                                    "#{}    {} – {}    {}",
-                                    i + 1,
-                                    format_time(cue.start_ms),
-                                    format_time(cue.end_ms),
-                                    cue.text.replace('\n', " ")
-                                )
-                            };
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(self.cues.get(i).map(label).unwrap_or_default())
-                                        .weak(),
-                                )
-                                .truncate(),
-                            );
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(
-                                        p.cues
-                                            .get(i)
-                                            .map(label)
-                                            .unwrap_or_else(|| "No row at this position".into()),
+                    .show_rows(
+                        ui,
+                        50.,
+                        p.changed.len() + if p.retained.is_some() { 0 } else { p.removed },
+                        |ui, range| {
+                            for j in range {
+                                let i = p
+                                    .changed
+                                    .get(j)
+                                    .copied()
+                                    .unwrap_or_else(|| p.cues.len() + j - p.changed.len());
+                                let after = p.retained.as_ref().map_or_else(
+                                    || p.cues.get(i),
+                                    |keep| keep.binary_search(&i).ok().and_then(|j| p.cues.get(j)),
+                                );
+                                let label = |cue: &super::Cue| {
+                                    format!(
+                                        "#{}    {} – {}    {}",
+                                        i + 1,
+                                        format_time(cue.start_ms),
+                                        format_time(cue.end_ms),
+                                        cue.text.replace('\n', " ")
                                     )
-                                    .color(theme::accent(ui.visuals().dark_mode)),
-                                )
-                                .truncate(),
-                            );
-                        }
-                    });
+                                };
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(
+                                            self.cues.get(i).map(label).unwrap_or_default(),
+                                        )
+                                        .weak(),
+                                    )
+                                    .truncate(),
+                                );
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(
+                                            after
+                                                .map(label)
+                                                .unwrap_or_else(|| "Remove this cue".into()),
+                                        )
+                                        .color(theme::accent(ui.visuals().dark_mode)),
+                                    )
+                                    .truncate(),
+                                );
+                            }
+                        },
+                    );
                 ui.separator();
                 ui.horizontal_wrapped(|ui| {
                     accept = icons::primary(
@@ -963,7 +1001,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(commands.len(), 19);
+        assert_eq!(commands.len(), 20);
     }
 
     #[test]

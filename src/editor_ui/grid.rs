@@ -1,12 +1,15 @@
-//! Two independent cue sequences in one virtual list. The nth left and right
-//! rows are neighbours on screen, never a claim that the timings already match.
-//! Gestures carry file indices so a search or a scroll cannot retarget a link.
+//! Two independent cue sequences in one aligned virtual list. Gestures
+//! carry original file indices so a gap, search or scroll cannot retarget a link.
+mod alignment;
+mod marker;
 use super::{format_time, formatting, links::lookup, Cue, Editor};
 use crate::{icons, language, subtitle_display, theme};
+use alignment::Alignment;
 use eframe::egui::{
     self, pos2, vec2, Align, Align2, Color32, CursorIcon, FontId, Key, Layout, Pos2, Rect, Sense,
     Stroke, StrokeKind, Ui,
 };
+pub(super) use marker::paint_marker;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -38,8 +41,10 @@ pub(super) struct Grid {
     tapped: Option<Cell>,
     group: BTreeSet<Cell>,
     flash: Option<(Cell, f64)>,
-    // Reference-language search is rebuilt only after the query or draft changes.
-    filter: Option<(String, u64, Vec<usize>)>,
+    alignment: Alignment,
+    // Visible row indices, never file indices. Refreshing the alignment
+    // invalidates this cache. Seeking through matching cues does not.
+    filter: Option<(String, bool, Vec<usize>)>,
 }
 
 impl Grid {
@@ -52,6 +57,7 @@ impl Grid {
     pub fn reset_gesture(&mut self) {
         *self = Self {
             matching: self.matching,
+            alignment: std::mem::take(&mut self.alignment),
             ..Self::default()
         };
     }
@@ -79,7 +85,7 @@ struct Block {
 impl Block {
     fn new(row: Rect, cell: Cell) -> Self {
         let w = (row.width() * 0.105)
-            .clamp(69., 119.)
+            .clamp(76., 119.)
             .min(row.width() * 0.23);
         let mut time = row;
         let mut body = row;
@@ -121,7 +127,7 @@ fn palette(ui: &Ui, main: bool) -> Color32 {
     }
 }
 
-fn heading(ui: &Ui, b: Block, language: &str) {
+fn heading(ui: &Ui, b: Block, language: &str, parallel: bool) {
     let p = ui.painter();
     let main = b.cell.main;
     let color = palette(ui, main);
@@ -134,7 +140,7 @@ fn heading(ui: &Ui, b: Block, language: &str) {
     p.text(
         b.time.center(),
         Align2::CENTER_CENTER,
-        if b.time.width() >= 88. {
+        if b.time.width() >= 65. {
             "Start / End"
         } else {
             "Time"
@@ -166,6 +172,27 @@ fn heading(ui: &Ui, b: Block, language: &str) {
         FontId::proportional(12.),
         Color32::WHITE,
     );
+    if main && parallel {
+        let warning = ui.visuals().warn_fg_color;
+        if b.body.width() >= 134. {
+            p.text(
+                edge + vec2(48., 0.),
+                Align2::LEFT_CENTER,
+                if b.body.width() >= 219. {
+                    "Editable · No overlap"
+                } else {
+                    "No overlap"
+                },
+                FontId::proportional(13.),
+                warning,
+            );
+        } else {
+            icons::Icon::Warning.paint(ui, edge + vec2(56., 0.), warning);
+        }
+        ui.interact(b.body, ui.id().with("parallel"), Sense::hover())
+            .on_hover_text("The tracks do not overlap in time. Lines are side by side for manual matching only.");
+        return;
+    }
     let role = if main { "Editable" } else { "Reference" };
     let label = if !main && b.body.width() >= 210. {
         "Reference · read-only".into()
@@ -252,47 +279,49 @@ fn arrow(ui: &Ui, from: Pos2, to: Pos2, color: Color32) {
 
 impl Editor {
     fn search_both(&mut self, ui: &mut Ui) {
-        if !self.session.find_open {
-            return;
+        if self.session.find_open {
+            ui.horizontal(|ui| {
+                let field = ui.add(
+                    egui::TextEdit::singleline(&mut self.filter)
+                        .hint_text("Find in both tracks")
+                        .desired_width((ui.available_width() - 112.).max(40.)),
+                );
+                if self.session.focus_find {
+                    field.request_focus();
+                    self.session.focus_find = false;
+                }
+                if field.changed() | ui.checkbox(&mut self.edits_only, "Edited").changed() {
+                    self.refresh_matches();
+                    self.grid.reset_gesture();
+                }
+            });
         }
-        ui.horizontal(|ui| {
-            let field = ui.add(
-                egui::TextEdit::singleline(&mut self.filter)
-                    .hint_text("Find in both tracks")
-                    .desired_width((ui.available_width() - 112.).max(40.)),
-            );
-            if self.session.focus_find {
-                field.request_focus();
-                self.session.focus_find = false;
-            }
-            if field.changed() | ui.checkbox(&mut self.edits_only, "Edited").changed() {
-                self.refresh_matches();
-                self.grid.reset_gesture();
-            }
-        });
-        if self.filter.is_empty() || self.edits_only {
+        if self.filter.is_empty() && !self.edits_only {
             self.grid.filter = None;
             return;
         }
-        if self.grid.filter.as_ref().is_some_and(|(q, generation, _)| {
-            *q == self.filter && *generation == self.session.generation
+        if self.grid.filter.as_ref().is_some_and(|(q, edited, rows)| {
+            *q == self.filter
+                && *edited == self.edits_only
+                && (!*edited || rows.len() == self.matches.len())
         }) {
             return;
         }
-        let query = self.filter.to_lowercase();
-        let Some((_, other)) = self.reference.as_ref() else {
-            return;
-        };
-        let mut rows = self.matches.clone();
-        rows.extend(
-            other
-                .iter()
-                .enumerate()
-                .filter_map(|(i, c)| c.text.to_lowercase().contains(&query).then_some(i)),
-        );
+        let row = |main, index| self.grid.alignment.row(Cell { main, index });
+        let mut rows: Vec<_> = self.matches.iter().filter_map(|&i| row(true, i)).collect();
+        if let Some((_, other)) = self.reference.as_ref().filter(|_| !self.edits_only) {
+            let query = self.filter.to_lowercase();
+            rows.extend(
+                other
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, c)| c.text.to_lowercase().contains(&query))
+                    .filter_map(|(i, _)| row(false, i)),
+            );
+        }
         rows.sort_unstable();
         rows.dedup();
-        self.grid.filter = Some((self.filter.clone(), self.session.generation, rows));
+        self.grid.filter = Some((self.filter.clone(), self.edits_only, rows));
     }
 
     fn perform_grid(&mut self, action: Action, now: f64) -> Result<(), String> {
@@ -473,7 +502,7 @@ impl Editor {
         ] {
             let b = Block::new(header, Cell { main, index: 0 });
             if main || other_len > 0 {
-                heading(ui, b, lang);
+                heading(ui, b, lang, self.grid.alignment.parallel);
             } else {
                 let rect = b.body.union(b.time);
                 let label = if rect.width() > 300. {
@@ -492,13 +521,8 @@ impl Editor {
         }
         ui.painter().hline(header.x_range(), header.bottom(), edge);
         let height = if area.height() > 355. { 58. } else { 48. };
-        let filtered = self.edits_only || !self.filter.is_empty();
-        let rows = self.grid.filter.as_ref().map_or(&self.matches, |v| &v.2);
-        let total = if filtered {
-            rows.len()
-        } else {
-            self.cues.len().max(other_len)
-        };
+        let visible = self.grid.filter.as_ref().map(|v| v.2.as_slice());
+        let total = visible.map_or(self.grid.alignment.rows.len(), |rows| rows.len());
         if total == 0 {
             ui.weak("No matching cues");
             return;
@@ -507,12 +531,12 @@ impl Editor {
             .id_salt("dual-grid")
             .auto_shrink([false, false]);
         if self.reveal {
-            let index = self.grid.other_selected.unwrap_or(self.selected);
-            let row = if filtered {
-                rows.binary_search(&index).unwrap_or(0)
-            } else {
-                index
+            let cell = Cell {
+                main: self.grid.other_selected.is_none(),
+                index: self.grid.other_selected.unwrap_or(self.selected),
             };
+            let index = self.grid.alignment.row(cell).unwrap_or(0);
+            let row = visible.map_or(index, |rows| rows.binary_search(&index).unwrap_or(0));
             // Snap automatic reveals to whole rows. Manual wheel/drag scrolling
             // stays continuous, even if the two tracks have different lengths.
             let above = ((ui.available_height() / height - 1.) * 0.45).round() as usize;
@@ -538,14 +562,11 @@ impl Editor {
         scroll.show_rows(ui, height, total, |ui, range| {
             let mut cells = Vec::with_capacity(range.len() * 2);
             for row in range {
-                let index = if !filtered {
-                    row
-                } else {
-                    self.grid.filter.as_ref().map_or(&self.matches, |v| &v.2)[row]
-                };
+                let index = self.grid.filter.as_ref().map_or(row, |v| v.2[row]);
+                let pair = &self.grid.alignment.rows[index];
                 let (r, _) = ui.allocate_exact_size(vec2(area.width(), height), Sense::hover());
-                for (main, n) in [(true, self.cues.len()), (false, other_len)] {
-                    if index < n {
+                for (main, value) in [(true, pair.main), (false, pair.other)] {
+                    if let Some(index) = value {
                         cells.push(Block::new(r, Cell { main, index }));
                     }
                 }
@@ -672,6 +693,13 @@ impl Editor {
         for &b in cells {
             let c = b.cell;
             let (main, i) = (c.main, c.index);
+            let cue: &Cue = if main {
+                &self.cues[i]
+            } else {
+                &self.reference.as_ref().unwrap().1[i]
+            };
+            let marker = self.sdh_marker(main, i);
+            let active = (cue.start_ms..cue.end_ms).contains(&self.session.play.position);
             let link = manual(c);
             let selected = if main {
                 self.selected == i && self.grid.other_selected.is_none()
@@ -690,7 +718,7 @@ impl Editor {
             let drop = hot && dragging.is_some_and(|(a, _)| a.main != main);
             let line = b.time.union(b.body).shrink(1.);
             let accent = palette(ui, main);
-            let ink = if selected || chosen {
+            let ink = if chosen || (selected && !(active && marker.is_some())) {
                 accent
             } else {
                 ui.visuals().text_color()
@@ -712,7 +740,7 @@ impl Editor {
                     Stroke::new(if chosen || drop || flashing { 1.8 } else { 1. }, col),
                     StrokeKind::Inside,
                 );
-            } else if hot || selected {
+            } else if (hot || selected) && (!active || marker.is_none()) {
                 ui.painter().rect_filled(
                     line,
                     3.,
@@ -722,6 +750,15 @@ impl Editor {
                         ui.visuals().widgets.hovered.weak_bg_fill
                     },
                 );
+            }
+            if let Some((color, _)) = &marker {
+                if active {
+                    ui.painter().rect_filled(
+                        b.body.shrink(1.),
+                        2.,
+                        color.gamma_multiply(if dark { 0.21 } else { 0.16 }),
+                    );
+                }
             }
             if selected {
                 let x = if main {
@@ -758,19 +795,11 @@ impl Editor {
                 ui.painter()
                     .circle_stroke(point, 3., Stroke::new(1.5, error));
             }
-            let cue: &Cue = if main {
-                &self.cues[i]
-            } else {
-                &self.reference.as_ref().unwrap().1[i]
-            };
             let inline = self.grid.edit.filter(|e| {
                 main && self.selected == i
                     && e.generation == self.session.generation
                     && !self.grid.matching
             });
-            if let Some(e) = inline {
-                edit = Some((b, e));
-            }
             if inline.is_none_or(|e| e.field == Field::Text) {
                 for (start, t) in [(true, cue.start_ms), (false, cue.end_ms)] {
                     let s = stamp(t);
@@ -810,20 +839,30 @@ impl Editor {
                     format_time(cue.end_ms)
                 ));
             }
-            if inline.is_some_and(|e| e.field == Field::Text) {
-                continue;
-            }
-            let text = if main && self.selected == i {
-                &self.draft.text
-            } else {
-                &cue.text
-            };
             let mut rect = b.body.shrink2(vec2(8., 2.));
             if main {
                 rect.max.x -= inset;
             } else {
                 rect.min.x += inset;
             }
+            if let Some((color, _)) = &marker {
+                paint_marker(ui, &mut rect, *color, self.sdh_kind(main, i));
+            }
+            if let Some(e) = inline {
+                let mut field = b;
+                if marker.is_some() {
+                    field.body.min.x = rect.left() - 3.;
+                }
+                edit = Some((field, e));
+                if e.field == Field::Text {
+                    continue;
+                }
+            }
+            let text = if main && self.selected == i {
+                &self.draft.text
+            } else {
+                &cue.text
+            };
             caption(ui, rect, text, ink);
             let response = ui.interact(b.body, ui.id().with(("cue", c)), Sense::click_and_drag());
             response.widget_info(|| {
@@ -838,6 +877,11 @@ impl Editor {
                     ),
                 )
             });
+            if let Some((_, name)) = &marker {
+                ui.ctx().accesskit_node_builder(response.id, |node| {
+                    node.set_description(name.as_str());
+                });
+            }
             icons::focus(ui, &response);
             if enabled && !ctrl && action.is_none() && response.clicked() {
                 if self.grid.matching {
@@ -866,6 +910,9 @@ impl Editor {
                 })
                 .on_hover_ui(|ui| {
                     ui.set_max_width(360.);
+                    if let Some((_, label)) = &marker {
+                        subtitle_display::show(ui, label, true);
+                    }
                     subtitle_display::show(ui, &formatting::plain(text), false);
                     let (col, hint) = if let Some(group) = link {
                         let opposite = if main { &group.other } else { &group.main };
@@ -914,7 +961,8 @@ impl Editor {
                 .find(|b| b.cell == origin)
                 .map(|b| b.body.center().y)
                 .unwrap_or_else(|| {
-                    if cells.first().is_some_and(|b| b.cell.index > origin.index) {
+                    let row = |c| self.grid.alignment.row(c);
+                    if cells.first().is_some_and(|b| row(b.cell) > row(origin)) {
                         view.top()
                     } else {
                         view.bottom()
@@ -1258,5 +1306,208 @@ mod tests {
         s.editor.refresh_matches();
         s.frame(false, vec![]);
         assert_eq!(s.editor.grid.filter.unwrap().2, vec![3]);
+    }
+
+    fn timed(start_ms: u64, text: &str) -> Cue {
+        Cue {
+            start_ms,
+            end_ms: start_ms + 1200,
+            text: text.into(),
+        }
+    }
+
+    fn missing_sounds() -> Test {
+        let mut s = Test::new();
+        s.editor = Editor::new(
+            vec![
+                timed(0, "Hallo!"),
+                timed(2000, "[Regen]"),
+                timed(4000, "Lina: Warte!"),
+                timed(6000, "Los!"),
+                timed(8000, "[Musik]"),
+            ],
+            "Film".into(),
+            "DE".into(),
+            String::new(),
+            Some((
+                "AR".into(),
+                vec![
+                    timed(80, "مرحباً"),
+                    timed(4100, "انتظر لحظة."),
+                    timed(5800, "صوت المطر"),
+                    timed(6020, "هيا!"),
+                    timed(7900, "تصفيق"),
+                    timed(8100, "موسيقى"),
+                ],
+            )),
+            0,
+        )
+        .unwrap();
+        s.frame(false, vec![]);
+        s
+    }
+
+    #[test]
+    fn missing_sound_effects_do_not_shift_dialogue_or_consume_music() {
+        let mut s = missing_sounds();
+        let e = &mut s.editor;
+        let pairs = e
+            .grid
+            .alignment
+            .rows
+            .iter()
+            .map(|r| (r.main, r.other))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            pairs,
+            [
+                (Some(0), Some(0)),
+                (Some(1), None),
+                (Some(2), Some(1)),
+                (None, Some(2)),
+                (Some(3), Some(3)),
+                (None, Some(4)),
+                (Some(4), Some(5)),
+            ]
+        );
+        assert_eq!(e.aligned_partner(true, 1), None);
+        assert_eq!(e.aligned_partner(false, 2), None);
+        assert_eq!(e.aligned_partner(false, 1), Some(2));
+        assert_eq!(e.aligned_partner(true, 4), Some(5));
+        assert!(e.links.is_empty() && !e.has_edits());
+        e.grid.reset_gesture();
+        assert_eq!(e.aligned_partner(true, 2), Some(1));
+        e.session.dual_open = false;
+        e.refresh_alignment();
+        assert_eq!(e.aligned_partner(false, 5), Some(4));
+    }
+
+    #[test]
+    fn gaps_have_no_hit_target_and_manual_groups_override_timing_until_undo() {
+        let mut s = missing_sounds();
+        let original = (s.editor.cues.clone(), s.editor.reference.clone());
+        s.pointer(pos(true, 1), true, false);
+        s.pointer(pos(false, 1), false, false);
+        assert!(s.editor.links.is_empty());
+        for p in [pos(true, 1), pos(true, 2), pos(false, 2)] {
+            s.click(p, true);
+        }
+        s.frame(false, vec![]);
+        assert_eq!(s.editor.links[0].main, vec![1, 2]);
+        assert_eq!(s.editor.links[0].other, vec![1]);
+        assert_eq!(s.editor.aligned_partner(false, 1), Some(1));
+        assert_eq!(s.editor.aligned_partner(true, 2), Some(1));
+        assert!(s.editor.grid.alignment.rows[2].other.is_none());
+        s.editor.undo();
+        assert_eq!(s.editor.aligned_partner(false, 1), Some(2));
+        s.frame(false, vec![]);
+        s.pointer(pos(true, 2), true, false);
+        s.pointer(pos(false, 3), false, false);
+        assert_eq!(s.editor.links[0].main, vec![2]);
+        assert_eq!(s.editor.links[0].other, vec![2]);
+        assert_eq!(s.editor.aligned_partner(true, 2), Some(2));
+        assert_eq!(s.editor.aligned_partner(false, 1), None);
+        assert_eq!(original, (s.editor.cues, s.editor.reference));
+    }
+
+    #[test]
+    fn find_on_reference_reveals_its_actual_partner_and_preserves_indices() {
+        let mut s = missing_sounds();
+        s.editor.filter = "لحظة".into();
+        s.editor.session.find_open = true;
+        s.editor.refresh_matches();
+        s.frame(false, vec![]);
+        assert_eq!(s.editor.grid.filter.as_ref().unwrap().2, [2]);
+        s.click(pos2(710., 92.), false);
+        assert_eq!(s.editor.grid.other_selected, Some(1));
+        assert_eq!(s.editor.session.play.position, 4100);
+        s.click(pos2(235., 92.), false);
+        assert_eq!(s.editor.selected, 2);
+        assert_eq!(s.editor.session.play.position, 4000);
+        s.editor.draft.text = "Warte!".into();
+        s.editor.dirty = true;
+        s.editor.commit().unwrap();
+        s.editor.filter.clear();
+        s.editor.edits_only = true;
+        s.editor.refresh_matches();
+        s.frame(false, vec![]);
+        assert_eq!(s.editor.grid.filter.as_ref().unwrap().2, [2]);
+        s.editor.mark_saved();
+        s.frame(false, vec![]);
+        assert!(s.editor.grid.filter.as_ref().unwrap().2.is_empty());
+    }
+
+    #[test]
+    fn reference_reveal_scrolls_to_the_aligned_row_after_many_gaps() {
+        let mut s = Test::new();
+        let line = |i: u64| timed(i * 2000, &format!("Line {i}"));
+        s.editor = Editor::new(
+            (0..120).map(line).collect(),
+            "Film".into(),
+            "DE".into(),
+            String::new(),
+            Some(("EN".into(), (0..120).step_by(2).map(line).collect())),
+            0,
+        )
+        .unwrap();
+        s.editor.grid.other_selected = Some(42);
+        s.editor.reveal = true;
+        let out = s.frame(false, vec![]);
+        assert_eq!(out.shapes.iter().filter(|shape| matches!(&shape.shape, egui::Shape::Text(t)
+            if t.galley.text() == "Line 84" && (180.0..300.0).contains(&t.visual_bounding_rect().center().y))).count(), 2);
+        s.click(pos(true, 3), false);
+        assert_eq!(s.editor.selected, 84);
+        assert_eq!(s.editor.grid.other_selected, None);
+    }
+
+    #[test]
+    fn sdh_shows_both_speaker_dots_and_tints_only_the_active_interval() {
+        let mut s = missing_sounds();
+        s.editor.session.play.position = 4300;
+        s.editor.sdh.open = true;
+        let (color, name) = s.editor.sdh_marker(true, 2).unwrap();
+        assert_eq!(name, "Lina");
+        assert_eq!(s.editor.sdh_marker(false, 1), Some((color, name)));
+        let marks = |out: egui::FullOutput| {
+            let dots = out
+                .shapes
+                .iter()
+                .filter(|s| {
+                    matches!(&s.shape,
+                egui::Shape::Circle(c) if c.fill == color)
+                })
+                .count();
+            let tints = out
+                .shapes
+                .iter()
+                .filter(|s| {
+                    matches!(&s.shape,
+                egui::Shape::Rect(r) if r.fill == color.gamma_multiply(0.16))
+                })
+                .count();
+            (dots, tints)
+        };
+        assert_eq!(marks(s.frame(false, vec![])), (2, 2));
+        s.editor.session.play.position = 5200;
+        assert_eq!(marks(s.frame(false, vec![])), (2, 1));
+        s.editor.sdh.open = false;
+        assert_eq!(marks(s.frame(false, vec![])), (0, 0));
+    }
+
+    #[test]
+    fn disjoint_side_by_side_rows_are_not_partners_until_manually_linked() {
+        let mut s = Test::new();
+        assert!(s.editor.grid.alignment.parallel);
+        assert_eq!(s.editor.aligned_partner(true, 0), None);
+        let out = s.frame(false, vec![]);
+        assert!(out
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Text(t)
+            if t.galley.text().contains("No overlap"))));
+        s.editor.link(vec![0], vec![1, 2]).unwrap();
+        assert_eq!(s.editor.aligned_partner(true, 0), Some(1));
+        assert_eq!(s.editor.aligned_partner(false, 2), Some(0));
+        assert_eq!(s.editor.aligned_partner(false, 3), None);
     }
 }

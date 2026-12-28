@@ -150,6 +150,7 @@ impl Editor {
         let r = ui.available_rect_before_wrap();
         let narrow = r.width() < 755.;
         let full = self.session.fullscreen;
+        self.session.timeline.compact = r.height() < 730.;
         let t = self.session.timeline.height(
             self.session.dual_open && self.reference.is_some(),
             r.width(),
@@ -176,6 +177,8 @@ impl Editor {
                     self.session.fullscreen = false;
                 } else if self.session.tray != Tray::Closed {
                     self.session.tray = Tray::Closed;
+                } else if self.sdh.open {
+                    self.sdh.open = false;
                 } else if self.session.find_open {
                     self.toggle_find();
                 }
@@ -230,7 +233,40 @@ impl Editor {
                 });
                 body.min.y += 29.;
             }
-            if self.session.dual_open {
+            if self.sdh.open {
+                // Keep the SDH inspector under the live preview. The normal grid,
+                // cue selection and the one transport remain shared across modes.
+                let mut right = body;
+                let stacked = body.width() < 785.;
+                if stacked {
+                    let top = (body.height() * 0.30).clamp(78., 155.);
+                    right.min.y += top + 5.;
+                    body.max.y = right.top() - 5.;
+                } else {
+                    right.min.x +=
+                        (body.width() * 0.52).max(if self.session.dual_open { 415. } else { 330. });
+                    body.max.x = right.left() - 7.;
+                }
+                if self.session.dual_open {
+                    pane(ui, "dual-grid", body, |ui| self.dual_grid(ui, status));
+                } else {
+                    pane(ui, "table", body, |ui| self.list(ui));
+                }
+                let h = right.height();
+                let mut controls = right;
+                if h > 160. {
+                    let mut video = right;
+                    let max_panel = (h - 74.).max(75.);
+                    let panel_height = (h * 0.42).clamp(175., 196.).min(max_panel);
+                    controls.min.y = right.bottom() - panel_height;
+                    video.max.y = controls.top() - 5.;
+                    pane(ui, "sdh-preview", video, |ui| self.preview(ui));
+                }
+                card(ui, controls);
+                pane(ui, "sdh-panel", controls.shrink2(vec2(9., 4.)), |ui| {
+                    self.sdh_panel(ui, status)
+                });
+            } else if self.session.dual_open {
                 if self.session.dual_preview && body.width() >= 900. {
                     let mut preview = body;
                     preview.min.x += (body.width() * 0.66).max(570.);
@@ -466,9 +502,14 @@ impl Editor {
                 } else {
                     &cue.text
                 };
+                let mut content = a.shrink(5.);
+                if let Some((color, label)) = self.sdh_marker(true, i) {
+                    super::grid::paint_marker(ui, &mut content, color, self.sdh_kind(true, i));
+                    response.clone().on_hover_text(label);
+                }
                 cell(
                     ui,
-                    a.shrink(5.),
+                    content,
                     text,
                     if selected { blue } else { ink },
                     selected,
@@ -554,9 +595,9 @@ impl Editor {
                         continue;
                     }
                 }
-                lines.push(self.draft.text.as_str());
+                lines.extend(self.caption(true, i, &self.draft.text));
             } else {
-                lines.push(&self.cues[i].text);
+                lines.extend(self.caption(true, i, &self.cues[i].text));
             }
         }
         if draft
@@ -564,14 +605,14 @@ impl Editor {
             .is_some_and(|c| c.start_ms <= t && t < c.end_ms)
             && !(self.cues[self.selected].start_ms <= t && t < self.cues[self.selected].end_ms)
         {
-            lines.push(&self.draft.text);
+            lines.extend(self.caption(true, self.selected, &self.draft.text));
         }
         if let Some((_, track)) = self.reference.as_ref().filter(|_| s.dual_open) {
             lines.extend(
                 s.other
                     .active(track, t, t.saturating_add(1))
                     .take(6)
-                    .map(|i| track[i].text.as_str()),
+                    .filter_map(|i| self.caption(false, i, &track[i].text)),
             );
         }
         let msg = if s.media_path.is_none() {
@@ -588,7 +629,11 @@ impl Editor {
             egui::FontId::proportional(12.),
             Color32::from_gray(202),
         );
-        formatting::paint(ui, r.shrink(4.), &lines);
+        let mut captions = r.shrink(4.);
+        if r.height() > 125. {
+            captions.min.y += 32.;
+        }
+        formatting::paint_captions(ui, captions, &lines);
         let btn = Rect::from_min_size(bar.right_top() - vec2(34., 0.), vec2(34., 32.));
         let expand = ui.interact(btn, ui.id().with("expand"), Sense::click());
         let label = if self.session.fullscreen {

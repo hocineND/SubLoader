@@ -1,6 +1,6 @@
 //! Small edits store only the changed range. A complete synchronization or
 //! cleanup is a single undo step, bounded by the same memory budget.
-use super::{links::Link, Cue, Editor};
+use super::{links::Link, sdh::Annotation, Cue, Editor};
 pub(super) struct Change {
     at: usize,
     remove: usize,
@@ -8,11 +8,16 @@ pub(super) struct Change {
     focus: usize,
     links: Option<Vec<Link>>,
     layout: Option<u64>,
+    annotations: Option<Vec<Annotation>>,
 }
 
 impl Change {
     fn weight(&self) -> usize {
         self.insert.capacity() * std::mem::size_of::<Cue>()
+            + self
+                .annotations
+                .as_ref()
+                .map_or(0, |v| v.capacity() * std::mem::size_of::<Annotation>())
             + self.links.as_ref().map_or(0, |v| {
                 v.capacity() * std::mem::size_of::<Link>()
                     + v.iter()
@@ -85,6 +90,7 @@ impl Editor {
             focus,
             links,
             layout,
+            annotations,
         } = change;
         self.session.pending = None;
         self.session.proposal = None;
@@ -98,6 +104,7 @@ impl Editor {
         // insertion or whole-file operation. Only history is safe then.
         self.structural_change |= remove != n || n > 1;
 
+        let previous = self.sdh.splice(at, remove, &insert, annotations);
         let old = self.cues.splice(at..at + remove, insert).collect();
         let inverse = Change {
             at,
@@ -106,11 +113,13 @@ impl Editor {
             focus: self.selected,
             links: old_links,
             layout: old_layout,
+            annotations: layout.map(|_| previous),
         };
         if inverse.links.is_some() {
             self.persist_links();
         }
         if n == 0 && remove == 0 {
+            self.refresh_alignment();
             return inverse;
         }
         self.bytes = self.cues.iter().map(|c| c.text.len()).sum();
@@ -131,6 +140,52 @@ impl Editor {
     }
 
     pub(super) fn splice(&mut self, at: usize, remove: usize, insert: Vec<Cue>, focus: usize) {
+        self.splice_with_retained(at, remove, insert, focus, None);
+    }
+
+    // Only the SDH cleanup path supplies a mapping from retained rows to
+    // old file indices. Reject partial matches before changing any history.
+    pub(super) fn apply_filtered(&mut self, rows: Vec<Cue>, kept: &[usize]) -> Result<(), String> {
+        let n = self.cues.len();
+        if rows.len() != kept.len()
+            || rows.is_empty()
+            || kept.windows(2).any(|p| p[0] >= p[1])
+            || rows.iter().zip(kept).any(|(c, &i)| {
+                self.cues.get(i).is_none_or(|old| {
+                    old.start_ms != c.start_ms
+                        || old.end_ms != c.end_ms
+                        || c.text.trim().is_empty()
+                        || c.text.len() > 65536
+                        || c.text.lines().any(|l| l.trim().is_empty())
+                })
+            })
+            || rows.iter().map(|c| c.text.len()).sum::<usize>() > 16 * 1024 * 1024
+        {
+            return Err("Invalid SDH cleanup. Check the preview.".into());
+        }
+        if self
+            .links
+            .iter()
+            .flat_map(|l| &l.main)
+            .any(|i| kept.binary_search(i).is_err())
+        {
+            return Err("Unlink the matched sound description before removing it.".into());
+        }
+        let focus = kept
+            .partition_point(|&i| i < self.selected)
+            .min(kept.len() - 1);
+        self.splice_with_retained(0, n, rows, focus, Some(kept));
+        Ok(())
+    }
+
+    fn splice_with_retained(
+        &mut self,
+        at: usize,
+        remove: usize,
+        insert: Vec<Cue>,
+        focus: usize,
+        kept: Option<&[usize]>,
+    ) {
         let structural = remove != insert.len()
             || (remove > 1
                 && self.cues[at..at + remove]
@@ -145,13 +200,16 @@ impl Editor {
             let mut list = self.links.clone();
             for l in &mut list {
                 for i in &mut l.main {
-                    if *i >= at + remove {
+                    if let Some(indices) = kept {
+                        *i = indices.binary_search(i).expect("validated retained match");
+                    } else if *i >= at + remove {
                         *i = *i - remove + insert.len();
                     }
                 }
             }
             list
         });
+        let annotations = kept.map(|indices| self.sdh.retained(indices, &insert));
         self.remember(Change {
             at,
             remove,
@@ -159,6 +217,7 @@ impl Editor {
             focus,
             links,
             layout,
+            annotations,
         });
     }
 
@@ -181,6 +240,7 @@ impl Editor {
             focus: self.selected,
             links: Some(links),
             layout: None,
+            annotations: None,
         });
     }
 

@@ -1,6 +1,7 @@
 //! The editor owns the working copy. A gesture only changes the ghost until
 //! its primary button is released, then yields one undoable edit.
 use super::links::{lookup, partner_range, Link};
+use super::session::Index;
 use crate::{icons, language, subtitle_display, subtitle_text::Cue};
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32 as Color, CursorIcon, FontId, Painter, Pos2, Rect, Sense,
@@ -104,6 +105,9 @@ pub(super) struct Timeline {
     fit: bool,
     drag: Option<Drag>,
     audible: f32,
+    pub(super) compact: bool,
+    main: Lanes,
+    other: Lanes,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Part {
@@ -228,27 +232,118 @@ fn line(p: &Painter, a: Pos2, b: Pos2, w: f32, col: Color) {
 fn triangle(p: &Painter, pts: [Pos2; 3], col: Color) {
     p.add(Shape::convex_polygon(pts.into(), col, Stroke::NONE));
 }
-fn hit(cues: &[Cue], selected: usize, t: u64, ms_per_px: f64) -> Option<(usize, Part)> {
-    let contains = |c: &Cue| c.start_ms <= t && t < c.end_ms;
-    let i = if cues.get(selected).is_some_and(contains) {
-        selected
-    } else {
-        cues.iter().rposition(contains)?
-    };
-    let c = &cues[i];
-    let edge = ((c.end_ms - c.start_ms) as f64 / 4.).min(7. * ms_per_px);
-    let part = if ((t - c.start_ms) as f64) < edge {
-        Part::Start
-    } else if ((c.end_ms - t) as f64) < edge {
-        Part::End
-    } else {
-        Part::Body
-    };
-    Some((i, part))
+// A solitary clip uses the whole language lane. In a connected group
+// of overlapping clips, assign each start to the first free row. Build this
+// once in time order, even when the file is in a different order.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Band {
+    Whole,
+    Upper,
+    Lower,
+}
+#[derive(Default)]
+struct Lanes {
+    rows: Vec<Band>,
+    split: bool,
+    end: u64,
+    index: Index,
+}
+impl Lanes {
+    fn new(cues: &[Cue]) -> Self {
+        let index = Index::new(cues);
+        let mut rows = vec![Band::Whole; cues.len()];
+        let mut split = false;
+        let mut until = [0; 2];
+        let mut first = None;
+        for i in index.active(cues, 0, u64::MAX) {
+            let cue = &cues[i];
+            if cue.start_ms >= until[0].max(until[1]) {
+                first = Some(i);
+                until[0] = cue.end_ms;
+                continue;
+            }
+            if let Some(i) = first.take() {
+                rows[i] = Band::Upper;
+                split = true;
+            }
+            let row = usize::from(cue.start_ms < until[0]);
+            rows[i] = [Band::Upper, Band::Lower][row];
+            until[row] = until[row].max(cue.end_ms);
+        }
+        Self {
+            rows,
+            split,
+            end: until[0].max(until[1]),
+            index,
+        }
+    }
+    fn height(&self, compact: bool) -> f32 {
+        if !self.split {
+            32.
+        } else if compact {
+            43.
+        } else {
+            57.
+        }
+    }
+    fn band(&self, mut lane: Rect, index: usize) -> Rect {
+        match self.rows[index] {
+            Band::Whole => {}
+            Band::Upper => lane.max.y = lane.center().y - 1.5,
+            Band::Lower => lane.min.y = lane.center().y + 1.5,
+        }
+        lane
+    }
+    fn hit(
+        &self,
+        cues: &[Cue],
+        lane: Rect,
+        selected: usize,
+        pt: Pos2,
+        t: u64,
+        ms_per_px: f64,
+    ) -> Option<(usize, Part)> {
+        if !lane.contains(pt) {
+            return None;
+        }
+        let mut hit = None;
+        for i in self.index.active(cues, t, t.saturating_add(1)) {
+            if self.band(lane, i).contains(pt) {
+                hit = Some(i);
+                if i == selected {
+                    break;
+                }
+            }
+        }
+        let i = hit?;
+        let c = &cues[i];
+        let edge = ((c.end_ms - c.start_ms) as f64 / 4.).min(7. * ms_per_px);
+        let part = if ((t - c.start_ms) as f64) < edge {
+            Part::Start
+        } else if ((c.end_ms - t) as f64) < edge {
+            Part::End
+        } else {
+            Part::Body
+        };
+        Some((i, part))
+    }
 }
 impl Timeline {
+    pub(super) fn reindex(&mut self, cues: &[Cue], reference: &[Cue]) {
+        self.main = Lanes::new(cues);
+        self.other = Lanes::new(reference);
+    }
     pub(super) fn height(&self, dual: bool, width: f32) -> f32 {
-        72. + if dual { 70. } else { 35. } + if width < 740. { 82. } else { 50. }
+        let lane = |l: &Lanes| {
+            if self.compact {
+                35.
+            } else {
+                l.height(false) + 3.
+            }
+        };
+        72. + lane(&self.main)
+            + if dual { lane(&self.other) } else { 0. }
+            + if width < 740. { 82. } else { 50. }
     }
     fn zoom(&mut self, ratio: f64, pivot: f64, limit: f64) {
         let origin = self.left + self.span * pivot;
@@ -266,17 +361,21 @@ impl Timeline {
     ) -> Option<Event> {
         let dual = !tracks.reference.is_empty()
             || (tracks.cues.is_empty() && !tracks.reference_language.is_empty());
+        // Standalone previews may bypass the editor's reindex path.
+        if self.main.rows.len() != tracks.cues.len()
+            || (dual && self.other.rows.len() != tracks.reference.len())
+        {
+            self.reindex(tracks.cues, tracks.reference);
+        }
         let width = ui.available_width().max(1.);
         let (area, response) =
             ui.allocate_exact_size(vec2(width, self.height(dual, width)), Sense::hover());
         let bar_top = area.bottom() - if width < 740. { 82. } else { 50. };
-        let end = tracks
-            .cues
-            .iter()
-            .chain(tracks.reference)
-            .map(|c| c.end_ms)
-            .max()
-            .unwrap_or(0);
+        let end = if dual {
+            self.main.end.max(self.other.end)
+        } else {
+            self.main.end
+        };
         let duration = if pb.duration == 0 { end } else { pb.duration }.max(1);
         // Keep captions past the end of a shorter media file accessible.
         let limit = duration.max(end);
@@ -365,32 +464,38 @@ impl Timeline {
                 .clamp(0., total) as u64
         };
         let to_x = |t: u64| ruler.left() + ((t as f64 - origin) / scale) as f32;
-        let active = Rect::from_min_size(ruler.min + vec2(0., 65.), vec2(ruler.width(), 32.));
-        let reference = active.translate(vec2(0., 35.));
+        let h = self.main.height(self.compact);
+        let other_h = self.other.height(self.compact);
+        let y = ruler.bottom() - 3. - h - if dual { other_h + 3. } else { 0. };
+        let active = Rect::from_min_size(pos2(ruler.left(), y), vec2(ruler.width(), h));
+        let reference = Rect::from_min_size(
+            active.left_bottom() + vec2(0., 3.),
+            vec2(ruler.width(), other_h),
+        );
         let focused_reference = tracks.focused_reference();
         let target = |pt: Pos2| {
-            if active.contains(pt) {
-                let selected = if focused_reference.is_some() {
-                    usize::MAX
-                } else {
-                    tracks.selected
-                };
-                hit(tracks.cues, selected, time(pt.x), scale)
+            let selected = if focused_reference.is_some() {
+                usize::MAX
             } else {
-                None
-            }
+                tracks.selected
+            };
+            self.main
+                .hit(tracks.cues, active, selected, pt, time(pt.x), scale)
         };
         let reference_target = |pt: Pos2| {
-            if !dual || !reference.contains(pt) {
+            if !dual {
                 return None;
             }
-            hit(
-                tracks.reference,
-                focused_reference.unwrap_or(usize::MAX),
-                time(pt.x),
-                scale,
-            )
-            .map(|(i, _)| i)
+            self.other
+                .hit(
+                    tracks.reference,
+                    reference,
+                    focused_reference.unwrap_or(usize::MAX),
+                    pt,
+                    time(pt.x),
+                    scale,
+                )
+                .map(|(i, _)| i)
         };
         let pointer = body
             .interact_pointer_pos()
@@ -583,7 +688,12 @@ impl Timeline {
             };
             tick = next;
         }
-        let waveform = Rect::from_min_size(ruler.min + vec2(0., 31.), vec2(ruler.width(), 30.));
+        let waveform =
+            Rect::from_min_max(ruler.min + vec2(0., 31.), active.right_top() - vec2(0., 4.));
+        // Compact layouts take the additional rows from the waveform strip.
+        // Keep the offset and drag readout clear of the subtitle blocks.
+        let readout = waveform.expand2(vec2(0., 3.));
+        let half_label = (readout.height() * 0.5).min(10.);
         if !tracks.waveform.is_empty() {
             let samples = tracks.waveform;
             let col = base.lerp_to_gamma(ui.visuals().weak_text_color(), 0.58);
@@ -599,7 +709,7 @@ impl Timeline {
                 let peak = samples[first..last]
                     .iter()
                     .fold(0f32, |a, v| a.max(v.abs()));
-                let half = peak.clamp(0., 1.) * 14. + 0.7;
+                let half = peak.clamp(0., 1.) * (waveform.height() * 0.5 - 1.) + 0.7;
                 let center = waveform.left_center() + vec2(x as f32, 0.);
                 line(
                     &p,
@@ -622,7 +732,7 @@ impl Timeline {
                     waveform.center().y,
                 );
                 p.rect_filled(
-                    Rect::from_center_size(center, vec2(half * 2., 20.)),
+                    Rect::from_center_size(center, vec2(half * 2., half_label * 2.)),
                     4,
                     base.lerp_to_gamma(tint, 0.12),
                 );
@@ -661,7 +771,16 @@ impl Timeline {
                 .as_ref()
                 .filter(|s| s.locked == locked)
                 .map(|s| s.index);
-            let order = (0..cues.len()).filter(|&i| Some(i) != front).chain(front);
+            let lanes = if locked { &self.other } else { &self.main };
+            let order = lanes
+                .index
+                .active(
+                    cues,
+                    origin.floor() as u64,
+                    (origin + self.span).ceil() as u64,
+                )
+                .filter(|&i| Some(i) != front)
+                .chain(front);
             let mut last_pixel = None;
             for i in order {
                 let c = &cues[i];
@@ -676,10 +795,12 @@ impl Timeline {
                     .is_some_and(|s| s.highlighted(locked, i, c));
                 let x = to_x(l);
                 let y = to_x(r);
-                if !on && y - x < 1. && last_pixel == Some(x.floor() as i32) {
+                let pixel = (x.floor() as i32, lanes.rows[i]);
+                if !on && y - x < 1. && last_pixel == Some(pixel) {
                     continue;
                 }
-                last_pixel = Some(x.floor() as i32);
+                last_pixel = Some(pixel);
+                let lane = lanes.band(lane, i);
                 let gap = if y - x >= 12. { 1.5 } else { 0. };
                 let rect = Rect::from_min_max(
                     pos2(x + gap, lane.top()),
@@ -694,13 +815,13 @@ impl Timeline {
                 line(
                     &p,
                     pos2(x, 27. + top),
-                    pos2(x, waveform.center().y - 10.),
+                    pos2(x, waveform.center().y - half_label),
                     1.6,
                     accent,
                 );
                 line(
                     &p,
-                    pos2(x, waveform.center().y + 10.),
+                    pos2(x, waveform.center().y + half_label),
                     pos2(x, active.top()),
                     1.6,
                     accent,
@@ -730,7 +851,7 @@ impl Timeline {
                 let x = to_x(t);
                 line(&p, pos2(x, top + 26.), pos2(x, ruler.bottom()), 2., TEAL);
             }
-            p.rect_filled(waveform, 4, ui.visuals().panel_fill);
+            p.rect_filled(readout, 4, ui.visuals().panel_fill);
             p.text(
                 waveform.center(),
                 Align2::CENTER_CENTER,
@@ -740,7 +861,7 @@ impl Timeline {
                     clock(r, true),
                     if snap.is_some() { "  ·  Snapped" } else { "" }
                 ),
-                FontId::monospace(12.),
+                FontId::monospace(if readout.height() < 18. { 11. } else { 12. }),
                 text,
             );
         }
@@ -1209,7 +1330,10 @@ fn draw_block(
     } else {
         ui.visuals().text_color()
     };
-    let inset = block.shrink2(vec2(if on && !locked { 7. } else { 4. }, 3.));
+    let inset = block.shrink2(vec2(
+        if on && !locked { 7. } else { 4. },
+        ((block.height() - 24.) * 0.5).clamp(0., 3.),
+    ));
     let shown: String = super::formatting::plain(text)
         .chars()
         .take(160)
@@ -1456,6 +1580,156 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn overlapping_speakers_are_stable_across_pan_zoom_and_compact_layouts() {
+        let mut t = Timeline::default();
+        let pairs = [
+            cue(3_000, 4_000),
+            cue(1_000, 2_500),
+            cue(2_000, 3_500),
+            cue(4_000, 6_000),
+        ];
+        let single = [cue(1_000, 2_000), cue(2_000, 3_000)];
+        assert_eq!(t.height(true, 1000.), 192.);
+        assert_eq!(t.height(false, 1000.), 157.);
+        t.reindex(&single, &single);
+        assert_eq!(t.height(true, 1000.), 192.);
+        t.reindex(&single, &pairs);
+        assert_eq!(t.height(true, 1000.), 217.);
+        assert_eq!(t.height(false, 1000.), 157.);
+        assert_eq!(
+            t.other.rows,
+            [Band::Upper, Band::Upper, Band::Lower, Band::Whole]
+        );
+        t.reindex(&pairs, &pairs);
+        assert_eq!(t.height(true, 1000.), 242.);
+        assert_eq!(t.height(false, 1000.), 182.);
+        t.span = 3_000.;
+        t.left = 3_000.;
+        t.zoom(0.5, 0.75, 6_000.);
+        // At this zoom the colliding cues are entirely offscreen.
+        assert!(t.left > 4_000.);
+        assert_eq!(t.height(true, 1000.), 242.);
+        t.compact = true;
+        assert_eq!(t.height(true, 1000.), 192.);
+        assert_eq!(t.height(true, 500.), 224.);
+        t.compact = false;
+        t.reindex(&single, &single);
+        assert_eq!(t.height(true, 1000.), 192.);
+    }
+
+    #[test]
+    fn both_speakers_are_visible_selectable_and_draggable_at_the_same_time() {
+        for compact in [false, true] {
+            let ctx = egui::Context::default();
+            let mut t = Timeline {
+                fit: true,
+                compact,
+                ..Default::default()
+            };
+            let mut pb = Playback {
+                duration: 10_000,
+                snap: false,
+                ..Default::default()
+            };
+            let mut cues = [cue(1000, 3800), cue(2000, 4000)];
+            let mut reference = cues.clone();
+            cues[0].text = "Warte kurz!".into();
+            cues[1].text = "Was ist?".into();
+            reference[0].text = "انتظر لحظة!".into();
+            reference[1].text = "ما الأمر؟".into();
+            t.reindex(&cues, &reference);
+            let mut frame = |events: Vec<egui::Event>| {
+                let mut answer = None;
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1066., 300.))),
+                    events,
+                    ..Default::default()
+                };
+                let out = ctx.run_ui(input, |ui| {
+                    answer = t.show(
+                        ui,
+                        Tracks {
+                            cues: &cues,
+                            reference: &reference,
+                            selected: 0,
+                            other_selected: None,
+                            links: &[],
+                            language: "DE",
+                            reference_language: "AR",
+                            waveform: &[],
+                        },
+                        &mut pb,
+                    );
+                });
+                (answer, pb.position, out)
+            };
+            let (_, _, out) = frame(vec![]);
+            let mut labels = Vec::new();
+            for shape in &out.shapes {
+                match &shape.shape {
+                    Shape::Text(txt) if matches!(txt.galley.text(), "Warte kurz!" | "Was ist?") => {
+                        labels.push(shape.clip_rect)
+                    }
+                    Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => {
+                        labels.push(shape.clip_rect)
+                    }
+                    _ => {}
+                }
+            }
+            labels.sort_by(|a, b| a.top().total_cmp(&b.top()));
+            assert_eq!(labels.len(), 4);
+            assert!(labels.windows(2).all(|p| p[0].bottom() < p[1].top()));
+            let points: Vec<_> = labels.iter().map(|r| pos2(311., r.center().y)).collect();
+            for (&p, expected, start) in [
+                (&points[0], Event::Select(0), 1000),
+                (&points[1], Event::Select(1), 2000),
+                (&points[2], Event::Reference(0), 1000),
+                (&points[3], Event::Reference(1), 2000),
+            ] {
+                frame(vec![egui::Event::PointerMoved(p), pointer(p, true)]);
+                let (event, seek, _) = frame(vec![pointer(p, false)]);
+                assert_eq!((event, seek), (Some(expected), start));
+            }
+            for (p, event) in [
+                (
+                    points[0],
+                    Some(Event::Edit {
+                        index: 0,
+                        start: 1500,
+                        end: 4300,
+                    }),
+                ),
+                (
+                    points[1],
+                    Some(Event::Edit {
+                        index: 1,
+                        start: 2500,
+                        end: 4500,
+                    }),
+                ),
+                (
+                    pos2(264., points[1].y),
+                    Some(Event::Edit {
+                        index: 1,
+                        start: 2500,
+                        end: 4000,
+                    }),
+                ),
+                (points[3], None),
+            ] {
+                let dest = p + vec2(50., 0.);
+                frame(vec![egui::Event::PointerMoved(p), pointer(p, true)]);
+                assert_eq!(frame(vec![egui::Event::PointerMoved(dest)]).0, None);
+                let (edit, seek, _) = frame(vec![pointer(dest, false)]);
+                assert_eq!(edit, event);
+                if edit.is_none() {
+                    assert_eq!(seek, 3000);
+                }
+            }
+        }
+    }
+
     #[test]
     fn gestures_commit_once_and_reference_drag_only_scrubs() {
         let ctx = egui::Context::default();

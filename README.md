@@ -33,6 +33,7 @@ Drag a German cue onto its Arabic translation, even several rows away. For a gro
 
 The playback clock also works without media. Video and waveform preview use optional local FFmpeg and ffprobe executables. Audio playback also needs ffplay. No media tools are installed by SubLoader.
 
+- [**SDH**](docs/editor-buttons.md#sdh-speakers-and-sound-descriptions) identifies sound effects and music, keeps missing translations blank, and previews both languages in each speaker’s colour and position. Export a styled ASS copy to keep the layout.
 - Use **Timing** for delay and speed, **Validate** to jump to problems and **More → Clean** to preview cleanup.
 - **Encoding** controls how files open. **Format** and **Export** save a new copy. Conversion keeps dialogue and timing but can discard styling and placement.
 - **Translate** opens a dialog with the current working copy. A translation can become a new editable track or help [align an existing pair](docs/user-flows.md#local-models).

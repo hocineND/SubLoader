@@ -2,6 +2,8 @@ use crate::icons::{self,Icon};
 use crate::{app::App,theme::{surface,database_picker,setting_row,toggle},icons::navigation_button};
 use eframe::egui;
 
+pub(super) const ABOUT: usize = 6;
+
 fn about_header(ui: &mut egui::Ui) {
     let id = egui::Id::new("subloader.about.icon");
     let icon = ui.ctx().data(|d| d.get_temp::<egui::TextureHandle>(id)).unwrap_or_else(|| {
@@ -31,14 +33,14 @@ pub(super) fn show(app:&mut App,ui:&mut egui::Ui,busy:bool){
         .frame(crate::theme::secondary_navigation_frame())
         .show(ui,|ui|{
             egui::ScrollArea::vertical().id_salt("category_scroll").auto_shrink([false,false]).show(ui,|ui|{
-            for (i,label,icon) in [(0,"General",Icon::Options),(1,"Appearance",Icon::Color),(2,"Providers",Icon::Globe),(3,"Downloads",Icon::ArrowDownload),(4,"Offline library",Icon::Database),(5,"Advanced",Icon::DeveloperBoard),(6,"About",Icon::Info)]{
+            for (i,label,icon) in [(0,"General",Icon::Options),(1,"Appearance",Icon::Color),(2,"Providers",Icon::Globe),(3,"Downloads",Icon::ArrowDownload),(4,"Offline library",Icon::Database),(5,"Advanced",Icon::DeveloperBoard),(ABOUT,"About",Icon::Info)]{
                 if navigation_button(ui,icon,if narrow{None}else{Some(label)},app.settings_page==i,ui.available_width(),label).clicked(){app.settings_page=i;}
             }
             });
         });
     egui::CentralPanel::default().frame(egui::Frame::default().inner_margin(egui::Margin::same(10))).show(ui,|ui|{
         egui::ScrollArea::vertical().id_salt(("settings_content",app.settings_page)).show(ui,|ui|{
-            ui.add_enabled_ui(!busy,|ui|{
+            ui.add_enabled_ui(!busy || app.settings_page == ABOUT,|ui|{
                 ui.heading(["General","Appearance","Providers","Downloads","Offline library","Advanced","About"][app.settings_page.min(6)]);
                 ui.add_space(8.0);
                 match app.settings_page{
@@ -85,7 +87,18 @@ pub(super) fn show(app:&mut App,ui:&mut egui::Ui,busy:bool){
                     }
                     4=>{surface(ui,|ui|database_picker(ui,"Search index",&mut app.index));surface(ui,|ui|database_picker(ui,"Archive database",&mut app.blob));ui.label("Read-only access. Select subtitles.db and opensubs.db.");}
                     5=>{surface(ui,|ui|{ui.strong("Privacy");ui.label("No telemetry or permanent background service.");});surface(ui,|ui|{ui.strong("Network and storage");ui.label("Network timeout: 30 seconds. Archive safety limits enabled.");});}
-                    _=>{surface(ui,|ui|{about_header(ui);ui.label("Native Rust · Fluent-egui · SQLite · GPL-3.0");ui.hyperlink_to("Source code","https://github.com/hocineND/SubLoader");ui.hyperlink_to("Downloads and release notes","https://github.com/hocineND/SubLoader/releases");ui.hyperlink_to("Report an issue","https://github.com/hocineND/SubLoader/issues");ui.hyperlink_to("Fluent-egui","https://github.com/laststudio/fluent-egui");ui.collapsing("Microsoft Fluent System Icons license",|ui|{ui.label(icons::LICENSE);});});surface(ui,|ui|app.updater.show(ui,&mut app.prefs.update_channel));}
+                    _ => {
+                        about_header(ui);
+                        surface(ui, |ui| app.updater.show(ui, &mut app.prefs.update_channel,
+                            &mut app.prefs.check_updates_on_startup));
+                        surface(ui, |ui| {
+                            ui.label("Native Rust · Fluent-egui · SQLite · GPL-3.0");
+                            ui.hyperlink_to("Source code","https://github.com/hocineND/SubLoader");
+                            ui.hyperlink_to("Report an issue","https://github.com/hocineND/SubLoader/issues");
+                            ui.hyperlink_to("Fluent-egui","https://github.com/laststudio/fluent-egui");
+                            ui.collapsing("Microsoft Fluent System Icons license",|ui|{ui.label(icons::LICENSE);});
+                        });
+                    }
                 }
             });
         });

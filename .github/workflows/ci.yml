@@ -1,7 +1,7 @@
 name: Windows build
 on:
   push:
-    branches: [main, 'refactor/**', 'feature/**']
+    branches: [main, dev, 'refactor/**', 'feature/**']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -12,11 +12,13 @@ on:
         default: true
 permissions:
   contents: read
-concurrency:
-  group: windows-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
   build:
+    # Batch development changes. Only request a Windows package after coding is complete.
+    if: github.event_name != 'push' || github.ref != 'refs/heads/dev' || contains(github.event.head_commit.message, '[test-exe]')
+    concurrency:
+      group: windows-${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: windows-latest
     env:
       PACKAGE: >-

@@ -9,6 +9,8 @@ Record the executable commit, Windows version, display scaling and results. Do n
 - [ ] Upgrade over the same installation, then uninstall; confirm preferences, credentials, databases, extensions and downloaded subtitles remain untouched.
 - [ ] Verify both executable hashes and review antivirus assessment for exact release artifacts.
 - [ ] In Settings → About, verify a legacy-only feed offers no download. Check channel changes and newer approved Stable and Development releases with an older client.
+- [ ] In Development, check two Windows packages with the same version and different commits. The earlier package should link to the later successful `dev` run. The later one should suppress its own alert. Check an expired artifact and a failed run. A test package alone must never expose the release download buttons.
+- [ ] Verify a fresh install and existing settings start without contacting GitHub for updates. Enable **Check GitHub at startup**, restart and verify a single check. **Review** opens About. **Dismiss** leaves work intact. Switch to Stable to clear the test build.
 - [ ] Download both variants to a fresh NTFS folder. Compare their hashes with the approved manifest and check the Internet zone. Confirm nothing runs automatically.
 - [ ] Check cancellation, closing during a transfer with unsaved edits, an interrupted connection, a wrong digest and an existing destination. No partial executable or overwritten file should result.
 - [ ] Check System, Light, Dark and optional Mica Alt (solid fallback).

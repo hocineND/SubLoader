@@ -63,6 +63,7 @@ impl eframe::App for App {
     fn clear_color(&self,_:&egui::Visuals)->[f32;4]{if self.mica_active{[0.0,0.0,0.0,0.0]}else if self.dark{[0.10,0.10,0.10,1.0]}else{[0.98,0.98,0.98,1.0]}}
     fn ui(&mut self, root: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx=&root.ctx().clone();
+        self.updater.on_launch(ctx, self.prefs.check_updates_on_startup, self.prefs.update_channel);
         self.updater.poll(ctx);
         if ctx.input(|i|i.viewport().close_requested()) && !self.tools.has_unsaved_edits()
             && !self.translation.active() && self.updater.defer_exit()
@@ -185,6 +186,10 @@ impl eframe::App for App {
         egui::CentralPanel::default().frame(egui::Frame::default().fill(if self.mica_active{egui::Color32::TRANSPARENT}else{ctx.style_of(theme).visuals.extreme_bg_color}).inner_margin(egui::Margin::same(if narrow{12}else{22}))).show(root, |ui| {
             if !self.prefs.online { self.posters=Default::default(); }
             self.preference_feedback.show(ui);
+            if !(self.settings && self.settings_page == settings_ui::ABOUT) && self.updater.show_notice(ui) {
+                self.settings = true;
+                self.settings_page = settings_ui::ABOUT;
+            }
             if (self.page!=0||self.settings)&&!matches!(self.download_feedback,Feedback::Success(_)){self.download_feedback.show(ui);}
             if self.settings {settings_ui::show(self,ui,busy);return;}
             if self.page==6 {

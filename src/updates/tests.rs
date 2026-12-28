@@ -117,3 +117,101 @@ fn closing_waits_for_the_download_worker() {
     assert!(updater.defer_exit());
     assert!(progress.cancel.load(Ordering::Acquire));
 }
+
+fn package(run: u64) -> builds::Build {
+    builds::Build {
+        run,
+        sha: "a".repeat(40),
+        number: 3,
+    }
+}
+
+#[test]
+fn stable_never_requests_actions_and_explains_the_channel() {
+    let checked = report(
+        Channel::Stable,
+        "unknown",
+        0,
+        Ok(Outcome::NoCompatibleRelease),
+        || panic!("Stable must only query Releases"),
+    );
+    assert!(checked.build.is_none() && checked.available.is_none());
+    assert!(checked.message.contains("Development"));
+}
+
+#[test]
+fn development_compares_original_run_ids_and_commits() {
+    let latest = 52_207_551_004;
+    let check = |sha: &str, run| {
+        report(
+            Channel::Development,
+            sha,
+            run,
+            Ok(Outcome::NoCompatibleRelease),
+            || Ok(Some(package(latest))),
+        )
+    };
+    let old = "b".repeat(40);
+    let checked = check(&old, latest - 1);
+    assert_eq!(checked.build, Some(package(latest)));
+    assert!(checked.available.is_none() && !checked.error);
+    assert!(check(&old, latest + 1).build.is_none());
+    assert!(check(&old, latest).build.is_none());
+    assert!(check(&"A".repeat(40), latest - 1).build.is_none());
+}
+
+#[test]
+fn a_failed_source_does_not_hide_other_updates_or_report_current() {
+    let tag = format!("dev-42-{}", "c".repeat(40));
+    let published = || Ok(Outcome::Available(release(&tag, true).candidate().unwrap()));
+    let old = "b".repeat(40);
+    let failed = || Err("GitHub HTTP 503".into());
+    let partial = report(Channel::Development, &old, 41, published(), failed);
+    assert!(partial.error && partial.available.is_some());
+    let partial = report(Channel::Development, &old, 41, Err("offline".into()), || {
+        Ok(Some(package(43)))
+    });
+    assert!(partial.error && partial.build.is_some());
+    let failed = report(Channel::Development, &old, 41, Ok(Outcome::Current), failed);
+    assert!(failed.error && failed.message.contains("503") && !failed.message.contains("up to date"));
+    let both = report(Channel::Development, &old, 41, published(), || {
+        Ok(Some(package(43)))
+    });
+    assert!(both.available.is_some() && both.build.is_some());
+    let duplicate = report(Channel::Development, &old, 41, published(), || {
+        Ok(Some(builds::Build {
+            sha: "c".repeat(40),
+            ..package(43)
+        }))
+    });
+    assert!(duplicate.available.is_some() && duplicate.build.is_none());
+}
+
+#[test]
+fn no_background_checks_without_consent_or_when_preferences_change_mid_session() {
+    let mut updater = Updater::default();
+    let ctx = egui::Context::default();
+    updater.on_launch(&ctx, false, Channel::Stable);
+    assert!(updater.startup_handled && updater.pending.is_none());
+    updater.on_launch(&ctx, true, Channel::Development);
+    assert!(updater.pending.is_none());
+}
+
+#[test]
+fn switching_channel_clears_the_build_notice_and_downloads() {
+    let ctx = egui::Context::default();
+    let mut updater = Updater::default();
+    let (tx, rx) = mpsc::channel();
+    updater.pending = Some(rx);
+    tx.send(Ok(Job::Checked(Report {
+        available: release("v1.1.0", false).candidate(),
+        build: Some(package(45)),
+        ..Default::default()
+    })))
+    .ok()
+    .unwrap();
+    updater.poll(&ctx);
+    assert!(updater.notice && updater.build.is_some() && updater.available.is_some());
+    updater.clear_check();
+    assert!(!updater.notice && updater.build.is_none() && updater.available.is_none());
+}

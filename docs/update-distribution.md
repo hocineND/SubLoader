@@ -2,15 +2,31 @@
 
 ## Download an update
 
-Open **Settings → About → Check for updates**. This sends a manual, unauthenticated request to the SubLoader GitHub releases API. No provider keys are sent. There is no background polling.
+In **Settings → About**, choose a channel and select **Check for updates**. To get one check when you open SubLoader, enable **Check GitHub at startup**. This defaults to off, including for existing installations. Checks request public GitHub metadata without credentials, subtitle data or provider keys. A startup notice offers **Review** or **Dismiss**. You can always return to About. There is no periodic polling or automatic download.
 
-- **Stable** selects the highest published non-prerelease version above the installed version, using numeric `vMAJOR.MINOR.PATCH` tags.
-- **Development** is opt-in. It accepts a prerelease named `dev-<original run ID>-<40-character source SHA>` only for a newer run with a different source commit. A local build has an unknown commit and a run ID of zero.
-- The check examines the most recent 100 releases. Drafts, legacy SubHunter packages and releases missing a required asset are ignored. The two assets must have distinct positive GitHub IDs, the exact names below, a size between 1 byte and 128 MiB each and GitHub SHA-256 digests.
+| Channel | What the check looks for | How to get the files |
+| --- | --- | --- |
+| Stable (default) | The highest published, non-prerelease numeric `vMAJOR.MINOR.PATCH` above your installed version. | Choose a release download in the app. |
+| Development | Published development prereleases and successful Windows test packages from `dev`. | Download a published release in the app. For a test package, select **View test build on GitHub** and look under **Artifacts** while signed in. |
+
+### Why a newer build may have the same version
+
+Development builds compare the original GitHub Actions run ID and source commit. A newer run with a different commit can appear even when the version still says 1.0.0. Rebuilding the same commit does not trigger an alert. Local builds without a known run or commit can see the latest package in About without a newer-build claim.
+
+- **Test builds** are unsigned review artifacts. The app cross-checks the 20 most recent successful `dev` runs and up to 100 matching repository artifacts. It requires a completed SubLoader Windows CI push or manual run from the same repository and a matching, unexpired `SubLoader-Windows-x64` package. A commit alone, a failed job or an expired artifact cannot trigger the notice. If a source fails, the other source can still show results.
+- **Published releases** are checked among the latest 100 releases. A development prerelease uses `dev-<original run ID>-<40-character source SHA>`. Drafts, legacy SubHunter packages and releases missing a required asset are ignored. Both files need distinct positive GitHub IDs, the names below, sizes between 1 byte and 128 MiB each and GitHub SHA-256 digests.
+
+### Download a published release
 
 Choose **Download installer** for the per-user setup program or **Download portable** for a standalone executable. Select a local NTFS folder. The client requests the asset by ID over HTTPS and accepts GitHub's direct response or a limited number of redirects to its release storage hosts. It stages the bytes in the selected folder, verifies their length and SHA-256, preserves the Windows Internet zone and creates a new, versioned filename. If that filename already exists, choose another folder. Cancellation may wait for the current network read.
 
 SubLoader never runs a downloaded file or replaces the running application. A checksum confirms the bytes match GitHub's metadata. It does not authenticate the publisher. Both files are unsigned. Respect Windows security warnings. Automatic installation remains blocked pending signature, rollback, architecture, unsaved work and failure-recovery review.
+
+## Prepare a Windows test build
+
+Use **Actions → Windows build → Run workflow**, select `dev` and enable the executable option. Alternatively, finish the batch on `dev` with `[test-exe]` in the push's head commit message. Unmarked development pushes skip the Windows job. These builds do not publish a release or qualify for promotion.
+
+Older SubLoader versions check only Releases. To start using test build discovery, obtain the first updated build manually from [Windows build](https://github.com/hocineND/SubLoader/actions/workflows/ci.yml?query=branch%3Adev). Check the commit in About against the run. Follow the project security review and respect Windows warnings.
 
 ## Prepare a release
 

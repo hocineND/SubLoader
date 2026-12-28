@@ -8,6 +8,7 @@
   --accent: light-dark(#125abd,#8cc5ff);
 }
 * { box-sizing:border-box }
+[hidden] { display:none !important }
 body { margin:0; width:368px; padding:16px; background:var(--bg); color:var(--text); font:14px/1.45 system-ui,sans-serif }
 header,.row { display:flex; gap:7px; align-items:center }
 header { font-size:17px }
@@ -31,5 +32,9 @@ p { color:var(--muted); font-size:13px; margin:12px 0 }
 #status.error { color:light-dark(#a22619,#ffa89d) }
 #session { margin-top:12px; padding:10px; background:var(--card); border:1px solid var(--line); border-radius:10px; font-size:13px }
 .row + .row { margin-top:8px }
-#apply { width:100%; background:var(--accent); color:var(--bg); border:0; font-weight:650; height:38px }
-#apply:enabled:hover { filter:brightness(1.09) }
+#apply,#grant { width:100%; background:var(--accent); color:var(--bg); border:0; font-weight:650; height:38px }
+#apply:enabled:hover,#grant:enabled:hover { filter:brightness(1.09) }
+#hostname { overflow-wrap:anywhere; color:var(--text) }
+#granted { margin-top:7px }
+#revoke { height:28px; font-size:12px }
+#grant { margin-bottom:2px }

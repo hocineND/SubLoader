@@ -9,7 +9,18 @@
 <body>
 <header><img src="icon.png" alt="" width="28" height="28"><strong>SubLoader</strong><button id="refresh">Refresh</button></header>
 <p id="status" role="status">Finding videos…</p>
-<fieldset id="controls" disabled>
+<fieldset id="sites" hidden>
+<label for="site">Player site</label>
+<select id="site"></select>
+<div id="access" hidden>
+  <div id="request">
+    <p>Allow SubLoader to find videos on <strong id="hostname"></strong>? Access stays on until you revoke it. Only allow sites you trust.</p>
+    <button id="grant">Allow player</button>
+  </div>
+  <div id="granted" class="row" hidden><small>Player access allowed</small><button id="revoke">Revoke access</button></div>
+</div>
+</fieldset>
+<fieldset id="controls" disabled hidden>
 <label for="video">Player</label>
 <select id="video"></select>
 <div id="session" hidden>
@@ -20,7 +31,7 @@
 <input id="first" type="file" accept=".srt,.vtt">
 <label for="second">Bottom track <small>Optional</small></label>
 <input id="second" type="file" accept=".srt,.vtt">
-<p>Choose UTF-8 SRT or WebVTT. The selected page can read captions you add. SubLoader does not upload them.</p>
+<p>Choose UTF-8 SRT or WebVTT. The selected player site can read captions you add. SubLoader does not upload them.</p>
 <button id="apply" disabled>Add subtitles</button>
 </fieldset>
 </body>

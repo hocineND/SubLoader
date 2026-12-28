@@ -1,7 +1,9 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {runInNewContext} from "node:vm";
 import {parse,player} from "../browser/captions.mjs";
+import {hostPattern} from "../browser/frames.mjs";
 
 const sample = lang => parse(readFileSync(new URL("../docs/samples/morning." + lang + ".srt",import.meta.url),"utf8"));
 test("parse WebVTT identifiers, metadata, multiline text and timing settings",()=>{
@@ -32,4 +34,191 @@ test("handbook bilingual timeline, safe replacement, timing, swap and removal",(
   assert.equal(tracks.length,1);
   call("remove");assert.equal(track.cues.length,0);assert.equal(track.mode,"disabled");
   assert.equal(call("inspect").count,0);
+});
+
+// Like scripting.executeScript, isolate the serialized player from module helpers
+// and give each document a fresh global object for its caption session.
+const playerOrigin = "https://player.example";
+function isolatedPlayer(document) {
+  const location = new URL(playerOrigin + "/watch");
+  return runInNewContext("(" + player.toString() + ")", {document, location, URL});
+}
+function page(videos, frames = []) {
+  return {querySelectorAll: selector => selector === "video" ? videos : selector === "iframe" ? frames : []};
+}
+function frame(src, contentDocument = null, width = 800, height = 450) {
+  return {
+    src, contentDocument, width, height, allowFullscreen: true,
+    getAttribute: name => name === "src" ? src : name === "allowfullscreen" ? "" : null,
+    getBoundingClientRect: () => ({width, height})
+  };
+}
+function video() {
+  const track = {
+    cues: [],
+    addCue(cue) { this.cues.push(cue); },
+    removeCue(cue) { this.cues.splice(this.cues.indexOf(cue), 1); }
+  };
+  class VTTCue {
+    constructor(startTime, endTime, text) { Object.assign(this, {startTime, endTime, text}); }
+  }
+  return {
+    track, isConnected: true, paused: false, ownerDocument: {defaultView: {VTTCue}},
+    getBoundingClientRect: () => ({width: 800, height: 450}),
+    addTextTrack: () => track
+  };
+}
+
+test("inspect keeps same-origin video discovery and reports only unique visible HTTPS embed origins", () => {
+  const embed = "https://stream.example/e/demo-video?autoplay=0";
+  const nested = page([video()], [frame(embed)]);
+  const inspect = isolatedPlayer(page([video()], [
+    frame(playerOrigin + "/inside", page([], [frame(playerOrigin + "/nested", nested)])),
+    frame("https://stream.example/another?id=private"),
+    frame("https://second.example/movie"),
+    frame("https://hidden.example/", null, 0, 0),
+    frame("https://flat.example/", null, 800, 0),
+    frame("http://insecure.example/movie"),
+    frame("data:text/html,test"),
+    frame("https://port.example:444/player"),
+    frame("https://user:pass@credentials.example/player")
+  ]));
+  const result = inspect("inspect");
+  assert.equal(result.videos.length, 2);
+  assert.deepEqual([...result.embeds].sort(), ["https://second.example", "https://stream.example"]);
+});
+
+test("an embed alone is discoverable before granting player access", () => {
+  const {videos, embeds} = isolatedPlayer(page([], [
+    frame("https://stream.example/e/demo-video?autoplay=0")
+  ]))("inspect");
+  assert.equal(videos.length, 0);
+  assert.deepEqual([...embeds], ["https://stream.example"]);
+});
+
+test("a stale origin cannot modify or remove an existing caption session", () => {
+  const v = video();
+  const call = isolatedPlayer(page([v]));
+  call("inspect");
+  const options = {origin: playerOrigin, index: 0, sources: [sample("de"), sample("ar")], delay: 0};
+  assert.ok(call("apply", options).message);
+  const cues = v.track.cues.slice();
+  assert.ok(cues.length);
+  for (const command of ["apply", "timing", "swap", "toggle", "remove"]) {
+    const result = call(command, {...options, origin: "https://other.example", delay: 250});
+    assert.ok(result.error, command);
+    assert.equal(v.track.mode, "showing");
+    assert.equal(v.track.cues.length, cues.length);
+    cues.forEach((cue, i) => assert.equal(v.track.cues[i], cue));
+    assert.equal(call("inspect").delay, 0);
+  }
+});
+
+test("host permissions accept a bare HTTPS origin and never broaden to wildcard or URL inputs", () => {
+  assert.equal(hostPattern("https://stream.example"), "https://stream.example/*");
+  assert.equal(hostPattern("https://player.example"), "https://player.example/*");
+  for (const origin of ["", "not a URL", "<all_urls>", "http://player.example", "https://*",
+    "https://*.example", "https://player.example:444", "https://user:pass@player.example",
+    "https://player.example/embed", "https://player.example?token=private", "https://player.example#watch"]) {
+    assert.equal(hostPattern(origin), null, origin);
+  }
+});
+
+test("popup asks only on click, sends captions to one selected document and supports revocation", async t => {
+  const prior = globalThis.document;
+  t.after(() => {
+    globalThis.document = prior;
+    delete globalThis.chrome;
+    delete globalThis.Option;
+  });
+  const html = readFileSync(new URL("../browser/popup.html",import.meta.url),"utf8");
+  const controls = {};
+  for (const [,tag,id] of html.matchAll(/<([a-z]+) [^>]*?id="([^"]+)"/g)) {
+    controls[id] = {
+      id,tag,files:[],classList:{toggle(){}},dataset:{},
+      replaceChildren(...options) {
+        this.options = options;
+        this.selectedIndex = options.length ? 0 : -1;
+      }
+    };
+  }
+  globalThis.Option = class { constructor(text,value) { Object.assign(this,{text,value}); } };
+  globalThis.document = {
+    getElementById: id => controls[id],
+    querySelectorAll: tag => Object.values(controls).filter(c => c.tag === tag)
+  };
+  const host = "https://stream.example";
+  const v1 = video(), v2 = video(), unrelated = video();
+  const top = {location:{origin:"https://watch.example"}};
+  top.top = top;
+  const docs = [
+    {documentId:"page",frameId:0,window:top,document:page([], [frame(host+"/e/demo-video?autoplay=0")])},
+    {documentId:"one",frameId:4,origin:host,document:page([v1])},
+    {documentId:"two",frameId:7,origin:host,document:page([v2])},
+    {documentId:"ad",frameId:9,origin:"https://other.example",document:page([unrelated])}
+  ];
+  for (const d of docs) {
+    const win = d.window || {top,parent:top,location:{origin:d.origin}};
+    d.context = {window:win,self:win,origin:d.origin,location:win.location,document:d.document,URL};
+    win.origin = win.location.origin;
+  }
+  let allow = false, granted = false;
+  const requests = [], injections = [];
+  globalThis.chrome = {
+    tabs:{query: async () => [{id:8}]},
+    permissions:{
+      contains: async () => granted,
+      request: async spec => { requests.push(spec); return granted = allow; },
+      remove: async spec => { requests.push(spec); granted=false; return true; }
+    },
+    scripting:{executeScript: async ({target,func,args}) => {
+      injections.push({target,args});
+      const targets = target.allFrames ? docs :
+        target.documentIds ? docs.filter(d=>target.documentIds.includes(d.documentId)) : [docs[0]];
+      if (!targets.length) throw Error("No document with this ID");
+      return targets.map(({frameId,documentId,context}) => ({
+        frameId,documentId,result:runInNewContext("("+func.toString()+")",context)(...args)
+      }));
+    }}
+  };
+  await import("../browser/popup.mjs");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(controls.hostname.textContent, "stream.example");
+  assert.equal(controls.controls.hidden,true);
+  assert.equal(requests.length,0);
+  await controls.grant.onclick();
+  assert.match(controls.status.textContent,/declined/);
+  assert.equal(injections.length,1);
+  allow = true;
+  await controls.grant.onclick();
+  assert.equal(controls.video.options.length,2,controls.status.textContent);
+  assert.equal(controls.granted.hidden,false);
+  controls.video.selectedIndex=1;
+  controls.video.onchange();
+  const bytes = readFileSync(new URL("../docs/samples/morning.de.srt",import.meta.url));
+  controls.first.files=[{size:bytes.length,arrayBuffer:async()=>bytes}];
+  controls.first.onchange();
+  assert.equal(controls.apply.disabled,false);
+  await controls.apply.onclick();
+  assert.equal(v1.track.cues.length,0);
+  assert.equal(unrelated.track.cues.length,0);
+  assert.equal(v2.track.cues.length,1,controls.status.textContent);
+  await controls.later.onclick();
+  assert.equal(controls.reset.textContent,"+250 ms");
+  assert.ok(injections.some(r=>r.target.allFrames));
+  for (const {target,args} of injections) {
+    if (target.allFrames) assert.deepEqual(args,[host]);
+    if (args[0]==="apply" || args[0]==="timing") {
+      assert.deepEqual(target,{tabId:8,documentIds:["two"]});
+    }
+  }
+  // Reusing the frame after navigation must not retarget a file transfer.
+  docs[2].documentId = "replacement";
+  await controls.apply.onclick();
+  assert.equal(controls.controls.hidden,true);
+  assert.equal(injections.at(-1).target.documentIds[0],"two");
+  await controls.revoke.onclick();
+  assert.equal(granted,false);
+  assert.equal(controls.request.hidden,false);
+  assert.deepEqual(requests,Array(3).fill({origins:[host+"/*"]}));
 });

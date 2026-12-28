@@ -39,19 +39,42 @@ export function parse(text) {
 
 // This function is serialized into Chrome's isolated execution world. Keep it self-contained.
 export function player(command, options = {}) {
+  if (options.origin && (location.origin !== options.origin ||
+      (globalThis.origin && globalThis.origin !== options.origin))) {
+    return {error: "Player site changed. Refresh and choose the player again."};
+  }
   const key = "__subloaderPlayer12";
   const state = globalThis[key] ??= { videos: [], session: null, tracks: new WeakMap() };
   const current = state.session;
   const accessible = [];
+  const embeds = new Map();
   function find(doc, depth) {
     if (!doc || depth > 4) return;
     for (const video of doc.querySelectorAll("video")) {
-      if (accessible.length === 30) return;
+      if (accessible.length >= 30) break;
       const rect = video.getBoundingClientRect();
       if (rect.width && rect.height) accessible.push({video, area: rect.width * rect.height});
     }
     for (const frame of doc.querySelectorAll("iframe")) {
-      try { find(frame.contentDocument, depth + 1); } catch { /* Cross-origin players stay private. */ }
+      try {
+        const child = frame.contentDocument;
+        if (child) {
+          find(child, depth + 1);
+          continue;
+        }
+      } catch { /* The frame may belong to a different origin. */ }
+      if (options.origin) continue;
+      // The src is only a hint for the permission UI. Never use a page-provided
+      // URL to authorize access or to decide where to send caption text.
+      try {
+        const rect = frame.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        const url = new URL(frame.src);
+        if (url.protocol !== "https:" || url.port || url.username || url.password ||
+            url.hostname.includes("*") || url.origin === globalThis.location?.origin) continue;
+        const score = (frame.allowFullscreen ? 1e10 : 0) + rect.width * rect.height;
+        embeds.set(url.origin, Math.max(embeds.get(url.origin) || 0, score));
+      } catch { /* Ignore incomplete URLs and transient frames. */ }
     }
   }
   function clear(track) {
@@ -64,6 +87,7 @@ export function player(command, options = {}) {
     accessible.sort((a,b) => Number(a.video.paused) - Number(b.video.paused) || b.area - a.area);
     state.videos = accessible.map(x => x.video);
     return {
+      embeds: [...embeds].sort((a,b) => b[1] - a[1]).slice(0,12).map(([origin]) => origin),
       videos: state.videos.map((v,i) => {
         const size = v.videoWidth ? " · " + v.videoWidth + " × " + v.videoHeight : "";
         return "Video " + (i + 1) + (v.paused ? " · Paused" : " · Playing") + size;

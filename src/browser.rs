@@ -3,12 +3,13 @@ use std::{
     io::{Cursor, Write},
     path::Path,
 };
-const FILES: [(&str, &[u8]); 6] = [
+const FILES: [(&str, &[u8]); 7] = [
     ("manifest.json", include_bytes!("../browser/manifest.json")),
     ("icon.png", include_bytes!("../browser/icon.png")),
     ("popup.html", include_bytes!("../browser/popup.html")),
     ("popup.css", include_bytes!("../browser/popup.css")),
     ("popup.mjs", include_bytes!("../browser/popup.mjs")),
+    ("frames.mjs", include_bytes!("../browser/frames.mjs")),
     ("captions.mjs", include_bytes!("../browser/captions.mjs")),
 ];
 
@@ -59,6 +60,11 @@ mod tests {
             serde_json::json!(["activeTab", "scripting"])
         );
         assert!(manifest.get("host_permissions").is_none());
+        assert_eq!(
+            manifest["optional_host_permissions"],
+            serde_json::json!(["https://*/*"])
+        );
+        assert!(manifest.get("content_scripts").is_none());
     }
     #[test]
     fn never_overwrite_an_existing_download() {

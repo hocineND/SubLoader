@@ -1,3 +1,5 @@
+import {grantLocal} from './fallback.mjs';
+import {quickSync} from "./quick-sync.mjs";
 import {initControls} from "./controls.mjs";
 import {call,changeAccess,inspectPage,inspectSite,readSelection} from "./frames.mjs";
 
@@ -14,10 +16,25 @@ function status(text, error = false) {
   el("status").classList.toggle("error",error);
   el("status").textContent = text;
 }
+let staged;
+function resetSync(){
+  if(staged && el("status").textContent==="Check the preview, then apply the synced tracks."){
+    status("Preview cleared. Review timing again before applying a correction.");
+  }
+  staged=undefined;
+  el("quickNote").textContent="";
+  el("quickClear").hidden=true;
+  el("quickFallback").hidden=el("quickMode").value==="combined";
+  el("quickNumbers").hidden=el("quickMode").value!=="combined";
+  el("apply").textContent=selected && selected.index===selected.doc.info.active && selected.doc.info.count ? "Replace subtitles" : "Add subtitles";
+}
 function ready() {
+  el("quick").hidden=!(tools.has(0)&&tools.has(1));
+  if(el("quick").hidden){el("quickAI").checked=false;resetSync();}
+  if(staged)el("apply").textContent="Apply synced tracks";
   el("apply").disabled = !tools.has(0) || !selected || selected.index < 0;
 }
-function clearFiles() { tools.clearFiles(); }
+function clearFiles() { resetSync(); tools.clearFiles(); }
 function selectVideo() {
   selected = choices[el("video").selectedIndex];
   const info = selected?.doc.info;
@@ -224,8 +241,21 @@ async function run(command,value) {
     const {doc,index} = choice;
     const send = (name,options) => doc.auto ? playerCommand(choice,name,options) : call(doc,name,options);
     let message;
+    if (command === "quickPreview") {
+      resetSync();
+      const imports=await tools.tracks();
+      const ai=el("quickAI").checked && !el("quickFallback").hidden;
+      el("quickNote").textContent=ai?"Checking tracks. Local Qwen3 may take a few minutes if needed.":"Checking tracks…";
+      staged=await quickSync(imports,el("keepTop").checked?0:1,{
+        ai,mode:el("quickMode").value,offset:el("quickOffset").value,factor:el("quickFactor").value
+      });
+      el("quickNote").textContent=staged.summary;
+      el("quickClear").hidden=false;
+      status("Check the preview, then apply the synced tracks.");
+      return;
+    }
     if (command === "apply") {
-      const imports = await tools.tracks();
+      const imports = staged?.tracks ?? await tools.tracks();
       const sources = imports.map(item=>item.cues);
       // Load UI code only into the selected document. A restricted frame
       // can still accept native captions through its existing listener.
@@ -263,6 +293,7 @@ async function run(command,value) {
       renderVideos([]);
       status("Player access changed. Choose the video again.",true);
     } else {
+      if(command==="quickPreview") el("quickNote").textContent=e.message;
       status(e.message,true);
     }
   } finally {
@@ -277,5 +308,15 @@ el("site").onchange = () => run("site");
 el("video").onchange = () => { stopPolling(); clearFiles(); selectVideo(); };
 globalThis.addEventListener?.("pagehide",stopPolling);
 const tools = initControls({stopPolling,run,ready});
+for(const id of ["keepTop","keepBottom","quickMode","encoding0","encoding1","fps","quickFactor","quickOffset"]){
+  el(id).oninput=resetSync;
+  el(id).onchange=resetSync;
+}
+el("quickAI").checked=false;
+el("quickAI").onchange=()=>{resetSync();return grantLocal(el("quickAI"),el("quickNote"));};
+el("quickClear").onclick=()=>{resetSync();status("Original timings restored.");};
+el("tracksPane").onchange=event=>{
+  if(["first","second","suggest0","suggest1"].includes(event.target.id)){el("quickAI").checked=false;resetSync();}
+};
 await tools.configured;
 run("refresh");

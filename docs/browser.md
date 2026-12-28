@@ -1,8 +1,8 @@
 # Browser subtitles for Edge and Chrome
 
-Use this optional extension to play local subtitles on an HTML video. It runs independently of the desktop app. Only add captions on a page you trust. **The page can read the entire caption track**, even when hidden. The extension sends no network requests and passes no file paths to the page.
+Use this optional extension to play local subtitles on an HTML video. It runs independently of the desktop app. Only add captions on a page you trust. **The page can read the entire caption track**, even when hidden. The extension passes no file paths to the page. Timing and dictionary matching work offline. If you explicitly enable the Qwen3 fallback, Smart Sync can send selected lines to Ollama on this computer.
 
-## Install SubLoader Browser 2.1 from dev
+## Install SubLoader Browser 2.3 from dev
 
 1. Choose **Extensions → Save browser extension ZIP…** in SubLoader. Extract it to a permanent folder. With a source checkout, use the [browser folder](../browser) directly.
 2. Open `edge://extensions` or `chrome://extensions`. Enable **Developer mode**, choose **Load unpacked** and select the folder containing manifest.json.
@@ -39,9 +39,15 @@ The shortcut keeps a tab-specific selection containing the top document ID, fram
 
 1. Open **Library → Add folder** in the extension and choose the folder where SubLoader saves subtitles. Approve read access in the folder picker. You can link several folders. The desktop app can stay closed.
 2. Return to the player and reopen the extension. The **Subtitles** panel suggests local files using the page title, year and episode indicators such as `S01E02` or `/watch/tv/224377/1/2`. Review the episode and language. For vague or localized titles, enter part of the filename or title and choose **Find**.
-3. Choose a top track and optionally a bottom track. **Browse** lets you mix files from elsewhere with library tracks. Only **Add subtitles** sends the selected dialogue to the player. **Match timing** opens the selected pair for local review.
+3. Choose a top track and optionally a bottom track. **Browse** lets you mix files from elsewhere with library tracks. Use **Add subtitles** or **Apply synced tracks** to send the selected dialogue to the player. **Match timing** opens the selected pair for local review.
 
 The extension reads names from linked folders, including new downloads, each time you open it on a player or refresh. It scans up to 10,000 entries and five subfolder levels, showing up to 30 matches. It does not read the desktop app’s private database, poster matches or saved edits outside linked folders. Folder handles stay in this browser profile. If access expires, choose **Library → Reconnect**. **Forget** removes the link without changing files. On browsers without folder access, use **Choose file**.
+
+## Sync two tracks
+
+Use **Sync before playback** to preview a correction for two selected files and **Apply synced tracks** to play it. To adjust the timing by hand, pin matching lines, or save an SRT, open **Sync two tracks**. For the desktop workflow, a two-second example and optional local model setup, see [Smart Sync](smart-sync.md).
+
+Keep using **Match timing** when you want to move words between individual lines and edit groups.
 
 ## Match subtitle timing
 
@@ -56,7 +62,7 @@ In the desktop app, **Dual subtitles → Match subtitle timing → Save review�
 
 ## Play subtitles
 
-Choose one file or two separate files in reading order. An already combined bilingual export counts as one track. Use separate files for independent styling, timing and learning mode. For different cuts or drift, first review timing in **Dual subtitles** on desktop.
+Choose one file or two separate files in reading order. An already combined bilingual export counts as one track. Use separate files for independent styling, timing and learning mode. For different cuts or drift, try **Sync before playback** or use **Tools → Sync** on desktop.
 
 - Read SRT, WebVTT, ASS, SSA, MicroDVD and SubViewer text with up to 4 MiB and 12,000 cues per file. Imported styling, fonts and effects are discarded. Bitmap SUB/VobSub and ASS vector drawings are unsupported.
 - **Encoding & frame rate** lets you override automatic detection for each file. Automatic mode reads UTF-8 and Unicode byte order marks, then estimates Arabic Windows-1256 or Western Windows-1252 for legacy files. MicroDVD files without a frame-rate header use 25 fps unless changed.

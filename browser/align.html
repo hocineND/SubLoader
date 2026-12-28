@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Sync two tracks · SubLoader</title>
+  <link rel="stylesheet" href="align.css">
+  <script type="module" src="align-page.mjs"></script>
+</head>
+<body>
+<header><img src="icon.png" width="32" height="32" alt="">SubLoader <small>Local files only</small></header>
+<h1>Sync two tracks</h1>
+<p>Mark the track that already matches the video. Only the other track will change.</p>
+<main>
+<div class="tracks">
+ <section>
+  <div class="row"><label for="a">Track A</label><label class="tag"><input type="radio" name="reference" id="ra" checked>Timing reference</label></div>
+  <input type="file" id="a" accept=".srt,.vtt,.ass,.ssa,.sub,.txt">
+  <label class="sub">Encoding <select id="ea"></select></label>
+ </section>
+ <section>
+  <div class="row"><label for="b">Track B</label><label class="tag"><input type="radio" name="reference" id="rb">Timing reference</label></div>
+  <input type="file" id="b" accept=".srt,.vtt,.ass,.ssa,.sub,.txt">
+  <label class="sub">Encoding <select id="eb"></select></label>
+ </section>
+</div>
+<section>
+ <div class="row">
+  <label for="method">Timing correction</label>
+  <select id="method">
+   <option value="auto">Automatic</option>
+   <option value="manual">Manual · factor × time + offset</option>
+   <option value="pair">Pair lines to reference cues</option>
+  </select>
+ </div>
+ <div id="autoOptions" class="row options">
+  <label><input id="detectOffset" type="checkbox" checked>Detect offset</label>
+  <label><input id="detectSpeed" type="checkbox" checked>Detect speed</label>
+  <label><input id="cuts" type="checkbox">Different cuts</label>
+ </div>
+ <div id="fallback">
+  <small>If timing fails, SubLoader checks names, numbers and Arabic, German and English words.</small>
+  <label><input id="ai" type="checkbox" autocomplete="off">Try local Qwen3 only if both checks fail</label>
+  <small>Optional · sends up to 96 lines per track to Ollama on this computer. Requires qwen3-embedding:0.6b.</small>
+ </div>
+ <div id="manualOptions" class="row options" hidden>
+  <label>Time factor <input type="text" inputmode="decimal" id="factor" value="1"></label>
+  <label>Offset (ms) <input type="text" id="offset" value="0"></label>
+  <label>FPS shortcut <select id="fpsPreset">
+   <option value="">Custom</option><option value="0.9590409590409591">23.976 → 25</option>
+   <option value="1.0427083333333333">25 → 23.976</option><option value="0.96">24 → 25</option>
+   <option value="1.0416666666666667">25 → 24</option><option value="0.999000999000999">23.976 → 24</option>
+   <option value="1.001">24 → 23.976</option></select></label>
+ </div>
+ <p id="hint"></p>
+ <div id="anchorBox">
+  <label class="sub">Matching lines · optional <input type="text" id="pins" placeholder="Reference=other, e.g. 12=15, 30=34"></label>
+  <details id="choose"><summary>Find a matching pair by reading the lines</summary>
+   <div class="tracks">
+    <div><label>Reference # <input type="number" id="refIndex" min="1" value="1"></label><p dir="auto" id="refText"></p></div>
+    <div><label>Other # <input type="number" id="srcIndex" min="1" value="1"></label><p dir="auto" id="srcText"></p></div>
+   </div>
+   <button id="pin">Pin these lines</button>
+  </details>
+ </div>
+ <div class="row bottom"><small id="direction"></small><button id="cancel" hidden>Cancel</button><button class="primary" id="run">Preview sync</button></div>
+</section>
+<div role="status" id="status"></div>
+<section hidden id="results">
+ <nav><label><input type="checkbox" id="filter"> Review only</label><button id="tune" hidden>Fine-tune in Manual</button><button id="single">Corrected SRT</button><button id="dual">Bilingual SRT</button></nav>
+ <p id="note"></p>
+ <div id="list"></div>
+ <footer><button id="prev">Previous</button><span id="page"></span><button id="next">Next</button></footer>
+</section>
+</main>
+</body></html>

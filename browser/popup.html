@@ -8,6 +8,7 @@
 </head>
 <body>
 <header><img src="icon.png" alt="" width="28" height="28"><strong>SubLoader</strong><button id="sync" title="Match subtitle timing in a new tab">Match timing</button><button id="library">Library</button><button id="refresh">Refresh</button></header>
+<div><a href="align.html" target="_blank" rel="noopener" style="color:var(--accent)">Sync two tracks ↗</a></div>
 <fieldset id="automatic" hidden>
   <div id="allOffer">
     <strong>Find videos automatically</strong>
@@ -62,6 +63,23 @@
       <label class="file"><input id="second" type="file" accept=".srt,.vtt,.ass,.ssa,.sub,.txt"><span id="file1">Choose file</span></label>
     </div>
   </div>
+  <details id="quick" hidden>
+    <summary>Sync before playback</summary>
+    <div class="row"><span>Timing reference</span><label><input name="quickRef" id="keepTop" type="radio" checked> Top</label>
+      <label><input name="quickRef" id="keepBottom" type="radio"> Bottom</label></div>
+    <select aria-label="Timing correction" id="quickMode">
+      <option value="auto">Auto · offset and speed</option><option value="auto_offset">Auto · offset only</option>
+      <option value="auto_speed">Auto · speed only</option><option value="adaptive">Auto · different cuts</option>
+      <option value="combined">Manual · factor and offset</option>
+    </select>
+    <div id="quickFallback"><small>Timing first, then offline dictionary.</small>
+    <label><input type="checkbox" id="quickAI" autocomplete="off"> Local Qwen3 as a last resort</label>
+    <small>Optional · sends up to 96 lines per track to local Ollama. Keep this popup open.</small></div>
+    <div class="row" id="quickNumbers" hidden><label>Factor<input id="quickFactor" type="text" value="1"></label>
+      <label>Offset (ms)<input id="quickOffset" type="text" value="0"></label></div>
+    <div class="row"><button id="quickPreview">Preview sync</button><button id="quickClear" hidden>Discard sync</button></div>
+    <div id="quickNote" role="status"></div>
+  </details>
   <details><summary>Encoding &amp; frame rate</summary>
     <div class="encoding">
       <label>Top<select id="encoding0"></select></label>

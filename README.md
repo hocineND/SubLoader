@@ -89,6 +89,10 @@ Use a compatible FTS5 metadata index and a matching SQLite subtitle archive. See
 
 Databases are accessed read-only. Downloads are limited to 256 GiB. Database files are not bundled; a predefined download catalogue, torrent handling and raw TSV index generation are not included.
 
+## Smart Sync on dev
+
+Keep one subtitle track on time and adjust the other without rewriting its dialogue. Use **Tools → Sync → Sync two tracks** on desktop or **Sync before playback** in the extension. [Smart Sync](docs/smart-sync.md) checks timing, then a small Arabic, German and English dictionary. Local Qwen3 is optional and off by default.
+
 ## Browser subtitles on dev
 
 Play a bilingual export or two local subtitle files in Edge or Chrome. Choose **Extensions → Save browser extension ZIP…** and follow the [installation guide](docs/browser.md). Only use trusted pages because the player can read added captions.

@@ -105,3 +105,14 @@ dd { margin:0 }
 
 header { gap:5px }
 header button { padding:0 7px }
+
+#quick{border:1px solid var(--line);border-radius:10px;padding:9px 11px;background:var(--card)}
+#quick .row,#quick select{margin-top:8px}
+#quick label{margin:0}
+#quick input[type=radio]{width:auto;margin:0 2px}
+#quick input[type=text]{border:1px solid var(--line);border-radius:6px;padding:6px;color:var(--text);background:var(--bg)}
+#quickNote{white-space:pre-line;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#quickNote:not(:empty){margin-top:8px}
+#quickFallback{margin-top:8px}
+#quickFallback label{margin:5px 0}
+#quickAI{width:auto;vertical-align:middle}

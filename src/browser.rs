@@ -3,7 +3,7 @@ use std::{
     io::{Cursor, Write},
     path::Path,
 };
-const FILES: [(&str, &[u8]); 26] = [
+const FILES: [(&str, &[u8]); 37] = [
     ("manifest.json", include_bytes!("../browser/manifest.json")),
     (
         "automatic-access.mjs",
@@ -39,6 +39,32 @@ const FILES: [(&str, &[u8]); 26] = [
     ("sync.html", include_bytes!("../browser/sync.html")),
     ("sync.mjs", include_bytes!("../browser/sync.mjs")),
     ("transfer.mjs", include_bytes!("../browser/transfer.mjs")),
+    (
+        "align-page.mjs",
+        include_bytes!("../browser/align-page.mjs"),
+    ),
+    ("align.css", include_bytes!("../browser/align.css")),
+    ("align.html", include_bytes!("../browser/align.html")),
+    ("fallback.mjs", include_bytes!("../browser/fallback.mjs")),
+    ("lexical.mjs", include_bytes!("../browser/lexical.mjs")),
+    ("lexicon.mjs", include_bytes!("../browser/lexicon.mjs")),
+    (
+        "quick-sync.mjs",
+        include_bytes!("../browser/quick-sync.mjs"),
+    ),
+    (
+        "smart-align.mjs",
+        include_bytes!("../browser/smart-align.mjs"),
+    ),
+    (
+        "smart-sync.mjs",
+        include_bytes!("../browser/smart-sync.mjs"),
+    ),
+    (
+        "sync-worker.mjs",
+        include_bytes!("../browser/sync-worker.mjs"),
+    ),
+    ("time-fit.mjs", include_bytes!("../browser/time-fit.mjs")),
 ];
 
 fn package() -> std::io::Result<Vec<u8>> {
@@ -87,7 +113,28 @@ mod tests {
             manifest["permissions"],
             serde_json::json!(["activeTab", "scripting", "contextMenus", "storage"])
         );
-        assert_eq!(manifest["version"], "2.1.0");
+        assert_eq!(manifest["version"], "2.3.0");
+        assert_eq!(
+            manifest["content_security_policy"]["extension_pages"],
+            "script-src 'self'; object-src 'none'; connect-src http://127.0.0.1:11434"
+        );
+        let mut packaged: Vec<_> = FILES.iter().map(|(name, _)| name.to_string()).collect();
+        packaged.sort();
+        let mut assets: Vec<_> = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/browser"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| {
+                matches!(
+                    name.rsplit('.').next(),
+                    Some("mjs" | "html" | "css" | "json" | "js" | "png")
+                )
+            })
+            .collect();
+        assets.sort();
+        assert_eq!(
+            packaged, assets,
+            "The browser ZIP must contain every extension asset"
+        );
         assert_eq!(manifest["background"]["service_worker"], "context.mjs");
         assert_eq!(manifest["background"]["type"], "module");
         assert!(manifest.get("optional_permissions").is_none());

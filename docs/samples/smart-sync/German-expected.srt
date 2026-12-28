@@ -1,0 +1,15 @@
+1
+00:00:12,000 --> 00:00:15,000
+Gestern in Berlin habe ich 350 Euro verloren.
+
+2
+00:00:49,000 --> 00:00:52,000
+Hamburg Flughafen 44
+
+3
+00:01:26,000 --> 00:01:29,000
+München Bahnhof 25
+
+4
+00:02:03,000 --> 00:02:06,000
+Paris Hotel 99

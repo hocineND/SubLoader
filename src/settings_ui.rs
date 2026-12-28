@@ -1,5 +1,9 @@
-use crate::icons::{self,Icon};
-use crate::{app::App,theme::{surface,setting_row,toggle},icons::navigation_button};
+use crate::icons::{self, Icon};
+use crate::{
+    app::App,
+    icons::navigation_button,
+    theme::{setting_row, surface, toggle},
+};
 use eframe::egui;
 
 pub(super) const OFFLINE: usize = 4;
@@ -7,15 +11,21 @@ pub(super) const ABOUT: usize = 6;
 
 fn about_header(ui: &mut egui::Ui) {
     let id = egui::Id::new("subloader.about.icon");
-    let icon = ui.ctx().data(|d| d.get_temp::<egui::TextureHandle>(id)).unwrap_or_else(|| {
-        let data = crate::app_icon();
-        let pixels = egui::ColorImage::from_rgba_unmultiplied(
-            [data.width as usize, data.height as usize], &data.rgba,
-        );
-        let handle = ui.ctx().load_texture("SubLoader", pixels, egui::TextureOptions::LINEAR);
-        ui.ctx().data_mut(|d| d.insert_temp(id, handle.clone()));
-        handle
-    });
+    let icon = ui
+        .ctx()
+        .data(|d| d.get_temp::<egui::TextureHandle>(id))
+        .unwrap_or_else(|| {
+            let data = crate::app_icon();
+            let pixels = egui::ColorImage::from_rgba_unmultiplied(
+                [data.width as usize, data.height as usize],
+                &data.rgba,
+            );
+            let handle = ui
+                .ctx()
+                .load_texture("SubLoader", pixels, egui::TextureOptions::LINEAR);
+            ui.ctx().data_mut(|d| d.insert_temp(id, handle.clone()));
+            handle
+        });
     ui.horizontal(|ui| {
         ui.image((icon.id(), egui::vec2(48., 48.)));
         ui.vertical(|ui| {
@@ -25,19 +35,44 @@ fn about_header(ui: &mut egui::Ui) {
     });
 }
 
-pub(super) fn show(app:&mut App,ui:&mut egui::Ui,busy:bool){
-    crate::theme::page_heading(ui,"Settings");
-    let narrow=ui.available_width()<530.0;
-    let width=if narrow{58.0}else{174.0};
-    egui::Panel::left("settings_categories").resizable(false).default_size(width).size_range(width..=width)
+pub(super) fn show(app: &mut App, ui: &mut egui::Ui, busy: bool) {
+    crate::theme::page_heading(ui, "Settings");
+    let narrow = ui.available_width() < 530.0;
+    let width = if narrow { 58.0 } else { 174.0 };
+    egui::Panel::left("settings_categories")
+        .resizable(false)
+        .default_size(width)
+        .size_range(width..=width)
         .show_separator_line(false)
         .frame(crate::theme::secondary_navigation_frame())
-        .show(ui,|ui|{
-            egui::ScrollArea::vertical().id_salt("category_scroll").auto_shrink([false,false]).show(ui,|ui|{
-            for (i,label,icon) in [(0,"General",Icon::Options),(1,"Appearance",Icon::Color),(2,"Providers",Icon::Globe),(3,"Downloads",Icon::ArrowDownload),(OFFLINE,"Offline search",Icon::Database),(5,"Advanced",Icon::DeveloperBoard),(ABOUT,"About",Icon::Info)]{
-                if navigation_button(ui,icon,if narrow{None}else{Some(label)},app.settings_page==i,ui.available_width(),label).clicked(){app.settings_page=i;}
-            }
-            });
+        .show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("category_scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for (i, label, icon) in [
+                        (0, "General", Icon::Options),
+                        (1, "Appearance", Icon::Color),
+                        (2, "Providers", Icon::Globe),
+                        (3, "Downloads", Icon::ArrowDownload),
+                        (OFFLINE, "Offline search", Icon::Database),
+                        (5, "Advanced", Icon::DeveloperBoard),
+                        (ABOUT, "About", Icon::Info),
+                    ] {
+                        if navigation_button(
+                            ui,
+                            icon,
+                            if narrow { None } else { Some(label) },
+                            app.settings_page == i,
+                            ui.available_width(),
+                            label,
+                        )
+                        .clicked()
+                        {
+                            app.settings_page = i;
+                        }
+                    }
+                });
         });
     egui::CentralPanel::default().frame(egui::Frame::default().inner_margin(egui::Margin::same(10))).show(ui,|ui|{
         egui::ScrollArea::vertical().id_salt(("settings_content",app.settings_page)).show(ui,|ui|{
@@ -86,6 +121,14 @@ pub(super) fn show(app:&mut App,ui:&mut egui::Ui,busy:bool){
                         setting_row(ui,"Online search","Allow requests to configured providers.",|ui|{toggle(ui,&mut app.prefs.online,"Online search");});
                         setting_row(ui, "Show posters", "Send submitted titles to Cinemeta to choose a movie or series. Turn off for direct subtitle searches.", |ui| {
                             toggle(ui, &mut app.prefs.poster_search, "Show posters");
+                        });
+                        setting_row(ui, "Artwork cache", &format!("{:.1} MB stored locally. Cached posters work offline.",crate::posters::artwork_bytes() as f64/1048576.), |ui| {
+                            if ui.button("Clear / refresh").clicked() {
+                                match crate::posters::clear_artwork() {
+                                    Ok(()) => { app.saved.reset_artwork(); app.posters=Default::default(); }
+                                    Err(e) => { app.download_feedback=crate::feedback::Feedback::Error(e); }
+                                }
+                            }
                         });
                         surface(ui,|ui|{let key_label=ui.strong("SubDL API key");ui.add(egui::TextEdit::singleline(&mut app.key).password(true).hint_text("API key").desired_width(f32::INFINITY)).labelled_by(key_label.id);ui.hyperlink_to("Get a SubDL key","https://subdl.com/panel/api");});
                         surface(ui,|ui|{let key_label=ui.strong("SubSource API key · Experimental");ui.add(egui::TextEdit::singleline(&mut app.ss_key).password(true).hint_text("API key").desired_width(f32::INFINITY)).labelled_by(key_label.id);ui.hyperlink_to("SubSource API access","https://subsource.net/api-docs");});

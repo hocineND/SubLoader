@@ -50,6 +50,9 @@ pub(super) struct Session {
     pub tray: Tray,
     pub pending: Option<Receiver<Result<Proposal, String>>>,
     pub proposal: Option<Proposal>,
+    pub review_cursor: usize,
+    pub review_filter: usize,
+    pub reference_fragments: std::collections::BTreeMap<usize, ReferenceSplit>,
     pub clean: subtitle_clean::Options,
     pub strip: bool,
     pub hearing: bool,
@@ -81,6 +84,46 @@ pub(super) struct Session {
     pub main: Index,
     pub other: Index,
     last: Option<Instant>,
+}
+
+// Logical fragments are views of a locked parent cue. They never enter either
+// parsed reference or timeline; only the grouped final correspondence is timed.
+#[derive(Clone, Debug)]
+pub(super) struct ReferenceSplit {
+    pub cut: usize,
+    pub selected: usize,
+    pub targets: [Option<usize>; 2],
+}
+impl ReferenceSplit {
+    pub fn new(text: &str) -> Result<Self, String> {
+        // Choose a line boundary first, otherwise the whitespace nearest the
+        // centre. Refuse markup-internal cuts until an explicit text parser
+        // can safely expose them.
+        if text.contains(['<', '{']) {
+            return Err("Choose an unstyled reference cue for text-only splitting.".into());
+        }
+        let first = text
+            .find(|c: char| !c.is_whitespace())
+            .ok_or("Both reference fragments need text.")?;
+        let last = text
+            .rfind(|c: char| !c.is_whitespace())
+            .ok_or("Both reference fragments need text.")?;
+        let cut = text
+            .char_indices()
+            .filter(|(i, c)| c.is_whitespace() && *i > first && *i < last)
+            .min_by_key(|(i, c)| (if *c == '\n' { 0 } else { 1 }, i.abs_diff(text.len() / 2)))
+            .map(|(i, _)| i)
+            .ok_or("Both reference fragments need text.")?;
+        Ok(Self {
+            cut,
+            selected: 0,
+            targets: [None, None],
+        })
+    }
+    pub fn parts<'a>(&self, text: &'a str) -> [&'a str; 2] {
+        let (a, b) = text.split_at(self.cut);
+        [a.trim(), b.trim()]
+    }
 }
 
 pub(super) struct Proposal {
@@ -217,6 +260,7 @@ impl Editor {
         self.grid = Default::default();
         self.session.dual_open = reference.is_some();
         self.reference = reference;
+        self.session.reference_fragments.clear();
         self.sdh
             .set_other(self.reference.as_ref().map_or(&[], |r| r.1.as_slice()));
         self.bind_links(true);
@@ -227,6 +271,7 @@ impl Editor {
         self.session.proposal = None;
         self.session.dual = false;
         self.reindex();
+        self.load_sdh_overrides(false);
     }
     pub(crate) fn snapshot(&mut self) -> Result<(String, Vec<Cue>), String> {
         self.commit()?;
@@ -241,6 +286,7 @@ impl Editor {
             .links
             .iter()
             .map(|g| super::links::Link {
+                shared_reference: g.shared_reference,
                 main: g.other.clone(),
                 other: g.main.clone(),
                 before: None,
@@ -359,14 +405,15 @@ impl Editor {
             )
         });
         let dialogue = if !manual
-            && self.sdh.open
-            && self.sdh.dialogue_sync
+            && (self.sdh_dialogue_only(true) || self.sdh_dialogue_only(false))
             && self.session.pins.trim().is_empty()
         {
             let evidence = |main, n| {
+                let dialogue_only = self.sdh_dialogue_only(main);
                 (0..n)
                     .filter(|&i| {
-                        self.sdh_kind(main, i).is_none()
+                        !dialogue_only
+                            || self.sdh_kind(main, i).is_none()
                             || super::links::lookup(&links, main, i).is_some()
                     })
                     .collect::<Vec<_>>()
@@ -468,7 +515,20 @@ impl Editor {
             };
             self.session.pending = None;
             match result {
-                Ok(p) => self.session.proposal = Some(p),
+                Ok(p) => {
+                    let cursor = p
+                        .offline
+                        .as_ref()
+                        .and_then(|r| {
+                            r.rows
+                                .iter()
+                                .position(|row| row.state == super::offline::Status::Review)
+                        })
+                        .unwrap_or(0);
+                    self.session.review_cursor = cursor;
+                    self.session.proposal = Some(p);
+                    self.focus_review(cursor);
+                }
                 Err(e) => *status = e,
             }
         }

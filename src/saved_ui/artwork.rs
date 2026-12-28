@@ -57,6 +57,7 @@ impl Identity {
 type ImageKey = (String, bool);
 #[derive(Default)]
 pub(crate) struct Artwork {
+    online: bool,
     links: HashMap<String, [Option<String>; 2]>,
     textures: VecDeque<(ImageKey, Option<egui::TextureHandle>)>,
     pending: Vec<(ImageKey, mpsc::Receiver<Option<egui::ColorImage>>)>,
@@ -64,11 +65,11 @@ pub(crate) struct Artwork {
 impl Artwork {
     pub(super) fn configure(&mut self, matches: &BTreeMap<String, Identity>, enabled: bool) {
         self.links.clear();
-        if !enabled {
+        if self.online != enabled {
             self.pending.clear();
-            self.textures.clear();
-            return;
+            self.textures.retain(|(_, image)| image.is_some());
         }
+        self.online = enabled;
         for item in matches.values() {
             if let Some(title) = item.catalog() {
                 self.links.insert(
@@ -105,8 +106,9 @@ impl Artwork {
             let url = reqwest::Url::parse(url).ok()?;
             let (tx, rx) = mpsc::channel();
             let ctx = ui.ctx().clone();
+            let online = self.online;
             std::thread::spawn(move || {
-                let _ = tx.send(posters::picture(url, wide));
+                let _ = tx.send(posters::picture_mode(url, wide, online));
                 ctx.request_repaint();
             });
             self.pending.push((key, rx));
@@ -141,7 +143,7 @@ mod tests {
         assert!(item.catalog().is_none());
     }
     #[test]
-    fn art_is_optional_and_disabling_it_removes_all_requests() {
+    fn offline_artwork_keeps_validated_links_for_cache_only() {
         let item = Identity {
             name: "Example".into(),
             imdb: "tt1234567".into(),
@@ -154,6 +156,7 @@ mod tests {
         assert!(art.links.values().next().unwrap()[0].is_some());
         assert!(art.pending.is_empty());
         art.configure(&matches, false);
-        assert!(art.links.is_empty());
+        assert!(!art.online);
+        assert!(!art.links.is_empty());
     }
 }

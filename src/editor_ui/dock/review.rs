@@ -263,6 +263,9 @@ mod tests {
             let original = [cue(0, 3000, "Hallo! Warte.")];
             let reference = [cue(100, 1100, "مرحبا!"), cue(1250, 2600, "انتظر.")];
             let mut rows = [ReviewRow {
+                baseline: vec![],
+                decided: false,
+                classification: None,
                 main: 0..1,
                 other: 0..2,
                 state: Status::Review,

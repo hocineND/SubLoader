@@ -432,6 +432,7 @@ mod tests {
     }
     fn pair(main: &[usize], other: &[usize]) -> Link {
         Link {
+            shared_reference: false,
             main: main.to_vec(),
             other: other.to_vec(),
             before: None,

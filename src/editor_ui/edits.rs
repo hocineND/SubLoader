@@ -101,6 +101,9 @@ impl Editor {
         self.session.proposal = None;
         if layout.is_some() {
             self.grid.cancel_gesture();
+            for split in self.session.reference_fragments.values_mut() {
+                split.targets = [None, None];
+            }
         }
         let old_layout = layout.map(|new| std::mem::replace(&mut self.book.layout, new));
         let old_links = links.map(|next| std::mem::replace(&mut self.links, next));

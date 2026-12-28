@@ -431,11 +431,13 @@ mod tests {
         e.sdh.open = true;
         e.links = vec![
             Link {
+                shared_reference: false,
                 main: vec![0],
                 other: vec![0],
                 before: None,
             },
             Link {
+                shared_reference: false,
                 main: vec![1],
                 other: vec![2],
                 before: None,

@@ -35,16 +35,52 @@ struct Speaker {
     position: u8,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ReviewClass {
+    Dialogue,
+    Sound,
+    Music,
+    Lyrics,
+    Speaker,
+    ScreenText,
+    OtherSdh,
+}
+impl ReviewClass {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Dialogue => "Dialogue",
+            Self::Sound => "Sound effect",
+            Self::Music => "Background music",
+            Self::Lyrics => "Song lyrics",
+            Self::Speaker => "Speaker label only",
+            Self::ScreenText => "On-screen text",
+            Self::OtherSdh => "Other SDH",
+        }
+    }
+    pub fn kind(self) -> Kind {
+        match self {
+            Self::Music => Kind::Music,
+            Self::Sound | Self::Speaker | Self::OtherSdh => Kind::Sound,
+            Self::Dialogue | Self::Lyrics | Self::ScreenText => Kind::Dialogue,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Annotation {
     embedded: bool,
     detected: Kind,
     correction: Option<Kind>,
+    pub(super) review_class: Option<ReviewClass>,
     speaker: Option<usize>,
     // Some(None) explicitly clears an inferred speaker.
     assignment: Option<Option<usize>>,
 }
 impl Annotation {
+    pub(super) fn classify(&mut self, class: ReviewClass) {
+        self.review_class = Some(class);
+        self.correction = Some(class.kind());
+    }
     fn kind(&self) -> Kind {
         self.correction.unwrap_or(self.detected)
     }
@@ -62,6 +98,8 @@ pub(super) struct State {
     styles: HashMap<(Option<Color32>, Option<u8>), usize>,
     both: bool,
     pub dialogue_sync: bool,
+    main_sdh: Option<bool>,
+    other_sdh: Option<bool>,
     sounds: Sounds,
     remove_sound: bool,
     remove_music: bool,
@@ -82,6 +120,8 @@ impl Default for State {
             styles: HashMap::new(),
             both: true,
             dialogue_sync: true,
+            main_sdh: None,
+            other_sdh: None,
             sounds: Sounds::Show,
             remove_sound: true,
             remove_music: false,
@@ -152,6 +192,7 @@ impl State {
             embedded: false,
             detected: d.kind,
             correction: None,
+            review_class: None,
             speaker,
             assignment: None,
         }
@@ -167,6 +208,7 @@ impl State {
     }
     pub fn set_other(&mut self, other: &[Cue]) {
         self.transfer.plan = None;
+        self.other_sdh = None;
         self.other = other.iter().map(|cue| self.analyze(cue)).collect();
     }
     pub fn register_styles(&mut self) {
@@ -175,11 +217,13 @@ impl State {
         }
     }
     pub fn reset_main(&mut self, main: &[Cue]) {
+        self.main_sdh = None;
         self.main = main.iter().map(|cue| self.analyze(cue)).collect();
     }
     pub fn swap(&mut self) {
         self.transfer.plan = None;
         std::mem::swap(&mut self.main, &mut self.other);
+        std::mem::swap(&mut self.main_sdh, &mut self.other_sdh);
     }
     pub fn splice(
         &mut self,
@@ -198,6 +242,7 @@ impl State {
                         let old = self.main[at + i.min(removed - 1)];
                         a.embedded = old.embedded;
                         a.correction = old.correction;
+                        a.review_class = old.review_class;
                         a.assignment = old.assignment;
                     }
                     a
@@ -215,6 +260,7 @@ impl State {
                 let mut a = self.analyze(cue);
                 a.embedded = prior.embedded;
                 a.correction = prior.correction;
+                a.review_class = prior.review_class;
                 a.assignment = prior.assignment.or(prior.speaker.map(Some));
                 a
             })
@@ -237,6 +283,58 @@ impl State {
 }
 
 impl Editor {
+    pub(super) fn is_sdh(&self, main: bool) -> bool {
+        let override_value = if main {
+            self.sdh.main_sdh
+        } else {
+            self.sdh.other_sdh
+        };
+        override_value.unwrap_or_else(|| {
+            self.sdh
+                .track(main)
+                .iter()
+                .any(|a| a.kind() != Kind::Dialogue)
+        })
+    }
+    pub(super) fn set_sdh_track(&mut self, main: bool, enabled: bool) {
+        if main {
+            self.sdh.main_sdh = Some(enabled);
+        } else {
+            self.sdh.other_sdh = Some(enabled);
+        }
+        let cues = if main {
+            Some(self.baseline.as_slice())
+        } else {
+            self.reference.as_ref().map(|r| r.1.as_slice())
+        };
+        if let Some(cues) = cues {
+            if let Err(e) = self.book.save_track_sdh(cues, enabled) {
+                self.book.warning =
+                    Some(format!("SDH override is available this session only. {e}"));
+            }
+        }
+        self.refresh_alignment();
+    }
+    pub(super) fn load_sdh_overrides(&mut self, main: bool) {
+        if main {
+            self.sdh.main_sdh = self.book.track_sdh(&self.baseline);
+        }
+        self.sdh.other_sdh = self
+            .reference
+            .as_ref()
+            .and_then(|r| self.book.track_sdh(&r.1));
+    }
+    pub(super) fn save_sdh_override(&mut self) {
+        if let Some(enabled) = self.sdh.main_sdh {
+            if let Err(e) = self.book.save_track_sdh(&self.baseline, enabled) {
+                self.book.warning = Some(e);
+            }
+        }
+    }
+    pub(super) fn sdh_dialogue_only(&self, main: bool) -> bool {
+        self.sdh.dialogue_sync && (self.sdh.open || (self.is_sdh(main) && !self.is_sdh(!main)))
+    }
+
     pub(super) fn sdh_kind(&self, main: bool, index: usize) -> Option<Kind> {
         self.sdh
             .track(main)

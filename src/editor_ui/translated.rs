@@ -18,6 +18,7 @@ const WEAK: &str =
 
 fn pair(i: usize, j: usize) -> Link {
     Link {
+        shared_reference: false,
         main: vec![i],
         other: vec![j],
         before: None,
@@ -367,6 +368,7 @@ mod tests {
         let (mut e, mut translated) = sample();
         // A saved match from an older project can still be many-to-one.
         e.edit_links(vec![Link {
+            shared_reference: false,
             main: vec![5, 6],
             other: vec![6],
             before: None,

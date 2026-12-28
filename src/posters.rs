@@ -292,11 +292,29 @@ fn catalog(client: &Client, query: &str, media: Media, library: bool) -> Option<
     catalog_rows(&data, media, library)
 }
 
-pub(crate) fn picture(url: Url, wide: bool) -> Option<egui::ColorImage> {
-    if !trusted(&url) {
+// Disk-backed cache shared by the search picker and Library. Keys are hashes
+// of validated artwork URLs and size class, so all episodes reuse the same art.
+// A generation prevents an in-flight download from repopulating a cleared cache.
+static ARTWORK_LOCK: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+fn cache_root() -> Option<std::path::PathBuf> {
+    if cfg!(test) {
         return None;
     }
-    let bytes = get(&client()?, url, 4 * 1024 * 1024)?;
+    Some(
+        crate::preferences::path()
+            .ok()?
+            .parent()?
+            .join("artwork-cache"),
+    )
+}
+fn cache_path(root: &std::path::Path, url: &Url, wide: bool) -> std::path::PathBuf {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(url.as_str().as_bytes());
+    hash.update([u8::from(wide)]);
+    root.join(format!("{:x}.png", hash.finalize()))
+}
+fn decode_picture(bytes: Vec<u8>, wide: bool) -> Option<image::RgbaImage> {
     let mut reader = image::ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
@@ -306,11 +324,90 @@ pub(crate) fn picture(url: Url, wide: bool) -> Option<egui::ColorImage> {
     limits.max_alloc = Some(64 * 1024 * 1024);
     reader.limits(limits);
     let (w, h) = if wide { (1024, 480) } else { (192, 288) };
-    let image = reader.decode().ok()?.thumbnail(w, h).into_rgba8();
-    Some(egui::ColorImage::from_rgba_unmultiplied(
+    let decoded = reader.decode().ok()?;
+    // Cached thumbnails are already size-bounded; never resample them.
+    Some(if decoded.width() <= w && decoded.height() <= h {
+        decoded.into_rgba8()
+    } else {
+        decoded.thumbnail(w, h).into_rgba8()
+    })
+}
+fn pixels(image: &image::RgbaImage) -> egui::ColorImage {
+    egui::ColorImage::from_rgba_unmultiplied(
         [image.width() as usize, image.height() as usize],
         image.as_raw(),
-    ))
+    )
+}
+fn cached(path: &std::path::Path, wide: bool) -> Option<image::RgbaImage> {
+    let f = std::fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    f.take(4 * 1024 * 1024 + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() > 4 * 1024 * 1024 {
+        return None;
+    }
+    decode_picture(bytes, wide)
+}
+pub(crate) fn artwork_bytes() -> u64 {
+    cache_root()
+        .and_then(|p| std::fs::read_dir(p).ok())
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|e| e.metadata().ok())
+        .filter(|m| m.is_file())
+        .map(|m| m.len())
+        .sum()
+}
+pub(crate) fn clear_artwork() -> Result<(), String> {
+    let mut generation = ARTWORK_LOCK
+        .lock()
+        .map_err(|_| "Artwork cache unavailable")?;
+    *generation = generation.wrapping_add(1);
+    if let Some(root) = cache_root() {
+        match std::fs::remove_dir_all(root) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Ok(())
+}
+pub(crate) fn picture_mode(url: Url, wide: bool, online: bool) -> Option<egui::ColorImage> {
+    if !trusted(&url) {
+        return None;
+    }
+    let path = cache_root().map(|root| cache_path(&root, &url, wide));
+    let generation = {
+        let guard = ARTWORK_LOCK.lock().ok()?;
+        if let Some(image) = path.as_ref().and_then(|path| cached(path, wide)) {
+            return Some(pixels(&image));
+        }
+        *guard
+    };
+    if !online {
+        return None;
+    }
+    let image = decode_picture(get(&client()?, url, 4 * 1024 * 1024)?, wide)?;
+    if let (Some(path), Ok(guard)) = (path, ARTWORK_LOCK.lock()) {
+        if *guard == generation && artwork_bytes() < 256 * 1024 * 1024 {
+            if let Some(parent) = path.parent() {
+                if std::fs::create_dir_all(parent).is_ok() {
+                    let tmp = path.with_extension("tmp");
+                    if image
+                        .save_with_format(&tmp, image::ImageFormat::Png)
+                        .is_ok()
+                    {
+                        let _ = std::fs::rename(&tmp, &path);
+                    }
+                    let _ = std::fs::remove_file(tmp);
+                }
+            }
+        }
+    }
+    Some(pixels(&image))
+}
+pub(crate) fn picture(url: Url, wide: bool) -> Option<egui::ColorImage> {
+    picture_mode(url, wide, true)
 }
 
 fn worker<T: Send + 'static>(
@@ -900,6 +997,27 @@ impl Picker {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn persistent_artwork_key_and_png_round_trip() {
+        let root =
+            std::env::temp_dir().join(format!("subloader-artwork-test-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let url = Url::parse("https://images.metahub.space/poster/small/tt1234567/img").unwrap();
+        let path = cache_path(&root, &url, false);
+        assert_ne!(path, cache_path(&root, &url, true));
+        assert_eq!(path, cache_path(&root, &url, false));
+        let image = image::RgbaImage::from_pixel(100, 150, image::Rgba([1, 2, 3, 255]));
+        image
+            .save_with_format(&path, image::ImageFormat::Png)
+            .unwrap();
+        let restored = cached(&path, false).unwrap();
+        assert_eq!(restored.dimensions(), image.dimensions());
+        assert!(restored.as_raw() == image.as_raw());
+        std::fs::write(&path, b"not an image").unwrap();
+        assert!(cached(&path, false).is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     use super::*;
     use serde_json::json;
 

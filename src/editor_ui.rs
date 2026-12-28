@@ -122,6 +122,7 @@ impl Editor {
         editor.list_open = true;
         editor.bind_links(true);
         editor.reindex();
+        editor.load_sdh_overrides(true);
         editor.select(cue.min(editor.cues.len() - 1));
         editor.session.play.position = editor.cues[editor.selected].start_ms;
         Ok(editor)
@@ -153,6 +154,7 @@ impl Editor {
     pub(crate) fn mark_saved(&mut self) {
         self.unsaved_translation = false;
         self.baseline.clone_from(&self.cues);
+        self.save_sdh_override();
         self.bind_links(false);
         self.changes = 0;
         self.structural_change = false;

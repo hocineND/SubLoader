@@ -900,6 +900,13 @@ impl Editor {
             if wait.should_close() {
                 self.session.pending = None;
             }
+        } else if self
+            .session
+            .proposal
+            .as_ref()
+            .is_some_and(|p| p.offline.is_some())
+        {
+            // Offline review is part of the editor layout.
         } else if let Some(p) = &mut self.session.proposal {
             let mut accept = false;
             let response = egui::Modal::new(egui::Id::new("preview-edits")).show(ui.ctx(), |ui| {
@@ -1002,6 +1009,340 @@ impl Editor {
                 self.session.proposal = None;
             }
         }
+    }
+}
+
+impl Editor {
+    pub(super) fn focus_review(&mut self, index: usize) {
+        let Some(row) = self
+            .session
+            .proposal
+            .as_ref()
+            .and_then(|p| p.offline.as_ref())
+            .and_then(|r| r.rows.get(index))
+        else {
+            return;
+        };
+        let (main, other) = (row.main.clone(), row.other.clone());
+        self.session.review_cursor = index;
+        if !main.is_empty() {
+            self.select(main.start);
+            self.cue_seek();
+        } else if !other.is_empty() {
+            self.grid.other_selected = Some(other.start);
+            self.session.play.position = self.reference.as_ref().unwrap().1[other.start].start_ms;
+            self.reveal = true;
+        }
+    }
+
+    pub(super) fn review_toolbar(&mut self, ui: &mut Ui, status: &mut String) {
+        let Some(p) = self.session.proposal.as_ref() else {
+            return;
+        };
+        let Some(review) = p.offline.as_ref() else {
+            return;
+        };
+        let cursor = self
+            .session
+            .review_cursor
+            .min(review.rows.len().saturating_sub(1));
+        use super::offline::Status;
+        let filter = self.session.review_filter;
+        let waiting = |r: &super::offline::ReviewRow| match filter {
+            1 => r.state == Status::Unmatched && !r.decided,
+            2 => true,
+            _ => r.state == Status::Review && !r.decided,
+        };
+        let count = review.rows.iter().filter(|r| waiting(r)).count();
+        let changes = review.rows.iter().any(|r| {
+            r.output(&self.cues) != &self.cues[r.main.clone()]
+                || r.classification.is_some()
+                || (r.decided && r.accept && !r.other.is_empty() && !r.after.is_empty())
+        });
+        let next = review
+            .rows
+            .iter()
+            .enumerate()
+            .skip(cursor + 1)
+            .find(|(_, r)| waiting(r))
+            .map(|(i, _)| i)
+            .or_else(|| {
+                review
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .find(|(_, r)| waiting(r))
+                    .map(|(i, _)| i)
+            });
+        let prev = review
+            .rows
+            .iter()
+            .enumerate()
+            .take(cursor)
+            .rev()
+            .find(|(_, r)| waiting(r))
+            .map(|(i, _)| i);
+        let mut focus = None;
+        let mut apply = false;
+        let mut discard = false;
+        ui.horizontal_wrapped(|ui| {
+            egui::ComboBox::from_id_salt("review-filter")
+                .selected_text(format!(
+                    "{} {count}",
+                    ["Review", "Unmatched", "All"][filter.min(2)]
+                ))
+                .width(106.)
+                .show_ui(ui, |ui| {
+                    for (i, label) in ["Review", "Unmatched", "All"].iter().enumerate() {
+                        ui.selectable_value(&mut self.session.review_filter, i, *label);
+                    }
+                });
+            if ui
+                .add_enabled(prev.is_some(), egui::Button::new("‹"))
+                .on_hover_text("Previous unresolved group")
+                .clicked()
+            {
+                focus = prev;
+            }
+            if ui
+                .add_enabled(next.is_some(), egui::Button::new("›"))
+                .on_hover_text("Next unresolved group")
+                .clicked()
+            {
+                focus = next;
+            }
+            apply = icons::primary(ui, Icon::CheckmarkCircle, "Apply Sync", changes, 0.).clicked();
+            discard = ui.button("Discard").clicked();
+        });
+        if let Some(i) = focus {
+            self.focus_review(i);
+        }
+        if discard {
+            self.session.proposal = None;
+        }
+        if apply {
+            *status = match self.apply_proposal() {
+                Ok(()) => "Changes applied · Undo to restore.".into(),
+                Err(e) => e,
+            };
+        }
+    }
+
+    pub(super) fn review_actions(&mut self, ui: &mut Ui, status: &mut String) {
+        let Some(p) = self.session.proposal.as_mut() else {
+            return;
+        };
+        let Some(review) = p.offline.as_mut() else {
+            return;
+        };
+        let cursor = self
+            .session
+            .review_cursor
+            .min(review.rows.len().saturating_sub(1));
+        let Some(row) = review.rows.get_mut(cursor) else {
+            return;
+        };
+        use super::{
+            offline::Status,
+            sdh::{Kind, ReviewClass},
+        };
+        let main = row.main.clone();
+        let other = row.other.clone();
+        let mut manual = false;
+        let mut confirm_group = false;
+        let mut manual_edit = 0;
+        let mut advance = false;
+        egui::ScrollArea::horizontal()
+            .id_salt("review-actions")
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(
+                            !row.after.is_empty() && row.state != Status::Manual,
+                            egui::Button::new(if main.len() > other.len() && !other.is_empty() {
+                                "Accept merge"
+                            } else if other.len() > main.len() && !main.is_empty() {
+                                "Accept split"
+                            } else {
+                                "Accept"
+                            }),
+                        )
+                        .clicked()
+                    {
+                        row.accept = true;
+                        row.decided = true;
+                        advance = true;
+                    }
+                    if ui
+                        .add_enabled(row.state != Status::Manual, egui::Button::new("Reject"))
+                        .clicked()
+                    {
+                        row.state = Status::Review;
+                        row.accept = false;
+                        row.decided = true;
+                        advance = true;
+                    }
+                    if ui.button("Skip").clicked() {
+                        advance = true;
+                    }
+                    if ui
+                        .add_enabled(
+                            !main.is_empty() && !other.is_empty(),
+                            egui::Button::new("Link group"),
+                        )
+                        .on_hover_text("Discard preview and confirm this group as a manual anchor")
+                        .clicked()
+                    {
+                        confirm_group = true;
+                    }
+                    if ui
+                        .button("Match manually")
+                        .on_hover_text(
+                            "Discard this preview, keep the selected cue and enter manual matching",
+                        )
+                        .clicked()
+                    {
+                        manual = true;
+                    }
+                    if !main.is_empty() && row.state != Status::Manual {
+                        ui.menu_button("Split / Merge",|ui| {
+                            if ui.button("Split editable at estimated midpoint").on_hover_text("Discard preview and split the editable cue; check the estimated internal time").clicked() {manual_edit=1;ui.close();}
+                            if ui.button("Merge editable with next").on_hover_text("Discard preview and merge the selected editable cue with the next").clicked() {manual_edit=2;ui.close();}
+                        });
+                        ui.menu_button(
+                            row.classification.map_or("Classify", |c| c.label()),
+                            |ui| {
+                                for kind in [
+                                    ReviewClass::Dialogue,
+                                    ReviewClass::Sound,
+                                    ReviewClass::Music,
+                                    ReviewClass::Lyrics,
+                                    ReviewClass::Speaker,
+                                    ReviewClass::ScreenText,
+                                    ReviewClass::OtherSdh,
+                                ] {
+                                    if ui
+                                        .selectable_label(
+                                            row.classification == Some(kind),
+                                            kind.label(),
+                                        )
+                                        .clicked()
+                                    {
+                                        row.classification = Some(kind);
+                                        if kind.kind() != Kind::Dialogue {
+                                            row.state = Status::Review;
+                                            row.accept = false;
+                                            row.decided = true;
+                                            advance = true;
+                                        }
+                                    }
+                                }
+                            },
+                        );
+                    }
+                });
+            });
+        if manual_edit != 0 {
+            self.session.proposal = None;
+            self.select(main.start);
+            self.cue_seek();
+            *status = match if manual_edit == 1 {
+                self.split(None)
+            } else {
+                self.join()
+            } {
+                Ok(()) => {
+                    "Manual edit applied · Undo to restore; run Smart Sync to review the new group."
+                        .into()
+                }
+                Err(e) => e,
+            };
+        } else if confirm_group {
+            self.session.proposal = None;
+            *status = match self.link(main.collect(), other.collect()) {
+                Ok(()) => {
+                    "Manual group linked · run Smart Sync again to review neighboring matches."
+                        .into()
+                }
+                Err(e) => e,
+            };
+        } else if manual {
+            self.session.proposal = None;
+            self.grid.reset_gesture();
+            self.grid.matching = true;
+            *status =
+                "Manual Match · select or drag the two cues, then run Smart Sync again.".into();
+        } else if advance {
+            if let Some(i) = review
+                .rows
+                .iter()
+                .enumerate()
+                .skip(cursor + 1)
+                .find(|(_, r)| r.state == Status::Review && !r.decided)
+                .map(|(i, _)| i)
+            {
+                self.focus_review(i);
+            }
+        }
+    }
+    pub(super) fn review_panel(&mut self, ui: &mut Ui) {
+        let Some(p) = self.session.proposal.as_ref() else {
+            return;
+        };
+        let Some(review) = p.offline.as_ref() else {
+            return;
+        };
+        let cursor = self
+            .session
+            .review_cursor
+            .min(review.rows.len().saturating_sub(1));
+        let Some(row) = review.rows.get(cursor) else {
+            return;
+        };
+        egui::ScrollArea::vertical()
+            .id_salt("context-review")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.heading("Review Smart Sync");
+                ui.weak(format!("Group {} / {}", cursor + 1, review.rows.len()));
+                if let Some(reason) = row.concern {
+                    ui.colored_label(ui.visuals().warn_fg_color, format!("{reason:?}"));
+                }
+                if row.decided {
+                    ui.weak(if row.accept {
+                        "Accepted"
+                    } else {
+                        "Keep fitted baseline"
+                    });
+                }
+                if let Some(class) = row.classification {
+                    ui.label(class.label());
+                }
+                ui.label(&p.summary);
+                for (name, cues) in [
+                    ("Editable", &self.cues[row.main.clone()]),
+                    (
+                        "Reference",
+                        &self.reference.as_ref().unwrap().1[row.other.clone()],
+                    ),
+                    ("Proposed", row.output(&self.cues)),
+                ] {
+                    ui.separator();
+                    ui.strong(name);
+                    if cues.is_empty() {
+                        ui.weak("—");
+                    }
+                    for c in cues.iter().take(6) {
+                        ui.weak(format!(
+                            "{} – {}",
+                            format_time(c.start_ms),
+                            format_time(c.end_ms)
+                        ));
+                        crate::subtitle_display::show(ui, &c.text, false);
+                    }
+                }
+            });
     }
 }
 

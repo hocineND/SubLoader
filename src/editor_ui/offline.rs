@@ -5,7 +5,12 @@ mod reflow;
 #[cfg(test)]
 mod tests;
 
-use super::{links::Link, sdh::Kind, session::Proposal, Cue, Editor};
+use super::{
+    links::Link,
+    sdh::{Kind, ReviewClass},
+    session::Proposal,
+    Cue, Editor,
+};
 use std::ops::Range;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -30,8 +35,12 @@ pub(super) struct ReviewRow {
     pub main: Range<usize>,
     pub other: Range<usize>,
     pub after: Vec<Cue>,
+    // Consistent fitted clock, independent of optional text resegmentation.
+    pub baseline: Vec<Cue>,
     pub state: Status,
     pub accept: bool,
+    pub decided: bool,
+    pub classification: Option<ReviewClass>,
     pub concern: Option<Concern>,
 }
 
@@ -98,11 +107,37 @@ fn exact(a: &[Cue], b: &[Cue], manual: bool) -> Option<Vec<Cue>> {
     (rows.len() == b.len() && same_words(a, &rows)).then_some(rows)
 }
 
+fn shared_time(a: &[Cue], reference: &Cue) -> Option<Vec<Cue>> {
+    let (lo, hi) = extent(a);
+    let span = hi.checked_sub(lo)?;
+    let target = reference.end_ms.checked_sub(reference.start_ms)?;
+    if span == 0 || target == 0 {
+        return None;
+    }
+    let map = |t: u64| {
+        reference.start_ms
+            + ((t.saturating_sub(lo) as u128 * target as u128 + span as u128 / 2) / span as u128)
+                as u64
+    };
+    let rows = a
+        .iter()
+        .map(|c| Cue {
+            start_ms: map(c.start_ms),
+            end_ms: map(c.end_ms),
+            text: c.text.clone(),
+        })
+        .collect::<Vec<_>>();
+    (rows.iter().all(|c| c.start_ms < c.end_ms)
+        && rows.windows(2).all(|p| p[0].start_ms <= p[1].start_ms))
+    .then_some(rows)
+}
+
 // Splitting duplicates the original annotation. A merge of different speakers
 // would erase information, so leave those groups for manual editing.
 pub(super) struct Metadata {
     kinds: Vec<u8>,
     speakers: Vec<Option<usize>>,
+    fragments: Vec<bool>,
 }
 
 impl Metadata {
@@ -114,7 +149,7 @@ impl Metadata {
 
 impl Editor {
     pub(super) fn metadata(&self, main: bool, range: Range<usize>) -> Metadata {
-        let dialogue_only = self.sdh.open && self.sdh.dialogue_sync;
+        let dialogue_only = self.sdh_dialogue_only(main);
         Metadata {
             kinds: range
                 .clone()
@@ -125,6 +160,10 @@ impl Editor {
                     Some(Kind::Music) => 2,
                     Some(Kind::Dialogue) => 0,
                 })
+                .collect(),
+            fragments: range
+                .clone()
+                .map(|i| !main && self.session.reference_fragments.contains_key(&i))
                 .collect(),
             speakers: range.map(|i| self.speaker_id(main, i)).collect(),
         }
@@ -143,7 +182,16 @@ impl Editor {
         let allowed = main.len() == other.len()
             || self.metadata(true, main.clone()).can_join(0..a.len())
                 && self.metadata(false, other.clone()).can_join(0..b.len());
-        let Some(rows) = allowed.then(|| exact(a, b, true)).flatten() else {
+        let logical_split = other.len() == 1
+            && main.len() > 1
+            && (group.shared_reference
+                || self.session.reference_fragments.contains_key(&other.start));
+        let proposed = if logical_split {
+            shared_time(a, &b[0])
+        } else {
+            allowed.then(|| exact(a, b, true)).flatten()
+        };
+        let Some(rows) = proposed else {
             // The link is still useful as a manual anchor, but do not guess
             // how to split a word, strip styles or combine a sound with speech.
             if self.links != links {
@@ -181,6 +229,7 @@ impl Editor {
         let mut origins = Vec::new();
         let mut links = self.links.clone();
         let mut cursor = 0;
+        let mut confirmed = Vec::new();
         let mut focus = 0;
         for row in &review.rows {
             if row.main.is_empty() {
@@ -201,6 +250,13 @@ impl Editor {
                 link.main = (first..first + chosen.len()).collect();
                 link.before = None;
                 cursor += 1;
+            } else if row.decided && row.accept && !row.after.is_empty() && !row.other.is_empty() {
+                confirmed.push(Link {
+                    main: (first..first + chosen.len()).collect(),
+                    other: row.other.clone().collect(),
+                    before: None,
+                    shared_reference: false,
+                });
             }
             origins.extend(
                 (0..chosen.len()).map(|j| row.main.start + j * row.main.len() / chosen.len()),
@@ -219,14 +275,35 @@ impl Editor {
                 i + 1
             ));
         }
-        self.commit_matches(0..self.cues.len(), output, &origins, links, focus)
+        links.extend(confirmed);
+        links.sort_by_key(|l| l.main[0]);
+        let classifications: Vec<_> = review
+            .rows
+            .iter()
+            .filter_map(|row| row.classification.map(|kind| (row.main.clone(), kind)))
+            .collect();
+        if classifications.is_empty() {
+            self.commit_matches(0..self.cues.len(), output, &origins, links, focus)
+        } else {
+            let mut annotations = self.sdh.retained(&origins, &output);
+            for (i, old) in origins.into_iter().enumerate() {
+                if let Some((_, class)) = classifications.iter().find(|(r, _)| r.contains(&old)) {
+                    annotations[i].classify(*class);
+                }
+            }
+            self.commit_transfer(output, annotations, links, focus)
+        }
     }
 }
 
 impl ReviewRow {
     pub(super) fn output<'a>(&'a self, original: &'a [Cue]) -> &'a [Cue] {
         if self.state == Status::Review && !self.accept || self.after.is_empty() {
-            &original[self.main.clone()]
+            if self.baseline.is_empty() {
+                &original[self.main.clone()]
+            } else {
+                &self.baseline
+            }
         } else {
             &self.after
         }
@@ -287,7 +364,12 @@ fn guard_boundaries(rows: &mut [ReviewRow], a: &[Cue], b: &[Cue]) {
             for i in [left, right] {
                 let row = &mut rows[i];
                 if matches!(row.state, Status::High | Status::Unmatched)
-                    && row.output(a) != &a[row.main.clone()]
+                    && row.output(a)
+                        != if row.baseline.is_empty() {
+                            &a[row.main.clone()]
+                        } else {
+                            &row.baseline
+                        }
                 {
                     row.state = Status::Review;
                     row.accept = false;
@@ -372,13 +454,8 @@ impl Builder<'_> {
             let (i, j) = (self.i, self.j);
             let mut after = Vec::new();
             if j == other || (i < end && self.projected[i].start_ms <= self.b[j].start_ms) {
-                // A few frames of fitting jitter are not evidence for moving a
-                // stand-alone title, music cue or unpaired line.
-                let old = &self.a[i];
-                let projected = &self.projected[i];
-                let jitter = old.start_ms.abs_diff(projected.start_ms) < 120
-                    && old.end_ms.abs_diff(projected.end_ms) < 120;
-                after.push(if jitter { old } else { projected }.clone());
+                // Do not mix the input and fitted clocks, even for an unmatched cue.
+                after.push(self.projected[i].clone());
                 self.i += 1;
             } else {
                 self.j += 1;
@@ -386,20 +463,36 @@ impl Builder<'_> {
             self.rows.push(ReviewRow {
                 main: i..self.i,
                 other: j..self.j,
+                baseline: after.clone(),
                 after,
                 state: Status::Unmatched,
                 accept: true,
+                decided: (i < self.i && self.left.kinds[i] != 0)
+                    || (j < self.j && self.right.kinds[j] != 0),
+                classification: None,
                 concern: None,
             });
         }
     }
 
-    fn pair(&mut self, main: Range<usize>, other: Range<usize>, mut state: Status) {
+    fn pair(
+        &mut self,
+        main: Range<usize>,
+        other: Range<usize>,
+        mut state: Status,
+        shared_reference: bool,
+    ) {
         self.unpaired(main.start, other.start);
         let a = &self.a[main.clone()];
         let b = &self.b[other.clone()];
         let mut after = None;
-        if (a.len() == b.len() && (a.len() == 1 || state == Status::Manual))
+        let logical_split = state == Status::Manual
+            && a.len() > 1
+            && b.len() == 1
+            && (shared_reference || self.right.fragments[other.start]);
+        if logical_split {
+            after = shared_time(a, &b[0]);
+        } else if (a.len() == b.len() && (a.len() == 1 || state == Status::Manual))
             || self.left.can_join(main.clone()) && self.right.can_join(other.clone())
         {
             after = exact(a, b, state == Status::Manual);
@@ -432,11 +525,14 @@ impl Builder<'_> {
         self.i = main.end;
         self.j = other.end;
         self.rows.push(ReviewRow {
+            baseline: self.projected[main.clone()].to_vec(),
             main,
             other,
             after: after.unwrap_or_default(),
             state,
             accept: state != Status::Review,
+            decided: false,
+            classification: None,
             concern,
         });
     }
@@ -459,6 +555,7 @@ impl Builder<'_> {
                     i + pair.a.start..i + pair.a.end,
                     j + pair.b.start..j + pair.b.end,
                     state,
+                    false,
                 );
             }
         }
@@ -491,7 +588,7 @@ pub(super) fn match_rows(
         let main = coverage(&link.main);
         let other = coverage(&link.other);
         builder.gap(main.start, other.start);
-        builder.pair(main, other, Status::Manual);
+        builder.pair(main, other, Status::Manual, link.shared_reference);
     }
     builder.gap(a.len(), b.len());
     let mut rows = builder.rows;

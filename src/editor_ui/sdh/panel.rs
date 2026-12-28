@@ -233,6 +233,20 @@ impl Editor {
     }
 
     fn sdh_detect(&mut self, ui: &mut Ui, main: bool, i: usize, status: &mut String) {
+        let mut enabled = self.is_sdh(main);
+        if ui
+            .checkbox(
+                &mut enabled,
+                if main {
+                    "Editable SDH / CC"
+                } else {
+                    "Reference SDH / CC"
+                },
+            )
+            .changed()
+        {
+            self.set_sdh_track(main, enabled);
+        }
         let track = self.sdh.track(main);
         let a = track[i];
         let descriptions = track.iter().filter(|a| a.kind() == Kind::Sound).count();
@@ -283,9 +297,11 @@ impl Editor {
             let b = self.sdh.entry_mut(main, i);
             if next == Some(i) {
                 b.correction = None;
+                b.review_class = None;
                 b.assignment = None;
             } else {
                 b.correction = correction;
+                b.review_class = None;
             }
             self.refresh_alignment();
             self.reveal = true;

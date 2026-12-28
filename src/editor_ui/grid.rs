@@ -343,7 +343,28 @@ impl Editor {
         // Commit the draft first. A group match may replace several cues.
         self.grid.edit = None;
         match action {
-            Action::Link(a, b) => {
+            Action::Link(mut a, b) => {
+                if a.len() == 1 && b.len() == 1 {
+                    if let Some(split) = self.session.reference_fragments.get_mut(&b[0]) {
+                        split.targets[split.selected] = Some(a[0]);
+                        match split.targets {
+                            [Some(first), Some(second)] if first.checked_add(1) == Some(second) => {
+                                a = vec![first, second]
+                            }
+                            [Some(_), Some(_)] => {
+                                split.targets = [None, None];
+                                return Err(
+                                    "Choose consecutive editable cues in fragment order.".into()
+                                );
+                            }
+                            _ => {
+                                split.selected = 1 - split.selected;
+                                *self.book.warning.get_or_insert_with(String::new)="Fragment selected · match the other fragment to the next editable cue.".into();
+                                return Ok(());
+                            }
+                        }
+                    }
+                }
                 self.link(a, b)?;
                 self.grid.flash = Some((
                     Cell {
@@ -615,6 +636,15 @@ impl Editor {
         if !self.grid.matching {
             self.grid.tapped = None;
         }
+        if enabled && (press || release) {
+            if let Some(block) = target.filter(|b| !b.cell.main) {
+                if let Some(split) = self.session.reference_fragments.get_mut(&block.cell.index) {
+                    if let Some(pos) = pointer {
+                        split.selected = usize::from(pos.y >= block.body.center().y);
+                    }
+                }
+            }
+        }
         if press {
             self.grid.drag = None;
             if let Some(cell) = hover {
@@ -694,6 +724,9 @@ impl Editor {
         let inset = if self.grid.matching { 22. } else { 14. };
         let mut ports = Vec::new();
         let mut edit = None;
+        let mut review_focus = None;
+        let mut review_ports = Vec::new();
+        let mut split_action = None;
         for &b in cells {
             let c = b.cell;
             let (main, i) = (c.main, c.index);
@@ -702,6 +735,24 @@ impl Editor {
             } else {
                 &self.reference.as_ref().unwrap().1[i]
             };
+            let review_index = self
+                .session
+                .proposal
+                .as_ref()
+                .and_then(|p| p.offline.as_ref())
+                .and_then(|r| {
+                    r.rows.iter().position(|row| {
+                        matches!(
+                            row.state,
+                            super::offline::Status::Review | super::offline::Status::Unmatched
+                        ) && !row.decided
+                            && if main {
+                                row.main.contains(&i)
+                            } else {
+                                row.other.contains(&i)
+                            }
+                    })
+                });
             let marker = self.sdh_marker(main, i);
             let active = (cue.start_ms..cue.end_ms).contains(&self.session.play.position);
             let link = manual(c);
@@ -775,6 +826,22 @@ impl Editor {
                     2.,
                     accent,
                 );
+            }
+            if let Some(index) = review_index {
+                ui.painter()
+                    .rect_stroke(line, 4., Stroke::new(1.7, warning), StrokeKind::Inside);
+                ui.painter().text(
+                    b.port(inset),
+                    Align2::CENTER_CENTER,
+                    "!",
+                    FontId::proportional(15.),
+                    warning,
+                );
+                if self.session.review_cursor == index {
+                    review_ports.push((main, b.port(inset)));
+                    ui.painter()
+                        .circle_stroke(b.port(inset), 9., Stroke::new(1., warning));
+                }
             }
             if linked || auto.is_some() || (hot && suggested.is_some()) {
                 ports.push((
@@ -867,7 +934,34 @@ impl Editor {
             } else {
                 &cue.text
             };
-            caption(ui, rect, text, ink);
+            if !main {
+                if let Some(split) = self.session.reference_fragments.get(&i) {
+                    let parts = split.parts(text);
+                    for (n, part) in parts.iter().enumerate() {
+                        let mut fragment = rect;
+                        if n == 0 {
+                            fragment.max.y = rect.center().y;
+                        } else {
+                            fragment.min.y = rect.center().y;
+                        }
+                        if self.grid.matching && split.selected == n {
+                            ui.painter()
+                                .rect_filled(fragment, 2., green.gamma_multiply(0.13));
+                        }
+                        caption(ui, fragment, part, ink);
+                        if split.targets[n].is_some() {
+                            ui.painter()
+                                .circle_filled(fragment.left_center(), 3., green);
+                        }
+                    }
+                    ui.painter()
+                        .hline(rect.x_range(), rect.center().y, Stroke::new(1., green));
+                } else {
+                    caption(ui, rect, text, ink);
+                }
+            } else {
+                caption(ui, rect, text, ink);
+            }
             let response = ui.interact(b.body, ui.id().with(("cue", c)), Sense::click_and_drag());
             response.widget_info(|| {
                 egui::WidgetInfo::selected(
@@ -887,6 +981,9 @@ impl Editor {
                 });
             }
             icons::focus(ui, &response);
+            if response.clicked() && review_index.is_some() {
+                review_focus = review_index;
+            }
             if enabled && !ctrl && action.is_none() && response.clicked() {
                 if self.grid.matching {
                     match self.grid.tapped.take() {
@@ -898,9 +995,24 @@ impl Editor {
                     action = Some(Action::Open(c, Field::Text));
                 }
             }
-            if link.is_some() {
+            if link.is_some() || !main {
                 response.context_menu(|ui| {
-                    if ui.button("Unlink match").clicked() {
+                    if !main && enabled {
+                        let split = self.session.reference_fragments.contains_key(&i);
+                        if ui
+                            .button(if split {
+                                "Undo text-only split"
+                            } else {
+                                "Split reference text only"
+                            })
+                            .on_hover_text("Keep both timestamps and the original reference cue")
+                            .clicked()
+                        {
+                            split_action = Some((i, split));
+                            ui.close();
+                        }
+                    }
+                    if link.is_some() && ui.button("Unlink match").clicked() {
                         action = Some(Action::Unlink(c));
                         ui.close();
                     }
@@ -951,6 +1063,30 @@ impl Editor {
                         "Drag to copy both times. Ctrl-click consecutive cues to split or merge.",
                     );
                 });
+        }
+        for &(main, from) in &review_ports {
+            if main {
+                for &(_, to) in review_ports.iter().filter(|p| !p.0) {
+                    arrow(ui, from, to, warning);
+                }
+            }
+        }
+        if let Some((i, remove)) = split_action {
+            if remove {
+                self.session.reference_fragments.remove(&i);
+            } else {
+                let text = &self.reference.as_ref().unwrap().1[i].text;
+                match super::session::ReferenceSplit::new(text) {
+                    Ok(split) => {
+                        self.session.reference_fragments.insert(i, split);
+                        self.grid.matching = true;
+                    }
+                    Err(e) => self.book.warning = Some(e),
+                }
+            }
+        }
+        if let Some(index) = review_focus {
+            self.focus_review(index);
         }
         if let Some((block, e)) = edit {
             let commit = self.inline(ui, block, e);

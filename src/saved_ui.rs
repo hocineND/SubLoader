@@ -196,6 +196,11 @@ impl Saved {
         });
     }
 
+    pub(crate) fn reset_artwork(&mut self) {
+        self.artwork = Artwork::default();
+        self.active = false;
+    }
+
     fn poll(&mut self, app: &App, ctx: &egui::Context) {
         use crate::search_ui::Provider;
         let enabled = app.prefs.online
@@ -284,8 +289,8 @@ impl Saved {
         );
         app.tools.open_recent_pair(&app.recent)?;
         app.tools.set_library_origin(context(title, first));
-        self.editing=Some(origin(title,first,Some(second)));
-        self.views.open(title,first);
+        self.editing = Some(origin(title, first, Some(second)));
+        self.views.open(title, first);
         app.page = 3;
         Ok(())
     }
@@ -572,22 +577,32 @@ pub(crate) fn show_tools(app: &mut App, ui: &mut egui::Ui) {
     remember_editor(app);
     app.tools.show(ui, &mut app.recent);
     remember_editor(app);
-    if !app.tools.library_edit() { app.saved.editing=None; }
-    if let Some(target)=app.tools.take_destination(){
+    if !app.tools.library_edit() {
+        app.saved.editing = None;
+    }
+    if let Some(target) = app.tools.take_destination() {
         use crate::editor_ui::Destination;
         match target {
-            Destination::Search => {app.page=0;app.focus_search=true;}
+            Destination::Search => {
+                app.page = 0;
+                app.focus_search = true;
+            }
             Destination::Translate => translate(app),
             Destination::Review => {
-                if let (Some(a),Some(b))=app.tools.editor_tracks() {
-                    if app.comparison.dual_paths()!=(Some(a),Some(b)) {
-                        let mut recent=crate::recent_tracks::RecentTracks::default();
-                        let track=|p:&PathBuf|(app.recent.language(p).unwrap_or_default().to_owned(),p.clone());
-                        recent.select_pair(0,track(a),track(b));
+                if let (Some(a), Some(b)) = app.tools.editor_tracks() {
+                    if app.comparison.dual_paths() != (Some(a), Some(b)) {
+                        let mut recent = crate::recent_tracks::RecentTracks::default();
+                        let track = |p: &PathBuf| {
+                            (
+                                app.recent.language(p).unwrap_or_default().to_owned(),
+                                p.clone(),
+                            )
+                        };
+                        recent.select_pair(0, track(a), track(b));
                         app.comparison.load_downloads(&recent);
                     }
                 }
-                app.review_open=true;
+                app.review_open = true;
             }
             _ => {}
         }
@@ -595,23 +610,41 @@ pub(crate) fn show_tools(app: &mut App, ui: &mut egui::Ui) {
     }
     if app.translate_open {
         app.tools.suspend_editor(ui.ctx());
-        if app.translation.dialog(ui,&mut app.tools){app.translate_open=false;}
+        if app.translation.dialog(ui, &mut app.tools) {
+            app.translate_open = false;
+        }
     } else if app.review_open {
         app.tools.suspend_editor(ui.ctx());
-        let mut done=false;
-        let modal=egui::Modal::new("editor-comparison".into()).show(ui.ctx(),|ui|{
-            let size=ui.ctx().content_rect().size()-egui::vec2(56.,66.);
-            ui.set_width(size.x.clamp(250.,1180.));
-            ui.set_height(size.y.clamp(215.,850.));
-            if ui.button("Back to Editor").clicked(){ui.close();}
-            if review_header(app,ui){done=true;return;}
-            app.comparison.show(ui,&mut app.recent);
-            if let Some((path,german))=app.comparison.gap_translation.take(){
-                if app.translation.load_download(path,if german{"DE"}else{"EN"}){app.translate_open=true;done=true;}
-                else{app.download_feedback=Feedback::Error("Gap file saved. Finish your current translation before opening it.".into());}
+        let mut done = false;
+        let modal = egui::Modal::new("editor-comparison".into()).show(ui.ctx(), |ui| {
+            let size = ui.ctx().content_rect().size() - egui::vec2(56., 66.);
+            ui.set_width(size.x.clamp(250., 1180.));
+            ui.set_height(size.y.clamp(215., 850.));
+            if ui.button("Back to Editor").clicked() {
+                ui.close();
+            }
+            if review_header(app, ui) {
+                done = true;
+                return;
+            }
+            app.comparison.show(ui, &mut app.recent);
+            if let Some((path, german)) = app.comparison.gap_translation.take() {
+                if app
+                    .translation
+                    .load_download(path, if german { "DE" } else { "EN" })
+                {
+                    app.translate_open = true;
+                    done = true;
+                } else {
+                    app.download_feedback = Feedback::Error(
+                        "Gap file saved. Finish your current translation before opening it.".into(),
+                    );
+                }
             }
         });
-        if done || modal.should_close() && app.comparison.can_load_downloads() {app.review_open=false;}
+        if done || modal.should_close() && app.comparison.can_load_downloads() {
+            app.review_open = false;
+        }
     }
     if app.tools.take_editor_back() {
         app.saved.editing = None;
@@ -651,21 +684,28 @@ pub(crate) fn search_back(app: &mut App, ui: &mut egui::Ui) -> bool {
     false
 }
 
-pub(crate) fn translate(app:&mut App) {
-    app.page=3;
+pub(crate) fn translate(app: &mut App) {
+    app.page = 3;
     if !app.translation.active() && !app.translation.has_preview() {
-        if let Some((code,cues,path))=app.tools.translation_snapshot() {
-            app.translation.load_editor(code,cues,path);
-            if let Some(code)=app.tools.reference_code(){app.translation.prefer_target(code);}
-        } else if app.tools.editor_active(){return;}
-        else {app.translation.clear_source();}
+        if let Some((code, cues, path)) = app.tools.translation_snapshot() {
+            app.translation.load_editor(code, cues, path);
+            if let Some(code) = app.tools.reference_code() {
+                app.translation.prefer_target(code);
+            }
+        } else if app.tools.editor_active() {
+            return;
+        } else {
+            app.translation.clear_source();
+        }
     }
-    app.translate_open=true;
+    app.translate_open = true;
 }
 
 fn review_header(app: &mut App, ui: &mut egui::Ui) -> bool {
     let pair = app.comparison.pair_editor_paths();
-    if pair.is_none(){return false;}
+    if pair.is_none() {
+        return false;
+    }
     let mut edit = false;
     ui.horizontal_wrapped(|ui| {
         if let Some((source, reference)) = pair {
@@ -735,10 +775,14 @@ fn review_header(app: &mut App, ui: &mut egui::Ui) -> bool {
         .as_ref()
         .filter(|(p, _)| p == source)
         .map_or(0, |(_, n)| *n);
-    match app
-        .tools
-        .open_pair_editor(&app.comparison, name, languages, release, cue, saved.is_some())
-    {
+    match app.tools.open_pair_editor(
+        &app.comparison,
+        name,
+        languages,
+        release,
+        cue,
+        saved.is_some(),
+    ) {
         Ok(()) => {
             app.saved.editing = saved.map(|(title, track)| {
                 let companion = title.files.iter().find(|f| {

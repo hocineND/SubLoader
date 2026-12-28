@@ -78,6 +78,21 @@ impl Editor {
             if !small {
                 ui.separator();
             }
+            if w >= 770. {
+                ui.menu_button("SDH", |ui| {
+                    for (main, label) in
+                        [(true, "Editable SDH / CC"), (false, "Reference SDH / CC")]
+                    {
+                        let mut enabled = self.is_sdh(main);
+                        if ui
+                            .add_enabled(main || ready, egui::Checkbox::new(&mut enabled, label))
+                            .changed()
+                        {
+                            self.set_sdh_track(main, enabled);
+                        }
+                    }
+                });
+            }
             self.match_control(ui, status, w, ready);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let sync = if small {

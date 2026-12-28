@@ -107,6 +107,8 @@ pub(super) struct Timeline {
     audible: f32,
     pub(super) compact: bool,
     pub(super) transport_only: bool,
+    pub(super) review_main: Vec<bool>,
+    pub(super) review_other: Vec<bool>,
     main: Lanes,
     other: Lanes,
 }
@@ -817,6 +819,22 @@ impl Timeline {
                     pos2((y - gap).max(x + 1.), lane.bottom()),
                 );
                 draw_block(ui, &p, lane, rect, &c.text, locked, on);
+                if (if locked {
+                    &self.review_other
+                } else {
+                    &self.review_main
+                })
+                .get(i)
+                .copied()
+                .unwrap_or(false)
+                {
+                    p.rect_stroke(
+                        rect.intersect(lane),
+                        5,
+                        Stroke::new(1.7, ui.visuals().warn_fg_color),
+                        StrokeKind::Inside,
+                    );
+                }
             }
         }
         let x = to_x(pb.position);
@@ -1480,6 +1498,7 @@ mod tests {
         let cues = [cue(500, 1400), cue(1500, 2100), cue(2800, 4800)];
         let reference = [cue(500, 1200), cue(3100, 3700), cue(3800, 4200)];
         let links = [Link {
+            shared_reference: false,
             main: vec![0, 1],
             other: vec![1, 2],
             before: None,

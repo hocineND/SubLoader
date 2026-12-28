@@ -26,6 +26,7 @@ struct Line {
     words: usize,
     question: bool,
     keys: Vec<Token>,
+    normalized: Vec<String>,
 }
 
 impl Line {
@@ -63,12 +64,14 @@ impl Line {
             spoken |= ch.is_alphanumeric();
             text.push(ch);
         }
+        let mut normalized = Vec::new();
         for word in text
             .split(|c: char| !c.is_alphanumeric())
             .filter(|w| !w.is_empty())
             .take(100)
         {
             words += 1;
+            normalized.push(lexical::normalize(word));
             if keys.len() == 12 {
                 continue;
             }
@@ -94,6 +97,7 @@ impl Line {
             words,
             question,
             keys,
+            normalized,
         }
     }
 }
@@ -162,6 +166,14 @@ fn score(a: &[Line], b: &[Line]) -> Option<(f64, bool)> {
             return None;
         }
     }
+    let left_words: Vec<_> = a.iter().flat_map(|l| &l.normalized).collect();
+    let right_words: Vec<_> = b.iter().flat_map(|l| &l.normalized).collect();
+    let exact_words = left_words.len() >= 2 && left_words == right_words;
+    let shared_words = left_words
+        .iter()
+        .filter(|x| right_words.contains(x))
+        .count();
+    let fuzzy = shared_words as f64 / left_words.len().max(right_words.len()).max(1) as f64;
     let hits = keys(a).filter(|x| keys(b).any(|y| *x == y)).take(2).count();
     let number = |x: &Token| matches!(x, Token::Number(_));
     let conflict = keys(a).any(number)
@@ -204,7 +216,9 @@ fn score(a: &[Line], b: &[Line]) -> Option<(f64, bool)> {
             return None;
         }
     }
-    let reliable = if grouped {
+    let reliable = if exact_words && coverage >= 0.60 {
+        true
+    } else if grouped {
         let boundary = close
             || (coverage >= 0.78 && start.min(end) <= 210 && start.max(end) <= 1000)
             || (a.len() == 2
@@ -230,6 +244,11 @@ fn score(a: &[Line], b: &[Line]) -> Option<(f64, bool)> {
     // Quality rewards narrower timing residuals, lexical agreement and
     // plausible phrase lengths. A 2:3 block competes against two 1:1 edges.
     let mut quality = coverage * 2.0 + ratio * 0.25 + hits as f64 * 0.32;
+    if exact_words {
+        quality += 1.1;
+    } else if left_words.len().min(right_words.len()) >= 3 && fuzzy >= 0.6 {
+        quality += fuzzy * 0.7;
+    }
     if close {
         quality += 0.35;
     }

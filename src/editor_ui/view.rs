@@ -139,6 +139,11 @@ impl Editor {
         }
         let ctx = ui.ctx().clone();
         let busy = self.busy();
+        let reviewing = self
+            .session
+            .proposal
+            .as_ref()
+            .is_some_and(|p| p.offline.is_some());
         if busy {
             self.pause();
         }
@@ -157,11 +162,40 @@ impl Editor {
         }
         let full = self.session.fullscreen;
         self.session.timeline.compact = r.height() < 730.;
+        self.session.timeline.review_main.clear();
+        self.session.timeline.review_other.clear();
+        if let Some(review) = self
+            .session
+            .proposal
+            .as_ref()
+            .and_then(|p| p.offline.as_ref())
+        {
+            self.session
+                .timeline
+                .review_main
+                .resize(self.cues.len(), false);
+            self.session
+                .timeline
+                .review_other
+                .resize(self.reference.as_ref().map_or(0, |r| r.1.len()), false);
+            for row in &review.rows {
+                if !row.decided
+                    && matches!(
+                        row.state,
+                        super::offline::Status::Review | super::offline::Status::Unmatched
+                    )
+                {
+                    self.session.timeline.review_main[row.main.clone()].fill(true);
+                    self.session.timeline.review_other[row.other.clone()].fill(true);
+                }
+            }
+        }
         // Reserve the inspector before laying out the ruler. Keep the
         // transport and previous/next cue controls at the minimum window size.
-        self.session.timeline.transport_only = (self.sdh.open || self.session.validating)
-            && !full
-            && r.height() < if r.width() < 785. { 650. } else { 550. };
+        self.session.timeline.transport_only =
+            (self.sdh.open || self.session.validating || reviewing)
+                && !full
+                && r.height() < if r.width() < 785. { 650. } else { 550. };
         let t = self.session.timeline.height(
             self.session.dual_open && self.reference.is_some(),
             r.width(),
@@ -224,7 +258,11 @@ impl Editor {
                 );
                 card(ui, bar);
                 pane(ui, "dual-tools", bar.shrink2(vec2(5., 2.)), |ui| {
-                    self.dual_bar(ui, status, &mut action)
+                    if reviewing {
+                        self.review_toolbar(ui, status);
+                    } else {
+                        self.dual_bar(ui, status, &mut action);
+                    }
                 });
                 body.max.y -= 46.;
             }
@@ -246,7 +284,24 @@ impl Editor {
                 });
                 body.min.y += 29.;
             }
-            if self.session.validating {
+            if reviewing {
+                let mut right = body;
+                if body.width() >= 735. {
+                    body.max.x =
+                        body.left() + (body.width() * 0.61).clamp(395., body.width() - 325.);
+                    right.min.x = body.right() + 7.;
+                } else {
+                    body.max.y = body.top() + (body.height() * 0.38).max(0.);
+                    right.min.y = body.bottom() + 5.;
+                }
+                if body.height() > 55. {
+                    pane(ui, "dual-grid", body, |ui| self.dual_grid(ui, status));
+                }
+                card(ui, right);
+                pane(ui, "review-panel", right.shrink(5.), |ui| {
+                    self.review_panel(ui)
+                });
+            } else if self.session.validating {
                 let mut right = body;
                 let width = body.width();
                 if width >= 735. {
@@ -383,7 +438,11 @@ impl Editor {
             }
             card(ui, dock);
             pane(ui, "dock", dock.shrink2(vec2(5., 3.)), |ui| {
-                self.dock(ui, status, &mut action, recent)
+                if reviewing {
+                    self.review_actions(ui, status);
+                } else {
+                    self.dock(ui, status, &mut action, recent);
+                }
             });
         } else {
             pane(ui, "cinema", body, |ui| self.preview(ui));
@@ -413,6 +472,33 @@ impl Editor {
                 &mut s.play,
             );
         });
+        if reviewing {
+            let at = match event {
+                Some(Event::Select(i)) => Some((true, i)),
+                Some(Event::Reference(i)) => Some((false, i)),
+                _ => None,
+            };
+            if let Some((main, i)) = at {
+                let row = self
+                    .session
+                    .proposal
+                    .as_ref()
+                    .and_then(|p| p.offline.as_ref())
+                    .and_then(|r| {
+                        r.rows.iter().position(|row| {
+                            if main {
+                                row.main.contains(&i)
+                            } else {
+                                row.other.contains(&i)
+                            }
+                        })
+                    });
+                if let Some(row) = row {
+                    self.focus_review(row);
+                }
+            }
+            event = None; // Review proposals must never be invalidated by a timeline drag.
+        }
         match event {
             Some(Event::Reference(i)) => {
                 self.pause();

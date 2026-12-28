@@ -363,6 +363,9 @@ fn mixed_choices_check_the_boundary_across_a_reference_only_gap() {
     ];
     let mut rows = vec![
         ReviewRow {
+            baseline: vec![],
+            decided: false,
+            classification: None,
             main: 0..1,
             other: 0..1,
             after: vec![c(1000, 2350, "Hallo.")],
@@ -371,6 +374,9 @@ fn mixed_choices_check_the_boundary_across_a_reference_only_gap() {
             concern: None,
         },
         ReviewRow {
+            baseline: vec![],
+            decided: false,
+            classification: None,
             main: 1..1,
             other: 1..2,
             after: vec![],
@@ -379,6 +385,9 @@ fn mixed_choices_check_the_boundary_across_a_reference_only_gap() {
             concern: None,
         },
         ReviewRow {
+            baseline: vec![],
+            decided: false,
+            classification: None,
             main: 1..2,
             other: 2..3,
             after: vec![c(2421, 3150, "Danke.")],
@@ -499,4 +508,91 @@ fn a_question_that_moves_to_the_next_cue_is_a_suggestion() {
     assert_eq!(p.cues, e.cues);
     assert_eq!(row.after[0].text, "Sie kommt.");
     assert_eq!(row.after[1].text, "Wo bist du?\nIch bin hier.");
+}
+
+#[test]
+fn unchecked_group_retains_the_fitted_clock_instead_of_cascading_overlap() {
+    let a = vec![
+        c(0, 900, "First."),
+        c(1000, 1900, "Second?"),
+        c(2000, 2900, "Third."),
+    ];
+    let b = vec![
+        c(5000, 5900, "First."),
+        c(6000, 6900, "Second."),
+        c(7000, 7900, "Third."),
+    ];
+    let mut e = fixture(a.clone(), b.clone());
+    let base: Vec<_> = a
+        .iter()
+        .map(|q| c(q.start_ms + 5000, q.end_ms + 5000, &q.text))
+        .collect();
+    let mut rows = match_rows(
+        &a,
+        &b,
+        &base,
+        &[],
+        (e.metadata(true, 0..3), e.metadata(false, 0..3)),
+    )
+    .unwrap();
+    rows[1].state = Status::Review;
+    rows[1].accept = false;
+    guard_boundaries(&mut rows, &a, &b);
+    assert_eq!(rows[0].state, Status::High);
+    assert_eq!(rows[2].state, Status::High);
+    assert_eq!(rows[1].output(&a), &base[1..2]);
+    assert!(new_overlap(&rows, &a, &b).is_none());
+    e.apply_offline(&Review { rows }).unwrap();
+    assert_eq!(e.cues, base);
+    e.undo();
+    assert_eq!(e.cues, a);
+}
+
+#[test]
+fn text_only_reference_split_preserves_original_interval_and_two_editable_cues() {
+    let a = vec![c(1000, 1800, "Bereit?"), c(1900, 3000, "Los!")];
+    let b = vec![c(5000, 8000, "هل أنت مستعد؟\nهيا بنا!")];
+    let mut e = fixture(a.clone(), b.clone());
+    let split = super::super::session::ReferenceSplit::new(&b[0].text).unwrap();
+    assert_eq!(split.parts(&b[0].text), ["هل أنت مستعد؟", "هيا بنا!"]);
+    e.session.reference_fragments.insert(0, split);
+    e.link(vec![0, 1], vec![0]).unwrap();
+    assert!(e.links[0].shared_reference);
+    assert_eq!(e.cues.len(), 2);
+    assert_eq!((e.cues[0].start_ms, e.cues[1].end_ms), (5000, 8000));
+    assert!(e.cues[0].end_ms < e.cues[1].start_ms);
+    assert_eq!(e.reference.as_ref().unwrap().1, b);
+    let aligned = e.cues.clone();
+    if let Ok(p) = preview(&mut e) {
+        e.session.proposal = Some(p);
+        e.apply_proposal().unwrap();
+    }
+    assert_eq!(e.cues, aligned);
+    assert_eq!(e.reference.as_ref().unwrap().1, b);
+}
+
+#[test]
+fn reviewed_music_classification_is_undoable_without_changing_text() {
+    use super::super::sdh::ReviewClass;
+    let a = vec![c(1000, 2000, "Ruhige Musik")];
+    let b = vec![c(1000, 2000, "Hallo.")];
+    let mut e = fixture(a.clone(), b.clone());
+    let rows = vec![ReviewRow {
+        main: 0..1,
+        other: 0..1,
+        baseline: a.clone(),
+        after: a.clone(),
+        state: Status::Review,
+        accept: false,
+        decided: true,
+        classification: Some(ReviewClass::Music),
+        concern: None,
+    }];
+    let before = e.sdh_kind(true, 0);
+    e.apply_offline(&Review { rows }).unwrap();
+    assert_eq!(e.sdh_kind(true, 0), Some(Kind::Music));
+    assert_eq!(e.cues, a);
+    e.undo();
+    assert_eq!(e.sdh_kind(true, 0), before);
+    assert_eq!(e.cues, a);
 }

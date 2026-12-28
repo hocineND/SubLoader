@@ -7,6 +7,8 @@ use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Link {
+    #[serde(default)]
+    pub shared_reference: bool,
     pub main: Vec<usize>,
     pub other: Vec<usize>,
     // A gesture moves the editable cues immediately. Keep its old span long
@@ -168,6 +170,34 @@ impl Default for Book {
 }
 
 impl Book {
+    pub(super) fn track_sdh(&self, cues: &[Cue]) -> Option<bool> {
+        use rusqlite::{Connection, OpenFlags};
+        let path = self.path.as_ref()?;
+        let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+        db.query_row(
+            "SELECT sdh FROM track_sdh WHERE fingerprint=?1",
+            [fingerprint(cues).as_slice()],
+            |r| r.get(0),
+        )
+        .ok()
+    }
+    pub(super) fn save_track_sdh(&self, cues: &[Cue], enabled: bool) -> Result<(), String> {
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
+        std::fs::create_dir_all(path.parent().ok_or("Missing preferences folder")?)
+            .map_err(|e| e.to_string())?;
+        let db = rusqlite::Connection::open(path).map_err(|e| e.to_string())?;
+        db.busy_timeout(std::time::Duration::from_millis(150))
+            .map_err(|e| e.to_string())?;
+        db.execute_batch("CREATE TABLE IF NOT EXISTS track_sdh (fingerprint BLOB PRIMARY KEY, sdh INTEGER NOT NULL)").map_err(|e|e.to_string())?;
+        db.execute(
+            "INSERT OR REPLACE INTO track_sdh (fingerprint,sdh) VALUES (?1,?2)",
+            rusqlite::params![fingerprint(cues).as_slice(), enabled],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
     fn load(&self, n: usize, m: usize) -> Result<Vec<Link>, String> {
         use rusqlite::{Connection, OpenFlags, OptionalExtension};
         let (Some(path), Some(pair)) = (&self.path, &self.pair) else {
@@ -240,7 +270,23 @@ impl Editor {
             if let Some((_, track)) = &self.reference {
                 if self.book.layout == self.book.saved_layout {
                     match self.book.load(self.baseline.len(), track.len()) {
-                        Ok(links) => self.links = links,
+                        Ok(links) => {
+                            self.links = links;
+                            for link in &self.links {
+                                if link.shared_reference
+                                    && link.main.len() == 2
+                                    && link.other.len() == 1
+                                {
+                                    let i = link.other[0];
+                                    if let Ok(mut split) =
+                                        super::session::ReferenceSplit::new(&track[i].text)
+                                    {
+                                        split.targets = [Some(link.main[0]), Some(link.main[1])];
+                                        self.session.reference_fragments.insert(i, split);
+                                    }
+                                }
+                            }
+                        }
                         Err(err) => {
                             self.book.warning =
                                 Some(format!("Could not restore local matches. {err}"))
@@ -289,6 +335,9 @@ impl Editor {
             group.dedup();
         }
         let link = Link {
+            shared_reference: other.len() == 1
+                && main.len() > 1
+                && self.session.reference_fragments.contains_key(&other[0]),
             main,
             other,
             before: None,
@@ -362,11 +411,13 @@ mod tests {
         // Simulate a book created before immediate timing was introduced.
         a.edit_links(vec![
             Link {
+                shared_reference: false,
                 main: vec![0],
                 other: vec![1],
                 before: None,
             },
             Link {
+                shared_reference: false,
                 main: vec![5, 6],
                 other: vec![6],
                 before: None,

@@ -411,13 +411,23 @@ impl Editor {
                 return;
             }
         }
-        match self.sync(ctx, false) {
-            Ok(()) => self.session.analysis = self.session.pending.take(),
+        match self.convert(ctx) {
+            Ok(()) => (),
             Err(e) => *status = e,
         }
     }
 
+    pub(super) fn convert(&mut self, ctx: &egui::Context) -> Result<(), String> {
+        self.run_sync(ctx, false, true)?;
+        self.session.analysis = self.session.pending.take();
+        Ok(())
+    }
+
     pub(super) fn sync(&mut self, ctx: &egui::Context, manual: bool) -> Result<(), String> {
+        self.run_sync(ctx, manual, false)
+    }
+
+    fn run_sync(&mut self, ctx: &egui::Context, manual: bool, convert: bool) -> Result<(), String> {
         self.session.auto_preview = false;
         self.session.analysis = None;
         self.session.automatic = None;
@@ -558,7 +568,9 @@ impl Editor {
                             .push_str(&format!(" · Release differences: {}", warnings.join("; ")));
                     }
                 }
-                super::offline::propose(&source, target, &out, &anchors, metadata, summary)
+                super::offline::propose_mode(
+                    &source, target, &out, &anchors, metadata, summary, convert,
+                )
             })();
             let _ = tx.send(result);
             wake.request_repaint();
@@ -583,7 +595,7 @@ impl Editor {
         let count: usize = review
             .rows
             .iter()
-            .filter(|r| r.state == Status::High)
+            .filter(|r| matches!(r.state, Status::High | Status::Converted))
             .map(|r| r.main.len())
             .sum();
         let pending = review
@@ -597,7 +609,9 @@ impl Editor {
             .filter(|r| r.state == Status::Unmatched && !r.main.is_empty())
             .count();
         let clean = !self.has_edits();
-        if count > 0 && !p.changed.is_empty() && self.links.is_empty() {
+        if !p.changed.is_empty()
+            && (count > 0 || review.rows.iter().any(|r| r.state == Status::Manual))
+        {
             // Apply one atomic working-copy change. Rebase outstanding choices
             // on the converted rows, including any earlier splits or merges.
             self.apply_offline(review)?;
@@ -608,7 +622,7 @@ impl Editor {
             }
             let mut cursor = 0;
             for r in &mut review.rows {
-                let n = if r.state == Status::High {
+                let n = if r.accept && !r.after.is_empty() {
                     r.after.len()
                 } else {
                     r.main.len()

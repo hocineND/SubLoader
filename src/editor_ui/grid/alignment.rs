@@ -217,7 +217,9 @@ impl Editor {
             .filter(|r| {
                 matches!(
                     r.state,
-                    super::super::offline::Status::High | super::super::offline::Status::Manual
+                    super::super::offline::Status::High
+                        | super::super::offline::Status::Converted
+                        | super::super::offline::Status::Manual
                 )
             })
             .map(|r| Link {

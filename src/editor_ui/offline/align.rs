@@ -489,6 +489,25 @@ fn numbers(lines: &[Line]) -> Vec<&str> {
         .collect()
 }
 
+// Two searches can break a tie in exactly the same way. Reject
+// simultaneous alternatives and explicit numeric contradictions.
+pub(super) fn uncontested(a: &[Cue], b: &[Cue], x: &Range<usize>, y: &Range<usize>) -> bool {
+    let unique = |c: &[Cue], r: &Range<usize>| {
+        let competes = |x: &Cue, y: &Cue| {
+            x.start_ms == y.start_ms && x.text.contains(r"{\an8}") == y.text.contains(r"{\an8}")
+        };
+        (r.start == 0 || !competes(&c[r.start - 1], &c[r.start]))
+            && (r.end == c.len() || !competes(&c[r.end - 1], &c[r.end]))
+    };
+    if !unique(a, x) || !unique(b, y) {
+        return false;
+    }
+    let lines = |c: &[Cue]| c.iter().map(|v| Line::new(v, 0)).collect::<Vec<_>>();
+    let (left, right) = (lines(&a[x.clone()]), lines(&b[y.clone()]));
+    let (n, m) = (numbers(&left), numbers(&right));
+    n.is_empty() || m.is_empty() || n == m
+}
+
 fn corroborate(pairs: &mut [Pair], a: &[Line], b: &[Line]) {
     // Independent, reciprocal overlap evidence supplements the global path.
     // Only trust this on a sustained run with multiple confident anchors.

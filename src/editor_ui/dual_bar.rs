@@ -119,7 +119,7 @@ impl Editor {
                 icons::named(ui, &sync, "Smart Sync");
                 if sync
                     .on_hover_text(
-                        "Review exact starts, ends, splits and merges against the locked reference",
+                        if prepared { "Inspect the converted cues and remaining gaps" } else { "Copy reference times automatically, including splits and merges. Undo reverses this batch." },
                     )
                     .on_disabled_hover_text("Choose a reference first")
                     .clicked()
@@ -131,7 +131,7 @@ impl Editor {
                         if let Some(proposal) = self.session.automatic.take() {
                             self.stage_review(proposal);
                         }
-                    } else if let Err(e) = self.sync(ui.ctx(), false) {
+                    } else if let Err(e) = self.convert(ui.ctx()) {
                         *status = e;
                     }
                 }
@@ -322,28 +322,28 @@ mod tests {
     }
 
     #[test]
-    fn smart_sync_button_waits_for_apply_and_discard_is_non_destructive() {
+    fn smart_sync_converts_around_manual_anchor_and_review_is_optional() {
         let mut ui = TestUi::new(1150.);
         ui.load_reference();
         ui.editor.link(vec![0], vec![0]).unwrap();
         let before = ui.editor.cues.clone();
         let reference = ui.editor.reference.clone();
-        for button in ["Discard", "Apply Sync"] {
-            ui.click("Smart Sync");
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            while ui.editor.session.pending.is_some() {
-                ui.frame(vec![]);
-                assert!(std::time::Instant::now() < deadline);
-            }
-            assert!(ui.editor.session.proposal.is_some(), "{}", ui.status);
-            assert_eq!(ui.editor.cues, before);
-            ui.click(button);
-            assert!(ui.editor.session.proposal.is_none());
-            if button == "Discard" {
-                assert_eq!(ui.editor.cues, before);
-            }
+        ui.click("Smart Sync");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while ui.editor.session.analysis.is_some() {
+            ui.frame(vec![]);
+            assert!(std::time::Instant::now() < deadline);
         }
-        assert_eq!(ui.editor.cues[0].start_ms, 1400);
+        assert!(ui.editor.session.proposal.is_none());
+        assert!(ui.editor.session.automatic.is_some(), "{}", ui.status);
+        assert_ne!(ui.editor.cues, before);
+        assert_eq!(ui.editor.cues, reference.as_ref().unwrap().1);
+        assert_eq!(ui.editor.links.len(), 1);
+        ui.click("Smart Sync");
+        assert!(ui.editor.session.proposal.is_some());
+        ui.click("Discard");
+        assert!(ui.editor.session.proposal.is_none());
+        assert_eq!(ui.editor.cues, reference.as_ref().unwrap().1);
         ui.click("Undo");
         assert_eq!(ui.editor.cues, before);
         assert_eq!(ui.editor.reference, reference);

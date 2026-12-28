@@ -17,6 +17,7 @@ use std::ops::Range;
 pub(super) enum Status {
     Manual,
     High,
+    Converted,
     Review,
     Unmatched,
 }
@@ -83,10 +84,24 @@ pub(super) fn restore_clock(clock: &mut [Cue], links: &[Link]) {
 }
 
 fn same_words(before: &[Cue], after: &[Cue]) -> bool {
-    before
+    if before
         .iter()
         .flat_map(|c| c.text.split_whitespace())
         .eq(after.iter().flat_map(|c| c.text.split_whitespace()))
+    {
+        return true;
+    }
+    fn words(c: &Cue) -> impl Iterator<Item = &str> {
+        c.text.split_whitespace().map(|w| {
+            let w = w.trim_matches(['\u{202b}', '\u{202c}']);
+            let w = w.strip_prefix("<i>").unwrap_or(w);
+            w.strip_suffix("</i>").unwrap_or(w)
+        })
+    }
+    before
+        .iter()
+        .flat_map(words)
+        .eq(after.iter().flat_map(words))
 }
 
 fn exact(a: &[Cue], b: &[Cue], manual: bool) -> Option<Vec<Cue>> {
@@ -105,6 +120,53 @@ fn exact(a: &[Cue], b: &[Cue], manual: bool) -> Option<Vec<Cue>> {
         })
         .collect();
     (rows.len() == b.len() && same_words(a, &rows)).then_some(rows)
+}
+
+// Some Arabic SRTs put an RTL embedding at every line start but
+// terminate it only at the end of the cue. Rebuild only this known
+// convention. Nested or mixed-direction markup still needs review.
+fn wrapped_exact(a: &[Cue], b: &[Cue]) -> Option<Vec<Cue>> {
+    // An italic span covering the entire cue can safely be reopened
+    // on each piece. Do not extend an inline style to adjacent words.
+    if let [cue] = a {
+        if let Some(inner) = cue
+            .text
+            .trim()
+            .strip_prefix("<i>")
+            .and_then(|t| t.strip_suffix("</i>"))
+        {
+            let plain = Cue {
+                text: inner.to_owned(),
+                ..cue.clone()
+            };
+            let mut parts = exact(&[plain], b, true)?;
+            for part in &mut parts {
+                part.text = format!("<i>{}</i>", part.text);
+            }
+            return same_words(a, &parts).then_some(parts);
+        }
+    }
+    let mut plain = a.to_vec();
+    for cue in &mut plain {
+        let body = cue.text.trim().strip_suffix('\u{202c}')?;
+        let lines = body
+            .lines()
+            .map(|line| line.trim().strip_prefix('\u{202b}'))
+            .collect::<Option<Vec<_>>>()?;
+        if lines.is_empty()
+            || lines
+                .iter()
+                .any(|l| l.is_empty() || l.contains(['\u{202b}', '\u{202c}']))
+        {
+            return None;
+        }
+        cue.text = lines.join("\n");
+    }
+    let mut parts = exact(&plain, b, true)?;
+    for part in &mut parts {
+        part.text = format!("\u{202b}{}\u{202c}", part.text);
+    }
+    same_words(a, &parts).then_some(parts)
 }
 
 fn shared_time(a: &[Cue], reference: &Cue) -> Option<Vec<Cue>> {
@@ -350,6 +412,42 @@ fn new_overlap(rows: &[ReviewRow], a: &[Cue], b: &[Cue]) -> Option<(usize, usize
     None
 }
 
+// A small residual drift on an orphan should not displace a linked
+// interval. Clip only its colliding edge, retaining at least half the cue.
+// Leave intentional simultaneous captions and larger conflicts alone.
+fn fit_orphans(rows: &mut [ReviewRow], a: &[Cue]) {
+    let visible: Vec<_> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| !r.main.is_empty())
+        .map(|(i, _)| i)
+        .collect();
+    for (pos, &i) in visible.iter().enumerate() {
+        let row = &rows[i];
+        if row.state != Status::Unmatched || row.after.len() != 1 {
+            continue;
+        }
+        let cue = &row.after[0];
+        let (mut start, mut end) = (cue.start_ms, cue.end_ms);
+        if pos > 0 {
+            let prev = &rows[visible[pos - 1]];
+            if a[prev.main.end - 1].end_ms <= a[row.main.start].start_ms && !prev.other.is_empty() {
+                start = start.max(prev.output(a).last().unwrap().end_ms);
+            }
+        }
+        if let Some(&next) = visible.get(pos + 1) {
+            let next = &rows[next];
+            if a[row.main.start].end_ms <= a[next.main.start].start_ms && !next.other.is_empty() {
+                end = end.min(next.output(a)[0].start_ms);
+            }
+        }
+        if start < end && end - start >= (cue.end_ms - cue.start_ms).div_ceil(2) {
+            rows[i].after[0].start_ms = start;
+            rows[i].after[0].end_ms = end;
+        }
+    }
+}
+
 fn guard_boundaries(rows: &mut [ReviewRow], a: &[Cue], b: &[Cue]) {
     let visible: Vec<_> = rows
         .iter()
@@ -366,13 +464,15 @@ fn guard_boundaries(rows: &mut [ReviewRow], a: &[Cue], b: &[Cue]) {
             let mut changed = false;
             for i in [left, right] {
                 let row = &mut rows[i];
-                if matches!(row.state, Status::High | Status::Unmatched)
-                    && row.output(a)
-                        != if row.baseline.is_empty() {
-                            &a[row.main.clone()]
-                        } else {
-                            &row.baseline
-                        }
+                if matches!(
+                    row.state,
+                    Status::High | Status::Converted | Status::Unmatched
+                ) && row.output(a)
+                    != if row.baseline.is_empty() {
+                        &a[row.main.clone()]
+                    } else {
+                        &row.baseline
+                    }
                 {
                     row.state = Status::Review;
                     row.accept = false;
@@ -448,6 +548,7 @@ struct Builder<'a> {
     left: Metadata,
     right: Metadata,
     rows: Vec<ReviewRow>,
+    convert: bool,
     i: usize,
     j: usize,
 }
@@ -505,6 +606,9 @@ impl Builder<'_> {
                 // needs an explicit check, even when timing evidence is strong.
                 state = Status::Review;
                 after = exact(a, b, true);
+                if self.convert && after.is_none() {
+                    after = wrapped_exact(a, b);
+                }
             }
         }
         if after.is_none() {
@@ -568,6 +672,16 @@ impl Builder<'_> {
     fn gap(&mut self, end: usize, other: usize) {
         let (i, j) = (self.i, self.j);
         if i < end && j < other {
+            let reverse = if self.convert {
+                align::groups(
+                    &self.b[j..other],
+                    &self.projected[i..end],
+                    &self.right.kinds[j..other],
+                    &self.left.kinds[i..end],
+                )
+            } else {
+                Vec::new()
+            };
             for pair in align::groups(
                 &self.projected[i..end],
                 &self.b[j..other],
@@ -579,12 +693,28 @@ impl Builder<'_> {
                 } else {
                     Status::Review
                 };
+                let reciprocal = reverse
+                    .binary_search_by_key(&pair.b.start, |p| p.a.start)
+                    .is_ok_and(|k| reverse[k].a == pair.b && reverse[k].b == pair.a);
                 self.pair(
                     i + pair.a.start..i + pair.a.end,
                     j + pair.b.start..j + pair.b.end,
                     state,
                     false,
                 );
+                let row = self.rows.last_mut().unwrap();
+                // Conversion uses the reference clock even when the text
+                // validator questions the break, speaker count or pace.
+                if self.convert
+                    && row.state == Status::Review
+                    && !row.after.is_empty()
+                    && (pair.confident
+                        || (reciprocal
+                            && align::uncontested(self.projected, self.b, &row.main, &row.other)))
+                {
+                    row.state = Status::Converted;
+                    row.accept = true;
+                }
             }
         }
         self.unpaired(end, other);
@@ -598,11 +728,23 @@ pub(super) fn match_rows(
     links: &[Link],
     metadata: (Metadata, Metadata),
 ) -> Result<Vec<ReviewRow>, String> {
+    match_rows_mode(a, b, projected, links, metadata, false)
+}
+
+pub(super) fn match_rows_mode(
+    a: &[Cue],
+    b: &[Cue],
+    projected: &[Cue],
+    links: &[Link],
+    metadata: (Metadata, Metadata),
+    convert: bool,
+) -> Result<Vec<ReviewRow>, String> {
     super::links::check_all(links, a.len(), b.len())?;
     if projected.len() != a.len() {
         return Err("Invalid timing projection".into());
     }
     let mut builder = Builder {
+        convert,
         a,
         b,
         projected,
@@ -632,7 +774,7 @@ pub(super) fn match_rows(
         }
         for k in i.saturating_sub(2)..(i + 3).min(rows.len()) {
             let partner = &rows[k];
-            if partner.state == Status::High
+            if matches!(partner.state, Status::High | Status::Converted)
                 && partner.main.len() == 1
                 && partner.after.len() == 1
                 && extent(&a[partner.main.clone()]) == (cue.start_ms, cue.end_ms)
@@ -648,10 +790,14 @@ pub(super) fn match_rows(
             }
         }
     }
+    if convert {
+        fit_orphans(&mut rows, a);
+    }
     guard_boundaries(&mut rows, a, b);
     Ok(rows)
 }
 
+#[cfg(test)]
 pub(super) fn propose(
     a: &[Cue],
     b: &[Cue],
@@ -659,6 +805,18 @@ pub(super) fn propose(
     links: &[Link],
     metadata: (Metadata, Metadata),
     summary: String,
+) -> Result<Proposal, String> {
+    propose_mode(a, b, projected, links, metadata, summary, false)
+}
+
+pub(super) fn propose_mode(
+    a: &[Cue],
+    b: &[Cue],
+    projected: &[Cue],
+    links: &[Link],
+    metadata: (Metadata, Metadata),
+    summary: String,
+    convert: bool,
 ) -> Result<Proposal, String> {
     super::links::check_all(links, a.len(), b.len())?;
     if projected.len() != a.len() || projected.iter().zip(a).any(|(x, y)| x.text != y.text) {
@@ -677,14 +835,14 @@ pub(super) fn propose(
             baseline.to_mut()[i - 1].end_ms = projected[i].start_ms;
         }
     }
-    let rows = match_rows(a, b, &baseline, links, metadata)?;
+    let rows = match_rows_mode(a, b, &baseline, links, metadata, convert)?;
     let automatic: usize = rows
         .iter()
-        .filter(|r| r.state == Status::High)
+        .filter(|r| matches!(r.state, Status::High | Status::Converted))
         .map(|r| r.main.len())
         .sum();
     let summary = format!(
-        "Auto {automatic}/{} ({:.1}%) · {summary}",
+        "Auto {automatic}/{} ({:.2}%) · {summary}",
         a.len(),
         100.0 * automatic as f64 / a.len().max(1) as f64
     );

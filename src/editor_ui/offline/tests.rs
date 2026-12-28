@@ -631,7 +631,28 @@ fn benchmark_pair() {
         )
         .unwrap();
         e.metadata_paths(Some(&left.0), Some(&right.0));
-        let p = preview(&mut e).unwrap();
+        let mut status = String::new();
+        e.start_conversion(&Context::default(), &mut status);
+        assert!(e.session.analysis.is_some(), "{status}");
+        let p = e
+            .session
+            .analysis
+            .take()
+            .unwrap()
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap()
+            .unwrap();
+        let sizes: Vec<_> = p
+            .offline
+            .as_ref()
+            .unwrap()
+            .rows
+            .iter()
+            .map(|r| r.main.len())
+            .collect();
+        e.finish_conversion(p, &mut String::new()).unwrap();
+        let exported = parse_srt(&write_srt(e.for_save().unwrap())).unwrap();
+        let p = e.session.automatic.as_ref().unwrap();
         let rows = &p.offline.as_ref().unwrap().rows;
         let mut stats = std::collections::BTreeMap::new();
         for r in rows {
@@ -645,20 +666,23 @@ fn benchmark_pair() {
                 ))
                 .or_insert(0usize) += 1;
         }
-        let auto = rows
-            .iter()
-            .filter(|r| {
-                r.state == Status::High
-                    && r.after
-                        .iter()
-                        .map(time)
-                        .eq(right.1[r.other.clone()].iter().map(time))
-            })
-            .map(|r| r.main.len())
-            .sum::<usize>();
+        let mut auto = 0;
+        assert_eq!(sizes.len(), rows.len());
+        let mut cursor = 0;
+        for (r, n) in rows.iter().zip(sizes) {
+            assert_eq!(cursor, r.main.start);
+            cursor = r.main.end;
+            if matches!(r.state, Status::High | Status::Converted) {
+                assert!(!r.other.is_empty());
+                assert!(exported[r.main.clone()]
+                    .iter()
+                    .map(time)
+                    .eq(right.1[r.other.clone()].iter().map(time)));
+                auto += n;
+            }
+        }
+        assert_eq!(cursor, exported.len());
         println!("{} -> {}: {auto}/{} ({:.2}%) auto, {} review, {} unmatched editable, {} unmatched reference. {} {stats:?}",left.0.display(),right.0.display(),left.1.len(),100.*auto as f64/left.1.len() as f64,rows.iter().filter(|r|r.state==Status::Review).count(),rows.iter().filter(|r|r.state==Status::Unmatched&&!r.main.is_empty()).count(),rows.iter().filter(|r|r.state==Status::Unmatched&&r.main.is_empty()).count(),p.summary);
-        e.finish_conversion(p, &mut String::new()).unwrap();
-        let exported = parse_srt(&write_srt(e.for_save().unwrap())).unwrap();
         assert_eq!(exported, e.cues);
         assert!(same_words(&left.1, &exported));
         assert_eq!(e.reference.as_ref().unwrap().1, right.1);
@@ -769,4 +793,58 @@ fn isolated_reply_copies_both_reference_edges_without_accept() {
     assert_eq!(e.cues[0].text, original.text);
     e.undo();
     assert_eq!(e.cues, [original]);
+}
+
+#[test]
+fn converter_preserves_wrapped_splits_and_leaves_inline_styles_alone() {
+    let target = [c(100, 950, "Yes."), c(1000, 1900, "No.")];
+    for (text, expected) in [
+        ("<i>Ja. Nein.</i>", ["<i>Ja.</i>", "<i>Nein.</i>"]),
+        (
+            "\u{202b}نعم.\n\u{202b}لا.\u{202c}",
+            ["\u{202b}نعم.\u{202c}", "\u{202b}لا.\u{202c}"],
+        ),
+    ] {
+        let input = [c(120, 1850, text)];
+        let parts = wrapped_exact(&input, &target).unwrap();
+        assert_eq!(
+            parts.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(),
+            expected
+        );
+        assert!(parts.iter().map(time).eq(target.iter().map(time)));
+    }
+    assert!(wrapped_exact(&[c(120, 1850, "Ja. <i>Nein.</i>")], &target).is_none());
+}
+
+#[test]
+fn converter_respects_conflicts_and_simultaneous_signs() {
+    let a = [c(100, 950, "2027")];
+    let b = [c(120, 930, "٢٠٢٦")];
+    assert!(!align::uncontested(&a, &b, &(0..1), &(0..1)));
+    let mut replies = [c(120, 930, "Nein."), c(120, 930, "Nein.")];
+    assert!(!align::uncontested(&a, &replies, &(0..1), &(0..1)));
+    replies[1].text = r"{\an8}Sign".into();
+    assert!(align::uncontested(&a, &replies, &(0..1), &(0..1)));
+}
+
+#[test]
+fn converter_keeps_exact_edges_next_to_an_unmatched_sound() {
+    let a = vec![c(100, 900, "Hallo."), c(1000, 1800, "[music]")];
+    let b = vec![c(110, 1150, "Hello.")];
+    let mut e = fixture(a.clone(), b.clone());
+    let p = propose_mode(
+        &a,
+        &b,
+        &a,
+        &[],
+        (e.metadata(true, 0..2), e.metadata(false, 0..1)),
+        String::new(),
+        true,
+    )
+    .unwrap();
+    e.finish_conversion(p, &mut String::new()).unwrap();
+    assert_eq!(time(&e.cues[0]), time(&b[0]));
+    assert_eq!(e.cues[1], c(1150, 1800, "[music]"));
+    e.undo();
+    assert_eq!(e.cues, a);
 }

@@ -75,6 +75,7 @@ fn heading(ui: &mut Ui, row: &mut ReviewRow, part: usize) {
                 Color32::from_rgb(0, 107, 75)
             },
         ),
+        Status::Converted => ("Reference timing", theme::accent(v.dark_mode)),
         Status::Manual => ("Manual", theme::accent(v.dark_mode)),
         Status::Review if row.concern == Some(Concern::Overlap) => ("Overlap", v.warn_fg_color),
         Status::Review => ("Review", v.warn_fg_color),

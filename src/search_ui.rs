@@ -570,7 +570,8 @@ fn popular_gallery(app: &mut App, ui: &mut egui::Ui) {
         if app.posters.popular_failed {
             ui.weak("Popular titles unavailable.");
         }
-        if ui.link("Browse popular on Cinemeta").clicked() {
+        let label = if app.posters.popular_failed { "Retry popular titles" } else { "Browse popular titles" };
+        if ui.link(label).clicked() {
             app.posters.lookup(ui, "", app.media);
         }
     }
@@ -601,7 +602,12 @@ fn discover(app: &mut App, ui: &mut egui::Ui, choices: &[Provider]) {
                 ui.allocate_ui_with_layout(
                     egui::vec2(left, 0.),
                     egui::Layout::top_down(egui::Align::Min),
-                    |ui| popular_gallery(app, ui),
+                    |ui| {
+                        // Reserve the entire gallery column even on loading,
+                        // error, or when it has just one title.
+                        ui.set_width(left);
+                        popular_gallery(app, ui);
+                    },
                 );
                 if !app.searched {
                     ui.allocate_ui_with_layout(
@@ -1035,6 +1041,41 @@ mod tests {
                 }
             });
         }
+    }
+
+    #[test]
+    fn unavailable_popular_gallery_keeps_drop_zone_on_the_right() {
+        let mut app = App::default();
+        app.title.clear();
+        app.media = Media::All;
+        app.posters = Default::default();
+        app.posters.popular_failed = true;
+        let original = app.prefs.clone();
+        app.prefs.poster_search = true;
+        for width in [640., 1000., 1400.] {
+            let ctx = egui::Context::default();
+            theme::apply_theme(&ctx, false, false, false);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.))),
+                ..Default::default()
+            };
+            let mut bounds = egui::Rect::NOTHING;
+            let output = ctx.run_ui(input, |ui| {
+                bounds = ui.available_rect_before_wrap();
+                discover(&mut app, ui, &[Provider::SubDL]);
+                assert!(ui.min_rect().right() <= bounds.right() + 1.);
+            });
+            let center = output.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "Drop a video here" =>
+                    Some(t.visual_bounding_rect().center().x),
+                _ => None,
+            }).expect("Missing drop zone");
+            let drop_width = (bounds.width() * 0.29).clamp(196., 300.);
+            assert!((center - (bounds.right() - drop_width / 2.)).abs() <= 8.,
+                "Drop zone not right-aligned at {width}: {center}");
+        }
+        app.prefs = original;
+        app.lang = app.prefs.language.clone();
     }
 
     #[test]

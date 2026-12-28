@@ -95,7 +95,7 @@ fn fetch_details(imdb: String, media: Media) -> Option<Details> {
         "https://v3-cinemeta.strem.io/meta/{kind}/{imdb}.json"
     ))
     .ok()?;
-    let bytes = get(&client()?, url, 2 * 1024 * 1024)?;
+    let bytes = get(&client(trusted_metadata)?, url, 2 * 1024 * 1024)?;
     let data: Value = serde_json::from_slice(&bytes).ok()?;
     matched_details(&data["meta"], &imdb, media)
 }
@@ -182,6 +182,23 @@ fn trusted(url: &Url) -> bool {
         )
 }
 
+// Cinemeta's manifest host redirects popular catalogs to its catalog host and
+// title details to its live API. Keep this policy separate from artwork URLs.
+fn trusted_metadata(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url.port_or_known_default() == Some(443)
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.path().ends_with(".json")
+        && match url.host_str() {
+            Some("v3-cinemeta.strem.io" | "cinemeta-live.strem.io") =>
+                url.path().starts_with("/catalog/") || url.path().starts_with("/meta/"),
+            Some("cinemeta-catalogs.strem.io") =>
+                url.path().starts_with("/top/catalog/") || url.path().starts_with("/catalog/"),
+            _ => false,
+        }
+}
+
 pub(crate) fn parse(row: &Value, media: Media) -> Option<Title> {
     if row["type"]
         .as_str()
@@ -228,12 +245,12 @@ pub(crate) fn parse(row: &Value, media: Media) -> Option<Title> {
     })
 }
 
-fn client() -> Option<Client> {
+fn client(allow_redirect: fn(&Url) -> bool) -> Option<Client> {
     Client::builder()
         .user_agent(concat!("SubLoader/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(8))
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            if attempt.previous().len() <= 2 && trusted(attempt.url()) {
+        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+            if attempt.previous().len() <= 2 && allow_redirect(attempt.url()) {
                 attempt.follow()
             } else {
                 attempt.stop()
@@ -387,7 +404,7 @@ pub(crate) fn picture_mode(url: Url, wide: bool, online: bool) -> Option<egui::C
     if !online {
         return None;
     }
-    let image = decode_picture(get(&client()?, url, 4 * 1024 * 1024)?, wide)?;
+    let image = decode_picture(get(&client(trusted)?, url, 4 * 1024 * 1024)?, wide)?;
     if let (Some(path), Ok(guard)) = (path, ARTWORK_LOCK.lock()) {
         if *guard == generation && artwork_bytes() < 256 * 1024 * 1024 {
             if let Some(parent) = path.parent() {
@@ -700,7 +717,7 @@ impl Picker {
             let wake = ui.ctx().clone();
             self.lookup = Some(PendingQuery::start(
                 move |cancel| {
-                    let Some(http) = client() else {
+                    let Some(http) = client(trusted_metadata) else {
                         return (Vec::new(), true);
                     };
                     let mut limited = false;
@@ -1289,6 +1306,31 @@ mod tests {
         assert!(trusted(
             &Url::parse("https://images.metahub.space/poster/small/tt1234567/img").unwrap()
         ));
+    }
+
+    #[test]
+    fn metadata_redirects_follow_official_catalog_and_live_hosts_only() {
+        for url in [
+            "https://v3-cinemeta.strem.io/catalog/movie/top.json",
+            "https://cinemeta-catalogs.strem.io/top/catalog/movie/top.json",
+            "https://cinemeta-catalogs.strem.io/top/catalog/series/top.json",
+            "https://cinemeta-live.strem.io/meta/movie/tt1234567.json",
+        ] {
+            let url = Url::parse(url).unwrap();
+            assert!(trusted_metadata(&url), "{url}");
+            assert!(!trusted(&url), "Metadata is not an artwork source");
+        }
+        for url in [
+            "http://cinemeta-catalogs.strem.io/top/catalog/movie/top.json",
+            "https://cinemeta-catalogs.strem.io.evil.test/top/catalog/movie/top.json",
+            "https://cinemeta-live.strem.io:8443/meta/movie/tt1234567.json",
+            "https://user@cinemeta-live.strem.io/meta/movie/tt1234567.json",
+            "https://cinemeta-catalogs.strem.io/stream/movie/tt1234567.json",
+            "https://images.metahub.space/poster/small/tt1234567/img",
+            "https://127.0.0.1/catalog/movie/top.json",
+        ] {
+            assert!(!trusted_metadata(&Url::parse(url).unwrap()), "{url}");
+        }
     }
 
     #[test]

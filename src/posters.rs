@@ -1,6 +1,7 @@
 //! Optional Cinemeta metadata only. Never share subtitle credentials or fetch streams.
 use crate::model::Media;
 use eframe::egui;
+use crate::icons::{self,Icon};
 use reqwest::{blocking::Client, Url};
 use serde_json::Value;
 use std::{io::{Cursor, Read}, sync::mpsc::{self, Receiver}, time::Duration};
@@ -29,7 +30,7 @@ fn parse(row: &Value, media: Media) -> Option<Title> {
         || name.is_empty() || name.len() > 350 || name.chars().any(char::is_control) {
         return None;
     }
-    let raw = row["releaseInfo"].as_str().map(str::to_owned)
+    let raw = row["releaseInfo"].as_str().or_else(||row["year"].as_str()).map(str::to_owned)
         .unwrap_or_else(|| row["year"].to_string());
     let year = raw.get(..4).filter(|s| s.bytes().all(|c| c.is_ascii_digit())).unwrap_or("");
     let poster = row["poster"].as_str().and_then(|s| Url::parse(s).ok()).filter(trusted);
@@ -58,9 +59,11 @@ fn get(client:&Client, url:Url, limit:u64) -> Option<Vec<u8>> {
 
 fn catalog_url(query:&str, media:Media) -> Option<Url> {
     let kind=if media==Media::Movie {"movie"} else {"series"};
-    let mut url=Url::parse(&format!("https://v3-cinemeta.strem.io/catalog/{kind}/top/")).ok()?;
-    url.path_segments_mut().ok()?.pop_if_empty().push(&format!("search={query}.json"));
-    Some(url)
+    // Stremio extras are form fields in a path segment. Protect &, + and /.
+    let mut encoder=Url::parse("https://v3-cinemeta.strem.io/").ok()?;
+    encoder.query_pairs_mut().append_pair("search",query);
+    let extras=encoder.query()?.replace('+',"%20");
+    Url::parse(&format!("https://v3-cinemeta.strem.io/catalog/{kind}/top/{extras}.json")).ok()
 }
 
 fn catalog(client:&Client, query:&str, media:Media) -> Option<Vec<Title>> {
@@ -134,7 +137,7 @@ impl Picker {
     pub fn button(&mut self, ui:&mut egui::Ui, text:&str, media:Media) {
         let query=text.trim();
         let ready=(2..=160).contains(&query.chars().count()) && self.lookup.is_none();
-        if ui.add_enabled(ready,egui::Button::new(if self.browsing() {"Refresh titles"} else {"Find posters"}))
+        if ui.add_enabled(ready,icons::button(ui,Icon::Image,if self.browsing() {"Refresh titles"} else {"Find posters"}))
             .on_hover_text("Send this title to Cinemeta. Poster hosts receive image requests.")
             .clicked() {
             *self=Self { query:query.into(), kind:media, ..Default::default() };
@@ -190,14 +193,14 @@ impl Picker {
             ui.horizontal_wrapped(|ui|{
                 if let Some((_,Some(texture)))=self.cards.iter().find(|(t,_)|t.imdb==chosen.imdb && t.media==chosen.media) {
                     let size=texture.size_vec2();
-                    ui.image((texture.id(),size*(58.0/size.y)));
+                    ui.image((texture.id(),size*(58.0/size.y).min(48.0/size.x)));
                 }
                 ui.strong(&chosen.name);
                 ui.weak(format!("{} {} · {}",chosen.media.label(),chosen.year,chosen.imdb));
                 if !self.cards.is_empty() && ui.button("Back to titles").clicked() {
                     self.back=true;
                 }
-                clear=ui.small_button("Clear selection").clicked();
+                clear=ui.button("Clear selection").clicked();
             });
             if clear {*self=Self::default();}
             return None;
@@ -207,7 +210,7 @@ impl Picker {
         ui.horizontal_wrapped(|ui|{
             ui.hyperlink_to("Cinemeta","https://www.stremio.com/");
             ui.label(&self.message);
-            close=ui.small_button("Close").clicked();
+            close=ui.button("Close").clicked();
         });
         if close {*self=Self::default();return None;}
         if self.cards.is_empty(){return None;}
@@ -217,14 +220,15 @@ impl Picker {
         years.sort_unstable_by(|a,b|b.cmp(a));
         years.dedup();
         ui.horizontal_wrapped(|ui|{
-            ui.selectable_value(&mut self.list,false,"Posters");
-            ui.selectable_value(&mut self.list,true,"List");
+            if icons::choice(ui,Icon::Grid,"Posters",!self.list).clicked(){self.list=false;}
+            if icons::choice(ui,Icon::List,"List",self.list).clicked(){self.list=true;}
             if years.len()>1 {
                 let current=if self.year_filter.is_empty() {"All years".to_owned()} else {self.year_filter.clone()};
-                egui::ComboBox::from_id_salt("poster_year").selected_text(current).width(92.0).show_ui(ui,|ui|{
+                let years_menu=egui::ComboBox::from_id_salt("poster_year").selected_text(current).width(92.0).show_ui(ui,|ui|{
                     ui.selectable_value(&mut self.year_filter,String::new(),"All years");
                     for year in years {ui.selectable_value(&mut self.year_filter,year.to_owned(),year);}
                 });
+                icons::named(ui,&years_menu.response,"Filter titles by year");
             }
             let count=self.cards.iter().filter(|(t,_)|self.year_filter.is_empty()||t.year==self.year_filter).count();
             ui.weak(format!("{count} of {} titles",self.cards.len()));
@@ -321,6 +325,8 @@ mod tests {
         let url=catalog_url("A/B #1?",Media::Movie).unwrap();
         assert_eq!(url.path(),"/catalog/movie/top/search=A%2FB%20%231%3F.json");
         assert!(url.query().is_none());
+        let encoded=catalog_url("A&B + C",Media::Series).unwrap();
+        assert_eq!(encoded.path(),"/catalog/series/top/search=A%26B%20%2B%20C.json");
     }
 
     #[test]
@@ -338,6 +344,9 @@ mod tests {
         picker.select(title);
         picker.reset_if_changed("Other",Media::Series,true);
         assert!(picker.chosen.is_none());
+        row["releaseInfo"]=Value::Null;
+        row["year"]=json!("2026");
+        assert_eq!(parse(&row,Media::Movie).unwrap().year,"2026");
         row["id"]=json!("tt1234567&extra=1");
         assert!(parse(&row,Media::Movie).is_none());
     }

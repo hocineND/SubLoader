@@ -90,7 +90,7 @@ impl Translation{
                 })();
                 self.status=result.map(|_|"Saved new SRT".to_owned()).unwrap_or_else(|e|e);
             }}
-            ui.scope(|ui|{for c in self.output.iter().take(100){ui.label(&c.text);ui.separator();}});
+            ui.scope(|ui|{for c in self.output.iter().take(100){crate::subtitle_display::show(ui,&c.text,false);ui.separator();}});
         }
     }
 }

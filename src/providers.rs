@@ -26,7 +26,7 @@ fn search(media:Media, imdb:Option<&str>, key: &str, title: &str, lang: &str, se
     if !response.status { return Err("Provider rejected search; check API key and query".into()); }
     Ok(response.subtitles.into_iter().map(|mut sub|{sub.media=media;sub.language=lang.to_ascii_uppercase();sub}).collect())
 }
-pub(crate) fn download(sub: Subtitle, path: std::path::PathBuf, os_key: &str, blob: Option<std::path::PathBuf>, extract_archives: bool) -> Result<String, String> {
+pub(crate) fn download(sub: Subtitle, path: std::path::PathBuf, os_key: &str, blob: Option<std::path::PathBuf>, extract_archives: bool) -> Result<crate::storage::Saved, String> {
     use std::io::Read;
     if let Some(id) = sub.offline_id { return offline::extract(&blob.ok_or("Select the archive database first")?, id, &path, extract_archives); }
     if let Some(id) = sub.os_id { return download_os(os_key, id, &path, extract_archives); }
@@ -62,11 +62,23 @@ fn os_client() -> Result<Client, String> {
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(30)).build().map_err(|_| "OpenSubtitles client failed".into())
 }
+fn os_title<'a>(media:Media, imdb:Option<&'a str>, title:&'a str)->(&'static str,&'a str) {
+    match imdb {
+        Some(id) => (if media==Media::Series {"parent_imdb_id"} else {"imdb_id"},id.trim_start_matches("tt")),
+        None => ("query",title),
+    }
+}
+#[test]
+fn series_selection_targets_the_parent() {
+    assert_eq!(os_title(Media::Series,Some("tt1234567"),"Show"),("parent_imdb_id","1234567"));
+    assert_eq!(os_title(Media::Movie,Some("tt1234567"),"Film"),("imdb_id","1234567"));
+    assert_eq!(os_title(Media::Series,None,"Show"),("query","Show"));
+}
 fn search_os(media:Media, imdb:Option<&str>, key: &str, title: &str, lang: &str, season: &str, episode: &str) -> Result<(Vec<Subtitle>,String), String> {
     let c = os_client()?;
     let language = lang.to_ascii_lowercase();
     let mut q = c.get("https://api.opensubtitles.com/api/v1/subtitles")
-        .header("Api-Key", key).query(&[imdb.map_or(("query", title), |id| ("imdb_id",id.trim_start_matches("tt"))), ("languages", language.as_str()), ("type", if media==Media::Movie {"movie"} else {"episode"})]);
+        .header("Api-Key", key).query(&[os_title(media,imdb,title), ("languages", language.as_str()), ("type", if media==Media::Movie {"movie"} else {"episode"})]);
     if !season.is_empty() { q = q.query(&[("season_number", season)]); }
     if !episode.is_empty() { q = q.query(&[("episode_number", episode)]); }
     let mut rows=Vec::new();
@@ -157,7 +169,7 @@ pub(crate) fn search_all(media:Media, imdb:Option<&str>, subdl: &str, os: &str, 
     if successes == 0 { Err(if warning.is_empty() { "No provider configured".into() } else { warning }) }
     else { Ok((results,warning)) }
 }
-fn download_os(key: &str, id: u64, folder: &std::path::Path, extract_archives: bool) -> Result<String, String> {
+fn download_os(key: &str, id: u64, folder: &std::path::Path, extract_archives: bool) -> Result<crate::storage::Saved, String> {
     use std::io::{Read, Write};
     if key.trim().is_empty() { return Err("OpenSubtitles API key required".into()); }
     let c = os_client()?;
@@ -183,7 +195,15 @@ fn download_os(key: &str, id: u64, folder: &std::path::Path, extract_archives: b
     for n in 0..1000 {
         let name = format!("opensubtitles-{id}-{n}.srt");
         match std::fs::OpenOptions::new().write(true).create_new(true).open(folder.join(&name)) {
-            Ok(mut file) => { file.write_all(&data).map_err(|e| e.to_string())?; return Ok(format!("Saved {name}")); }
+            Ok(mut file) => {
+                let path=folder.join(&name);
+                if let Err(e)=file.write_all(&data) {
+                    drop(file);
+                    let _=std::fs::remove_file(&path);
+                    return Err(e.to_string());
+                }
+                return Ok(crate::storage::Saved{message:format!("Saved {name}"),tracks:vec![path]});
+            }
             Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e.to_string()),
         }
